@@ -287,6 +287,8 @@ export interface GameTeam {
   memberUids: string[];
   memberJoinedAt?: Record<string, string>;
   points: number;
+  /** Points inherited from eliminated/deleted teams; recalculation adds this to the member total. */
+  eliminationBonus?: number;
   isEliminated?: boolean;
   eliminatedAt?: string;
   createdAt?: string;

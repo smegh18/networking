@@ -1310,7 +1310,8 @@ async function executeRecalculateTournamentScores(): Promise<{
       attendancePoints +
       visitorsPoints +
       inductionsPoints +
-      bonusPoints;
+      bonusPoints +
+      (team.eliminationBonus || 0);
 
     const teamAwardedEntries = members
       .flatMap((m) => m.awardedEntries)

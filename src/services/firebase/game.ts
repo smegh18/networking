@@ -306,6 +306,7 @@ export async function processWeeklyElimination(tournamentId: string): Promise<{
   survivingTeams.forEach((team, index) => {
     const updatedTeamPoints = (team.points || 0) + pointsPerTeam;
     updates[`gameTeams/${team.id}/points`] = updatedTeamPoints;
+    updates[`gameTeams/${team.id}/eliminationBonus`] = (team.eliminationBonus || 0) + pointsPerTeam;
 
     const currentRoster = [...(team.memberUids || [])];
     const assignedThisTeam: string[] = [];
@@ -320,6 +321,8 @@ export async function processWeeklyElimination(tournamentId: string): Promise<{
           targetTeamName: team.name,
         });
         updates[`users/${mUid}/gameTeamId`] = team.id;
+        // Fresh join date: the old team's points were split evenly, members must not carry them too.
+        updates[`users/${mUid}/gameJoinedAt`] = now;
         updates[`gameTeams/${team.id}/memberJoinedAt/${mUid}`] = now;
       }
     });
@@ -377,6 +380,7 @@ export async function deleteAndRedistributeTeam(teamId: string): Promise<{
     survivingTeams.forEach((team, index) => {
       const updatedTeamPoints = (team.points || 0) + pointsPerTeam;
       updates[`gameTeams/${team.id}/points`] = updatedTeamPoints;
+      updates[`gameTeams/${team.id}/eliminationBonus`] = (team.eliminationBonus || 0) + pointsPerTeam;
 
       const currentRoster = [...(team.memberUids || [])];
       membersToReassign.forEach((mUid, mIdx) => {
@@ -390,6 +394,7 @@ export async function deleteAndRedistributeTeam(teamId: string): Promise<{
             targetTeamName: team.name,
           });
           updates[`users/${mUid}/gameTeamId`] = team.id;
+          updates[`users/${mUid}/gameJoinedAt`] = now;
           updates[`gameTeams/${team.id}/memberJoinedAt/${mUid}`] = now;
         }
       });
