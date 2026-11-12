@@ -814,7 +814,8 @@ async function executeRecalculateTournamentScores(): Promise<{
   // 1. Process B-2-B (1-on-1 Meetings)
   // Standard (100), Cross Team (200), Cross Chapter (500), Intercities (1000)
   allMeetings.forEach((m) => {
-    if (m.status === 'rejected') return;
+    // Only meetings that actually happened (accepted/completed) earn B2B points.
+    if (m.status !== 'accepted' && m.status !== 'completed') return;
     const actTime = getActivityTimestamp(m);
     const dateStr = m.scheduledDate || m.createdAt || 'N/A';
     const req = memberBreakdowns[m.requesterId];
@@ -1229,17 +1230,25 @@ async function executeRecalculateTournamentScores(): Promise<{
   const now = Date.now();
   Object.values(memberBreakdowns).forEach((m) => {
     if (m.teamId && m.joinedAtTimestamp && m.joinedAtTimestamp < now) {
-      const elapsedWeeks = Math.max(0, Math.floor((now - m.joinedAtTimestamp) / (7 * 24 * 60 * 60 * 1000)));
+      const WEEK = 7 * 24 * 60 * 60 * 1000;
+      const elapsedWeeks = Math.max(0, Math.floor((now - m.joinedAtTimestamp) / WEEK));
       if (elapsedWeeks > 0) {
-        // B-2-B weekly check
-        if (m.r2rCount < elapsedWeeks) {
-          const zeroWeeks = elapsedWeeks - m.r2rCount;
+        // Penalise each completed week with zero activity, not total count vs weeks
+        // (5 B2Bs in week 1 must not cover weeks 2-5).
+        const activeWeeks = (match: (e: typeof m.awardedEntries[number]) => boolean) =>
+          new Set(
+            m.awardedEntries
+              .filter(match)
+              .map((e) => Math.floor((e.timestamp - m.joinedAtTimestamp) / WEEK))
+              .filter((w) => w >= 0 && w < elapsedWeeks)
+          ).size;
+        const zeroWeeks = elapsedWeeks - activeWeeks((e) => e.type === 'meeting');
+        const noRefWeeks = elapsedWeeks - activeWeeks((e) => e.id.startsWith('ref_') && e.id.endsWith('_given'));
+        if (zeroWeeks > 0) {
           m.zeroB2BPenaltyWeeks = zeroWeeks;
           m.zeroB2BPenaltyPoints = Math.round(zeroWeeks * B2B_ZERO_WEEKLY_PENALTY * m.multiplier);
         }
-        // Referral weekly check
-        if (m.referralsCount < elapsedWeeks) {
-          const noRefWeeks = elapsedWeeks - m.referralsCount;
+        if (noRefWeeks > 0) {
           m.noReferralPenaltyWeeks = noRefWeeks;
           m.noReferralPenaltyPoints = Math.round(noRefWeeks * REFERRAL_ZERO_WEEKLY_PENALTY * m.multiplier);
         }

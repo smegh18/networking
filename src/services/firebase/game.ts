@@ -1,4 +1,4 @@
-import { get, ref, push, update, remove } from 'firebase/database';
+import { get, ref, push, update, remove, runTransaction } from 'firebase/database';
 import { rtdb } from '../../../firebase.config';
 import type {
   GameTournament,
@@ -452,14 +452,21 @@ export async function checkAndProcessEliminationIfDue(tournamentId: string = 'bb
     return { processed: false, reason: 'Deadline has not passed yet' };
   }
 
-  if (tourney.eliminationLock) {
+  // Atomic lock: a read-then-write let two clients both pass and eliminate two teams.
+  const lock = await runTransaction(
+    ref(rtdb, `gameTournaments/${tournamentId}/eliminationLock`),
+    (current) => (current ? undefined : true)
+  );
+  if (!lock.committed) {
     return { processed: false, reason: 'Elimination already in progress' };
   }
 
-  // Set lock immediately to avoid concurrent runs
-  await update(ref(rtdb), {
-    [`gameTournaments/${tournamentId}/eliminationLock`]: true,
-  });
+  // Re-check after acquiring: another client may have just finished and moved the deadline.
+  const fresh = (await get(ref(rtdb, `gameTournaments/${tournamentId}/weeklyEliminationDeadline`))).val();
+  if (Date.now() < new Date(fresh).getTime()) {
+    await update(ref(rtdb), { [`gameTournaments/${tournamentId}/eliminationLock`]: null });
+    return { processed: false, reason: 'Deadline has not passed yet' };
+  }
 
   try {
     const result = await processWeeklyElimination(tournamentId);
