@@ -1050,19 +1050,17 @@ async function executeRecalculateTournamentScores(): Promise<{
     const dateStr = v.createdAt || 'N/A';
     const inviter = memberBreakdowns[v.inviterUid];
     if (inviter && inviter.teamId && actTime >= inviter.joinedAtTimestamp) {
+      // A visitor scores 2,000 even when attended; induction points come only from the
+      // new member's sponsoredByUid (step 5), so they are not awarded twice.
       const hasJoined = v.status === 'attended';
-      const pts = calculateVisitorPoints({
-        hasInducted: hasJoined,
-        inductedWithin72h: true,
-        multiplier: inviter.multiplier,
-      });
-      const basePts = hasJoined ? INDUCTION_WITHIN_72H : VISITOR_POINTS;
+      const pts = calculateVisitorPoints({ multiplier: inviter.multiplier });
+      const basePts = VISITOR_POINTS;
       inviter.visitorsCount += 1;
       inviter.visitorsPoints += pts;
       inviter.awardedEntries.push({
         id: `visitor_${v.id}`,
         type: 'visitor',
-        typeLabel: hasJoined ? 'Visitor (Inducted)' : 'Visitor Invited',
+        typeLabel: hasJoined ? 'Visitor (Attended)' : 'Visitor Invited',
         memberUid: inviter.uid,
         memberName: inviter.name,
         teamId: inviter.teamId,
