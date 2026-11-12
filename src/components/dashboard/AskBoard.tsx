@@ -25,7 +25,7 @@ import { colors, typography, spacing, borderRadius, shadows } from '../../theme'
 import type { Ask, Chapter, User } from '../../types';
 import { normalizeStringArray, normalizeText, normalizeTextLower } from '../../utils/helpers';
 import { getCurrentUser } from '../../services/firebase/auth';
-import { getUser } from '../../services/firebase/firestore';
+import { getUser } from '../../services/firebase/userProfile';
 import { createCategoryRequest } from '../../admin/services/adminFirestore';
 
 interface AskBoardProps {
@@ -124,7 +124,13 @@ export const AskBoard: React.FC<AskBoardProps> = ({ onGiveReferral, onSchedule }
   }, [subcategoryOptions, subcategorySearch]);
 
   const filteredAsks = useMemo(() => {
-    let items = asks;
+    let items = asks.filter((a) => {
+      if (a.status === 'closed' || a.status === 'rejected') return false;
+      if (a.status === 'pending') {
+        return !!currentUser?.uid && a.askerUid === currentUser.uid;
+      }
+      return true;
+    });
     const q = normalizeTextLower(searchQuery);
 
     if (q) {
@@ -253,7 +259,8 @@ export const AskBoard: React.FC<AskBoardProps> = ({ onGiveReferral, onSchedule }
         askerUid: currentUser.uid,
         askerBusinessName: currentUser.businessName,
         askerPhone: currentUser.phone,
-        askerWhatsapp: currentUser.socialLinks.whatsapp || currentUser.phone,
+        askerWhatsapp: currentUser.socialLinks?.whatsapp || currentUser.phone,
+        status: 'pending',
         createdAt: new Date().toISOString(),
       });
       setShowPutAskModal(false);
@@ -261,10 +268,11 @@ export const AskBoard: React.FC<AskBoardProps> = ({ onGiveReferral, onSchedule }
       setAskCategory('');
       setAskCategorySearch('');
       setAskDescription('');
+      const submittedMsg = 'Your Ask has been submitted for admin approval! Once reviewed, it will appear on the Ask Board.';
       if (Platform.OS === 'web') {
-        window.alert(t('ask.askSubmitted'));
+        window.alert(submittedMsg);
       } else {
-        Alert.alert(t('ask.title'), t('ask.askSubmitted'));
+        Alert.alert(t('ask.title', 'Ask Board'), submittedMsg);
       }
     } catch {
       Alert.alert(t('common.error', 'Error'), t('ask.submitFailed', 'Failed to submit ask'));

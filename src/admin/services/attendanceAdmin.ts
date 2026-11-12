@@ -109,6 +109,10 @@ export async function saveEventCheckInRecord(args: {
   recordedAt: string;
   source: EventCheckInSource;
   updatedBy?: string;
+  hasBadge?: boolean;
+  hasDressCode?: boolean;
+  isSubstitute?: boolean;
+  substituteName?: string;
 }): Promise<EventCheckInRecord> {
   const snap = await get(ref(rtdb, `events/${args.eventId}`));
   if (!snap.exists()) {
@@ -137,6 +141,10 @@ export async function saveEventCheckInRecord(args: {
     userName: args.user.name,
     userPhone: args.user.phone,
     userEmail: args.user.email,
+    ...(typeof args.hasBadge === 'boolean' ? { hasBadge: args.hasBadge } : {}),
+    ...(typeof args.hasDressCode === 'boolean' ? { hasDressCode: args.hasDressCode } : {}),
+    ...(typeof args.isSubstitute === 'boolean' ? { isSubstitute: args.isSubstitute } : {}),
+    ...(args.substituteName ? { substituteName: args.substituteName } : {}),
   };
 
   await update(ref(rtdb, `events/${args.eventId}`), {

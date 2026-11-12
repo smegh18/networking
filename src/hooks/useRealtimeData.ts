@@ -10,8 +10,11 @@ import {
   subscribeToCollection,
   subscribeToPath,
   updateRecord,
+  fetchQueryByChild,
+  subscribeToQueryByChild,
 } from '../services/firebase/realtimeDb';
 import { DEFAULT_CHAPTER_ID, getUserChapterId } from '../utils/chapter';
+import type { AppNotification } from '../types';
 
 export function useRealtimeCollection<T>(path: string, idKey: string = 'id') {
   const [items, setItems] = useState<T[]>([]);
@@ -50,6 +53,43 @@ export function useRealtimeCollection<T>(path: string, idKey: string = 'id') {
       unsubscribe();
     };
   }, [path, idKey]);
+
+  return { items, loading };
+}
+
+export function useUserNotifications(userId: string | undefined) {
+  const [items, setItems] = useState<AppNotification[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!userId) {
+      setItems([]);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+
+    const unsubscribe = subscribeToQueryByChild<AppNotification>(
+      'notifications',
+      'userId',
+      userId,
+      (nextItems) => {
+        if (!cancelled) {
+          setItems(nextItems);
+          setLoading(false);
+        }
+      },
+      'id',
+      100,
+    );
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [userId]);
 
   return { items, loading };
 }

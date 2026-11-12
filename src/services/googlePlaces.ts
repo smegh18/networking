@@ -108,7 +108,7 @@ export async function fetchAddressDetails(placeId: string): Promise<ParsedAddres
 /**
  * Query public India postal API to resolve PIN code to city/state as a fallback.
  */
-export async function fetchPinCodeInfo(pinCode: string): Promise<{ city: string; state: string } | null> {
+export async function fetchPinCodeInfo(pinCode: string): Promise<{ city: string; state: string; areas: string[] } | null> {
   const clean = String(pinCode || '').replace(/\D/g, '').slice(0, 6);
   if (clean.length !== 6) return null;
   try {
@@ -121,7 +121,10 @@ export async function fetchPinCodeInfo(pinCode: string): Promise<{ city: string;
     const city = String(po.District || po.Division || '');
     const state = String(po.State || '');
     if (!city && !state) return null;
-    return { city, state };
+    const areas = (entry.PostOffice as Array<{ Name?: string }>)
+      .map((office) => String(office.Name || '').trim())
+      .filter((name) => name.length > 0);
+    return { city, state, areas };
   } catch (err) {
     return null;
   }

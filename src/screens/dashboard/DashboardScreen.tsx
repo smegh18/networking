@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Platform, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Platform, useWindowDimensions, Linking, Alert } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { CommonActions } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
 import { ScreenWrapper } from '../../components/layout/ScreenWrapper';
 import { Section } from '../../components/layout/Section';
 import { Avatar } from '../../components/ui/Avatar';
@@ -15,8 +16,9 @@ import { AskBoard } from '../../components/dashboard/AskBoard';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
-import { colors, typography, spacing } from '../../theme';
+import { colors, typography, spacing, borderRadius, shadows } from '../../theme';
 import { isEventVisibleToChapter } from '../../utils/eventAudience';
+import { isAdVisibleToChapter } from '../../utils/adAudience';
 import type {
   DashboardStackParamList,
   User,
@@ -91,19 +93,19 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
 
     const cityBusiness = currentUser?.location?.city
       ? approvedBusiness
-        .filter((b) => usersInCity.has(b.givenById) || usersInCity.has(b.givenToId))
+        .filter((b) => usersInCity.has(b.givenById) || usersInCity.has(b.givenToId) || (b.referredById && usersInCity.has(b.referredById)))
         .reduce((sum, b) => sum + (b.amount || 0), 0)
       : 0;
 
     const businessGiven = currentUser?.uid
-      ? approvedBusiness.filter((b) => b.givenById === currentUser.uid).length
+      ? approvedBusiness.filter((b) => b.givenById === currentUser.uid || (b.type === 'referral' && b.referredById === currentUser.uid)).length
       : 0;
     const businessReceived = currentUser?.uid
       ? approvedBusiness.filter((b) => b.givenToId === currentUser.uid).length
       : 0;
     const businessGivenAmount = currentUser?.uid
       ? approvedBusiness
-        .filter((b) => b.givenById === currentUser.uid)
+        .filter((b) => b.givenById === currentUser.uid || (b.type === 'referral' && b.referredById === currentUser.uid))
         .reduce((sum, b) => sum + (b.amount || 0), 0)
       : 0;
     const businessReceivedAmount = currentUser?.uid
@@ -144,30 +146,41 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
   const interactionsCount = useMemo(() => {
     if (!currentUser?.uid) return 0;
     const today = new Date().toISOString().split('T')[0];
-    return meetings.filter((meeting) =>
-      (meeting.requesterId === currentUser.uid || meeting.requesteeId === currentUser.uid) &&
-      (!meeting.viewedBy?.includes(currentUser.uid)) &&
-      (meeting.scheduledDate || '').slice(0, 10) >= today
-    ).length;
+    return meetings.filter((meeting) => {
+      if (meeting.requesteeId === currentUser.uid) {
+        return meeting.status === 'pending';
+      } else if (meeting.requesterId === currentUser.uid) {
+        return (!meeting.viewedBy?.includes(currentUser.uid)) && (meeting.scheduledDate || '').slice(0, 10) >= today;
+      }
+      return false;
+    }).length;
   }, [currentUser?.uid, meetings]);
 
   const referralCount = useMemo(() => {
     if (!currentUser?.uid) return 0;
-    const today = new Date().toISOString().split('T')[0];
-    return allReferrals.filter((ref) =>
-      (ref.giverId === currentUser.uid || ref.receiverId === currentUser.uid) &&
-      (!ref.viewedBy?.includes(currentUser.uid)) &&
-      (ref.createdAt || '').slice(0, 10) >= today
-    ).length;
+    return allReferrals.filter((ref) => {
+      if (ref.receiverId === currentUser.uid) {
+        return ref.status === 'pending';
+      } else if (ref.giverId === currentUser.uid) {
+        return !ref.viewedBy?.includes(currentUser.uid);
+      }
+      return false;
+    }).length;
   }, [currentUser?.uid, allReferrals]);
 
-  const liveAds = useMemo(
-    () =>
-      ads
-        .filter((ad) => ad.active !== false)
-        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
-    [ads],
-  );
+  const liveAds = useMemo(() => {
+    const userChapterId = currentUser?.chapterId ? String(currentUser.chapterId).trim() : '';
+    return ads
+      .filter((ad) => {
+        if (ad.active === false) return false;
+        if (ad.expiresAt) {
+          const exp = new Date(ad.expiresAt).getTime();
+          if (!isNaN(exp) && exp < Date.now()) return false;
+        }
+        return isAdVisibleToChapter(ad, userChapterId);
+      })
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }, [ads, currentUser?.chapterId]);
 
   const tabNav = navigation.getParent();
 
@@ -180,6 +193,19 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
 
   const handleGoToProfile = () => tabNav?.navigate('ProfileTab');
   const handleAdPress = (ad: Ad) => {
+    const redirectUrl = (ad.redirectUrl || ad.targetUrl)?.trim();
+    if (redirectUrl) {
+      const fullUrl =
+        redirectUrl.startsWith('http://') || redirectUrl.startsWith('https://')
+          ? redirectUrl
+          : `https://${redirectUrl}`;
+      Linking.openURL(fullUrl).catch((err) => {
+        console.error('Failed to open ad URL:', err);
+        Alert.alert(t('common.error', 'Error'), 'Unable to open link');
+      });
+      return;
+    }
+
     const targetType = ad.targetType || 'user';
     const targetId = (ad.targetId || '').trim();
     const normalize = (v?: string) => String(v || '').trim().toLowerCase();
@@ -264,6 +290,29 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
       {liveAds.length > 0 ? (
         <AdCarousel ads={liveAds} onAdPress={handleAdPress} />
       ) : null}
+
+      {/* BBCN Game Tournament Banner (Items 35, 40) */}
+      <TouchableOpacity
+        style={styles.tournamentBanner}
+        onPress={() => navigation.navigate('GameScreen')}
+        activeOpacity={0.9}
+      >
+        <View style={styles.tournamentBannerLeft}>
+          <View style={styles.tournamentTrophyCircle}>
+            <Ionicons name="trophy" size={20} color="#D97706" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={styles.tournamentBannerTitle}>BBCN Premier League</Text>
+              <View style={styles.tournamentLiveBadge}>
+                <Text style={styles.tournamentLiveText}>LIVE</Text>
+              </View>
+            </View>
+            <Text style={styles.tournamentBannerSubtitle}>Weekly elimination, twists & points leaderboard</Text>
+          </View>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color="#D97706" />
+      </TouchableOpacity>
 
       <Section title={t('dashboard.myStats')} style={isMobile ? styles.mobileCardSection : undefined}>
         <StatsRow stats={stats} />
@@ -369,5 +418,57 @@ const styles = StyleSheet.create({
   emptyEventsText: {
     ...typography.bodySmall,
     color: colors.textTertiary,
+  },
+  tournamentBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1.5,
+    borderColor: '#FDE68A',
+    borderRadius: borderRadius.lg,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    marginHorizontal: spacing.xl,
+    marginBottom: spacing.lg,
+    ...shadows.sm,
+  },
+  tournamentBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    flex: 1,
+  },
+  tournamentTrophyCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  tournamentBannerTitle: {
+    ...typography.bodySmallMedium,
+    color: '#92400E',
+    fontWeight: '800',
+  },
+  tournamentLiveBadge: {
+    backgroundColor: '#EF4444',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: borderRadius.xs,
+  },
+  tournamentLiveText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  tournamentBannerSubtitle: {
+    ...typography.captionSmall,
+    color: colors.textSecondary,
+    marginTop: 2,
   },
 });

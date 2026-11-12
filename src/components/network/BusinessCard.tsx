@@ -34,7 +34,7 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({ user, onPress }) => 
           {truncateText(user.businessDescription, 100)}
         </Text>
       ) : null}
-      {user.businessTags && user.businessTags.length > 0 && (
+      {/* {user.businessTags && user.businessTags.length > 0 && (
         <View style={styles.tags}>
           {user.businessTags.slice(0, 3).map((tag, index) => (
             <Chip key={index} label={tag} />
@@ -43,7 +43,7 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({ user, onPress }) => 
             <Text style={styles.moreTag}>+{user.businessTags.length - 3}</Text>
           )}
         </View>
-      )}
+      )} */}
     </TouchableOpacity>
   );
 };

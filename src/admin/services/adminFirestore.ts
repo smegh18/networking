@@ -13,6 +13,7 @@ import {
 } from 'firebase/database';
 import { rtdb, functions } from '../../../firebase.config';
 import { httpsCallable } from 'firebase/functions';
+import { closeAskAndReferrals } from '../../services/firebase/realtimeDb';
 import { useAuthStore } from '../../stores/authStore';
 import type {
   User,
@@ -84,52 +85,213 @@ async function backfillMissingUserChapters(users: User[]): Promise<void> {
 
 // ── Dashboard Stats ───────────────────────────────────────────────────────────
 
-export async function getAdminDashboardStats(currentUser?: User, isGlobalAdmin: boolean = true): Promise<AdminDashboardStats> {
+export async function getAdminDashboardStats(
+  currentUser?: User,
+  isGlobalAdmin: boolean = true,
+  targetChapterId?: string,
+): Promise<AdminDashboardStats> {
   const TIMEOUT = 8000;
 
-  const [usersSnap, chaptersSnap, eventsSnap, meetingsSnap, referralsSnap, adsSnap, asksSnap] =
-    await Promise.all([
-      withTimeout(get(ref(rtdb, 'users')), TIMEOUT),
-      withTimeout(get(ref(rtdb, 'chapters')), TIMEOUT),
-      withTimeout(get(ref(rtdb, 'events')), TIMEOUT),
-      withTimeout(get(ref(rtdb, 'meetings')), TIMEOUT),
-      withTimeout(get(ref(rtdb, 'referrals')), TIMEOUT),
-      withTimeout(get(ref(rtdb, 'ads')), TIMEOUT),
-      withTimeout(get(ref(rtdb, 'asks')), TIMEOUT),
-    ]);
+  const [
+    usersSnap,
+    chaptersSnap,
+    eventsSnap,
+    meetingsSnap,
+    referralsSnap,
+    adsSnap,
+    asksSnap,
+    businessSnap,
+    visitorInvitesSnap,
+    visitorInvitesLegacySnap,
+  ] = await Promise.all([
+    withTimeout(get(ref(rtdb, 'users')), TIMEOUT),
+    withTimeout(get(ref(rtdb, 'chapters')), TIMEOUT),
+    withTimeout(get(ref(rtdb, 'events')), TIMEOUT),
+    withTimeout(get(ref(rtdb, 'meetings')), TIMEOUT),
+    withTimeout(get(ref(rtdb, 'referrals')), TIMEOUT),
+    withTimeout(get(ref(rtdb, 'ads')), TIMEOUT),
+    withTimeout(get(ref(rtdb, 'asks')), TIMEOUT),
+    withTimeout(get(ref(rtdb, 'business')), TIMEOUT),
+    withTimeout(get(ref(rtdb, 'visitorInvites')), TIMEOUT),
+    withTimeout(get(ref(rtdb, 'visitor_invites')), TIMEOUT),
+  ]);
 
   const rawUsers = usersSnap ? snapToArray<User>(usersSnap, 'uid') : [];
+  const rawChapters = chaptersSnap ? snapToArray<Chapter>(chaptersSnap) : [];
   const rawEvents = eventsSnap ? snapToArray<Event>(eventsSnap) : [];
   const rawMeetings = meetingsSnap ? snapToArray<Meeting>(meetingsSnap) : [];
   const rawReferrals = referralsSnap ? snapToArray<Referral>(referralsSnap) : [];
   const rawAds = adsSnap ? snapToArray<Ad>(adsSnap) : [];
   const rawAsks = asksSnap ? snapToArray<Ask>(asksSnap) : [];
+  const rawBusiness = businessSnap ? snapToArray<Business>(businessSnap) : [];
+  const rawVisitorInvites = [
+    ...(visitorInvitesSnap ? snapToArray<VisitorInvite>(visitorInvitesSnap) : []),
+    ...(visitorInvitesLegacySnap ? snapToArray<VisitorInvite>(visitorInvitesLegacySnap) : []),
+  ];
 
-  const users = filterUsersByAdminScope(rawUsers, currentUser, isGlobalAdmin);
-  const events = filterEventsByAdminScope(rawEvents, currentUser, isGlobalAdmin);
-  const meetings = filterMeetingsByAdminScope(rawMeetings, rawUsers, currentUser, isGlobalAdmin);
-  const referrals = filterReferralsByAdminScope(rawReferrals, rawUsers, currentUser, isGlobalAdmin);
-  const ads = filterAdsByAdminScope(rawAds, rawUsers, currentUser, isGlobalAdmin);
-  const asks = filterAsksByAdminScope(rawAsks, rawUsers, currentUser, isGlobalAdmin);
-  
-  const chapters = chaptersSnap ? snapToArray<Chapter>(chaptersSnap) : [];
   const today = new Date().toISOString().split('T')[0];
 
+  const isChapterScope = Boolean(targetChapterId || (!isGlobalAdmin && currentUser?.chapterId));
+  const effectiveChapterId = targetChapterId || (!isGlobalAdmin ? currentUser?.chapterId : undefined);
+
+  if (isChapterScope && effectiveChapterId) {
+    const targetChapter = rawChapters.find((c) => c.id === effectiveChapterId);
+    const chapterUsers = rawUsers.filter((u) => u.chapterId === effectiveChapterId);
+    const chapterUserIds = new Set(chapterUsers.map((u) => u.uid));
+
+    const chapterEvents = rawEvents.filter(
+      (e) => e.chapterId === effectiveChapterId || (e.chapterIds && e.chapterIds.includes(effectiveChapterId)),
+    );
+    const chapterEventIds = new Set(chapterEvents.map((e) => e.id));
+
+    // Chapter Referrals
+    const chapterReferrals = rawReferrals.filter(
+      (r) => chapterUserIds.has(r.giverId) || chapterUserIds.has(r.receiverId),
+    );
+
+    // Chapter Business
+    const chapterBusinessEntries = rawBusiness.filter((b) => {
+      if (b.status && b.status !== 'approved') return false;
+      return (
+        b.chapterId === effectiveChapterId ||
+        chapterUserIds.has(b.givenById) ||
+        chapterUserIds.has(b.givenToId)
+      );
+    });
+    const chapterBusinessAmount = chapterBusinessEntries.reduce(
+      (sum, b) => sum + (Number(b.amount) || 0),
+      0,
+    );
+
+    // Chapter B-2-B
+    const chapterMeetings = rawMeetings.filter(
+      (m) =>
+        m.status !== 'rejected' &&
+        (chapterUserIds.has(m.requesterId) || chapterUserIds.has(m.requesteeId)),
+    );
+
+    // City Business
+    const chapterCity = targetChapter?.location?.city?.trim().toLowerCase();
+    let cityBusiness = 0;
+    if (chapterCity) {
+      const cityChapters = rawChapters.filter(
+        (c) => c.location?.city?.trim().toLowerCase() === chapterCity,
+      );
+      const cityChapterIds = new Set(cityChapters.map((c) => c.id));
+      const cityUserIds = new Set(
+        rawUsers
+          .filter(
+            (u) =>
+              cityChapterIds.has(u.chapterId) ||
+              u.location?.city?.trim().toLowerCase() === chapterCity,
+          )
+          .map((u) => u.uid),
+      );
+      const cityBusinessEntries = rawBusiness.filter((b) => {
+        if (b.status && b.status !== 'approved') return false;
+        return (
+          cityChapterIds.has(b.chapterId) ||
+          cityUserIds.has(b.givenById) ||
+          cityUserIds.has(b.givenToId)
+        );
+      });
+      cityBusiness = cityBusinessEntries.reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+    }
+
+    // Chapter Visitors
+    const chapterVisitors = rawVisitorInvites.filter(
+      (v) => chapterUserIds.has(v.inviterUid) || (v.eventId && chapterEventIds.has(v.eventId)),
+    );
+
+    // Chapter Referrals Business
+    const chapterReferralBusiness = chapterBusinessEntries
+      .filter((b) => b.type === 'referral' || Boolean(b.referredById))
+      .reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+
+    const activeChapterMembers = chapterUsers.filter((u) => u.isActive !== false).length;
+
+    return {
+      totalUsers: chapterUsers.length,
+      totalChapters: 1,
+      totalEvents: chapterEvents.length,
+      totalMeetings: chapterMeetings.length,
+      totalReferrals: chapterReferrals.length,
+      totalAds: rawAds.filter((a) => {
+        if (a.targetAudience === 'all' || a.chapterId === 'all' || a.chapterIds?.includes('all')) return true;
+        if (a.chapterIds?.includes(effectiveChapterId) || a.chapterId === effectiveChapterId) return true;
+        const owner = rawUsers.find((u) => u.uid === a.userId);
+        return owner && owner.chapterId === effectiveChapterId;
+      }).length,
+      totalAsks: rawAsks.filter((a) => {
+        const asker = rawUsers.find((u) => u.uid === a.askerUid);
+        return asker && asker.chapterId === effectiveChapterId;
+      }).length,
+      activeUsers: activeChapterMembers,
+      pendingReferrals: chapterReferrals.filter((r) => r.status === 'pending').length,
+      completedReferrals: chapterReferrals.filter((r) => r.status === 'completed').length,
+      upcomingEvents: chapterEvents.filter((e) => e.date >= today).length,
+      referralTotalAmount: chapterReferralBusiness,
+
+      totalCities: chapterCity ? 1 : 0,
+      totalMembers: activeChapterMembers,
+      totalBusiness: chapterBusinessAmount,
+      totalB2B: chapterMeetings.length,
+      totalVisitors: chapterVisitors.length,
+      referralsBusiness: chapterReferralBusiness,
+      cityBusiness: cityBusiness,
+    };
+  }
+
+  // Global Scope Calculation - count distinct cities where chapters are active
+  const uniqueCities = new Set<string>();
+  rawChapters.forEach((c) => {
+    let city = '';
+    if (c.location) {
+      if (typeof c.location === 'object' && c.location.city) {
+        city = String(c.location.city).trim();
+      } else if (typeof c.location === 'string') {
+        const parts = (c.location as string).split(',');
+        city = parts[0].trim();
+      }
+    }
+    if (city) {
+      uniqueCities.add(city.toLowerCase());
+    }
+  });
+
+  const activeMembers = rawUsers.filter((u) => u.isActive !== false).length;
+
+  const approvedBusiness = rawBusiness.filter((b) => !b.status || b.status === 'approved');
+  const totalBusiness = approvedBusiness.reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+
+  const totalB2B = rawMeetings.filter((m) => m.status !== 'rejected').length;
+
+  const totalVisitors = rawVisitorInvites.length;
+
+  const referralsBusiness = approvedBusiness
+    .filter((b) => b.type === 'referral' || Boolean(b.referredById))
+    .reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+
   return {
-    totalUsers: users.length,
-    totalChapters: chapters.length,
-    totalEvents: events.length,
-    totalMeetings: meetings.length,
-    totalReferrals: referrals.length,
-    totalAds: ads.length,
-    totalAsks: asks.length,
-    activeUsers: users.filter((u) => u.isActive !== false).length,
-    pendingReferrals: referrals.filter((r) => r.status === 'pending').length,
-    completedReferrals: referrals.filter((r) => r.status === 'completed').length,
-    upcomingEvents: events.filter((e) => e.date >= today).length,
-    referralTotalAmount: referrals
-      .filter((r) => r.status === 'completed')
-      .reduce((sum, r) => sum + (r.amount || 0), 0),
+    totalUsers: rawUsers.length,
+    totalChapters: rawChapters.length,
+    totalEvents: rawEvents.length,
+    totalMeetings: rawMeetings.length,
+    totalReferrals: rawReferrals.length,
+    totalAds: rawAds.length,
+    totalAsks: rawAsks.length,
+    activeUsers: activeMembers,
+    pendingReferrals: rawReferrals.filter((r) => r.status === 'pending').length,
+    completedReferrals: rawReferrals.filter((r) => r.status === 'completed').length,
+    upcomingEvents: rawEvents.filter((e) => e.date >= today).length,
+    referralTotalAmount: referralsBusiness,
+
+    totalCities: uniqueCities.size,
+    totalMembers: activeMembers,
+    totalBusiness: totalBusiness,
+    totalB2B: totalB2B,
+    totalVisitors: totalVisitors,
+    referralsBusiness: referralsBusiness,
   };
 }
 
@@ -197,15 +359,67 @@ export async function setPresidentCredentials(targetUid: string, password: strin
 // ── Chapter CRUD ──────────────────────────────────────────────────────────────
 
 export async function getAllChapters(): Promise<Chapter[]> {
-  const snap = await get(ref(rtdb, 'chapters'));
-  return snapToArray<Chapter>(snap);
+  const [chaptersSnap, usersSnap] = await Promise.all([
+    get(ref(rtdb, 'chapters')),
+    get(ref(rtdb, 'users')),
+  ]);
+
+  const chapters = snapToArray<Chapter>(chaptersSnap);
+  const users = snapToArray<User>(usersSnap, 'uid');
+
+  const memberCounts: Record<string, number> = {};
+  users.forEach((user) => {
+    const chapterId = getUserChapterId(user.chapterId);
+    if (chapterId) {
+      memberCounts[chapterId] = (memberCounts[chapterId] || 0) + 1;
+    }
+  });
+
+  return chapters.map((chapter) => ({
+    ...chapter,
+    memberCount: memberCounts[chapter.id] || 0,
+  }));
 }
 export async function createChapter(
   chapter: Omit<Chapter, 'id' | 'createdAt'>,
 ): Promise<string> {
   const newRef = push(ref(rtdb, 'chapters'));
+  const chapterId = newRef.key!;
   await set(newRef, { ...chapter, createdAt: toISO() });
-  return newRef.key!;
+
+  // Req 24: Make dummy profile by default in each chapter while creating a chapter
+  try {
+    const dummyUid = `dummy_${chapterId}`;
+    await set(ref(rtdb, `users/${dummyUid}`), {
+      uid: dummyUid,
+      name: `${chapter.name} Dummy Member`,
+      businessName: `${chapter.name} Services`,
+      businessDescription: `Default dummy member profile for ${chapter.name}`,
+      businessCategory: 'Services',
+      businessTags: ['Dummy Profile'],
+      businessPhotos: [],
+      chapterId: chapterId,
+      email: `dummy.${chapterId.toLowerCase()}@bbcn.in`,
+      phone: '9999999999',
+      socialLinks: { instagram: '', facebook: '', whatsapp: '9999999999', linkedin: '' },
+      location: chapter.location || { city: '', state: '' },
+      dateOfBirth: '1990-01-01',
+      language: 'en',
+      biometricEnabled: false,
+      role: 'member',
+      leadershipRole: 'member',
+      leadershipRolePoints: 0,
+      isDummy: true,
+      isActive: true,
+      profileComplete: true,
+      createdAt: toISO(),
+      updatedAt: toISO(),
+    });
+  } catch (err) {
+    console.error('Failed to create default dummy profile for chapter:', err);
+  }
+
+  return chapterId;
 }
 
 export async function updateChapter(id: string, data: Partial<Chapter>): Promise<void> {
@@ -307,6 +521,13 @@ export async function updateReferralStatusAdmin(
   await update(ref(rtdb, `referrals/${referralId}`), { status });
 }
 
+export async function updateReferralAdmin(
+  referralId: string,
+  data: Partial<Referral>,
+): Promise<void> {
+  await update(ref(rtdb, `referrals/${referralId}`), data);
+}
+
 // ── Business Transaction Management ───────────────────────────────────────────
 
 export async function getAllBusinessTransactions(): Promise<Business[]> {
@@ -332,7 +553,27 @@ export async function getBusinessAdmin(id: string): Promise<Business | null> {
 }
 
 export async function updateBusinessAdmin(id: string, data: Partial<Business>): Promise<void> {
+  const snap = await get(ref(rtdb, `business/${id}`));
+  const business = snap.val() as Business | null;
+  
   await update(ref(rtdb, `business/${id}`), { ...data, updatedAt: toISO() });
+
+  if (data.status === 'approved' && business) {
+    if (business.type === 'ask_board' && business.askId) {
+      await closeAskAndReferrals(business.askId);
+    }
+    // When referral-related business is accepted/approved, mark referral as completed
+    if (business.type === 'referral' && business.referralId) {
+      await update(ref(rtdb, `referrals/${business.referralId}`), {
+        status: 'completed',
+        amount: Number(data.amount !== undefined ? data.amount : business.amount) || 0,
+      });
+    }
+  } else if (data.status === 'rejected' && business && business.type === 'referral' && business.referralId) {
+    await update(ref(rtdb, `referrals/${business.referralId}`), {
+      status: 'pending',
+    });
+  }
 }
 
 export async function deleteBusinessTransaction(id: string): Promise<void> {
@@ -427,6 +668,13 @@ export async function getAllAsks(): Promise<Ask[]> {
 
 export async function deleteAsk(askId: string): Promise<void> {
   await remove(ref(rtdb, `asks/${askId}`));
+}
+
+export async function updateAskStatus(askId: string, status: 'approved' | 'rejected' | 'closed'): Promise<void> {
+  await update(ref(rtdb, `asks/${askId}`), {
+    status,
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 // ── Additional Deletion Methods for Member Activity ────────────────────────────

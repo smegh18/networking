@@ -10,6 +10,7 @@ import {
   Platform,
   useWindowDimensions,
   Animated,
+  Linking,
 } from 'react-native';
 import { colors, typography, borderRadius, spacing, shadows, layout } from '../../theme';
 import { Ad } from '../../types';
@@ -84,7 +85,17 @@ export const AdCarousel: React.FC<AdCarouselProps> = ({ ads, onAdPress }) => {
         isWeb ? styles.webCard : styles.mobileCard,
       ]}
       activeOpacity={0.9}
-      onPress={() => onAdPress?.(item)}
+      onPress={() => {
+        if (onAdPress) {
+          onAdPress(item);
+        } else {
+          const url = (item.redirectUrl || item.targetUrl)?.trim();
+          if (url) {
+            const fullUrl = url.startsWith('http://') || url.startsWith('https://') ? url : `https://${url}`;
+            Linking.openURL(fullUrl).catch(() => {});
+          }
+        }
+      }}
     >
       <Image
         source={{ uri: item.imageURL || 'https://via.placeholder.com/400x200/2563EB/FFFFFF?text=Business+Ad' }}

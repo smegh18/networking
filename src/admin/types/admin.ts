@@ -13,6 +13,15 @@ export interface AdminDashboardStats {
   completedReferrals: number;
   upcomingEvents: number;
   referralTotalAmount: number;
+
+  // Dashboard KPI fields
+  totalCities: number;
+  totalMembers: number;
+  totalBusiness: number;
+  totalB2B: number;
+  totalVisitors: number;
+  referralsBusiness: number;
+  cityBusiness?: number;
 }
 
 export interface AdminNavItem {
@@ -57,4 +66,6 @@ export type AdminStackParamList = {
   AdminNotifications: undefined;
   AdminBusinessConfig: undefined;
   AdminCategoryRequests: undefined;
+  AdminCreateMedia: undefined;
+  AdminGame: undefined;
 };

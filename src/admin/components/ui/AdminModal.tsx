@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback } from 'react-native';
+import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, DimensionValue } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, typography, spacing, borderRadius, shadows } from '../../../theme';
 
@@ -13,6 +13,7 @@ interface AdminModalProps {
   onConfirm: () => void;
   onCancel: () => void;
   children?: React.ReactNode;
+  maxWidth?: DimensionValue;
 }
 
 export const AdminModal: React.FC<AdminModalProps> = ({
@@ -25,13 +26,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onConfirm,
   onCancel,
   children,
+  maxWidth,
 }) => {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <TouchableWithoutFeedback onPress={onCancel}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
-            <View style={styles.modal}>
+            <View style={[styles.modal, maxWidth !== undefined ? { maxWidth } : null]}>
               <View style={styles.header}>
                 <Text style={styles.title}>{title}</Text>
                 <TouchableOpacity onPress={onCancel} activeOpacity={0.7}>

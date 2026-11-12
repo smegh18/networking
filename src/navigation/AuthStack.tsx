@@ -6,7 +6,6 @@ import LoginScreen from '../screens/auth/LoginScreen';
 import PhoneLoginScreen from '../screens/auth/PhoneLoginScreen';
 import OTPVerificationScreen from '../screens/auth/OTPVerificationScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
-import BiometricSetupScreen from '../screens/auth/BiometricSetupScreen';
 import LanguageSelectScreen from '../screens/auth/LanguageSelectScreen';
 import AdminLoginScreen from '../screens/auth/AdminLoginScreen';
 
@@ -26,7 +25,6 @@ export const AuthStack: React.FC<{ initialRouteName?: keyof AuthStackParamList }
       <Stack.Screen name="PhoneLogin" component={PhoneLoginScreen} />
       <Stack.Screen name="OTPVerification" component={OTPVerificationScreen} />
       <Stack.Screen name="Register" component={RegisterScreen} />
-      <Stack.Screen name="BiometricSetup" component={BiometricSetupScreen} />
       <Stack.Screen name="LanguageSelect" component={LanguageSelectScreen} />
       <Stack.Screen name="AdminLogin" component={AdminLoginScreen} />
     </Stack.Navigator>

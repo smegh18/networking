@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Linking, Platform } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Linking, Platform, NativeSyntheticEvent, TextLayoutEventData } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Card } from '../ui/Card';
@@ -16,6 +16,21 @@ interface AskCardProps {
 
 export const AskCard: React.FC<AskCardProps> = ({ ask, chapterName, onGiveReferral, onSchedule }) => {
   const { t } = useTranslation();
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [canExpand, setCanExpand] = useState(false);
+
+  useEffect(() => {
+    // If description has multiple lines or is long enough to span > 2 lines (~90 characters), enable expand toggle
+    if (ask.description && (ask.description.includes('\n') || ask.description.length > 90)) {
+      setCanExpand(true);
+    }
+  }, [ask.description]);
+
+  const handleTextLayout = (e: NativeSyntheticEvent<TextLayoutEventData>) => {
+    if (!canExpand && e.nativeEvent.lines && e.nativeEvent.lines.length > 2) {
+      setCanExpand(true);
+    }
+  };
 
   const handleCall = () => {
     Linking.openURL(`tel:${ask.askerPhone}`);
@@ -37,6 +52,12 @@ export const AskCard: React.FC<AskCardProps> = ({ ask, chapterName, onGiveReferr
             <Ionicons name="briefcase-outline" size={14} color={colors.primary} />
             <Text style={styles.serviceBadgeText}>{ask.service}</Text>
           </View>
+          {ask.status === 'pending' && (
+            <View style={styles.pendingBadge}>
+              <Ionicons name="hourglass-outline" size={12} color="#D97706" />
+              <Text style={styles.pendingBadgeText}>Pending Approval</Text>
+            </View>
+          )}
         </View>
         <Text style={styles.timeText}>{timeAgo}</Text>
       </View>
@@ -55,10 +76,41 @@ export const AskCard: React.FC<AskCardProps> = ({ ask, chapterName, onGiveReferr
         </View>
       ) : null}
 
+      {/* Hidden text to measure full line count if not already determined */}
+      {!canExpand && (
+        <Text
+          style={[styles.description, styles.hiddenMeasureText]}
+          onTextLayout={handleTextLayout}
+          aria-hidden={true}
+        >
+          {ask.description}
+        </Text>
+      )}
+
       {/* Description */}
-      <Text style={styles.description} numberOfLines={3}>
+      <Text
+        style={[
+          styles.description,
+          canExpand && styles.descriptionWithExpand,
+        ]}
+        numberOfLines={isExpanded ? undefined : 2}
+      >
         {ask.description}
       </Text>
+
+      {/* Show more / Show less button */}
+      {canExpand && (
+        <TouchableOpacity
+          style={styles.showMoreBtn}
+          onPress={() => setIsExpanded(!isExpanded)}
+          activeOpacity={0.7}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Text style={styles.showMoreText}>
+            {isExpanded ? t('common.showLess', 'Show less') : t('common.showMore', 'Show more')}
+          </Text>
+        </TouchableOpacity>
+      )}
 
       {/* Asker info */}
       <View style={styles.askerRow}>
@@ -148,6 +200,22 @@ const styles = StyleSheet.create({
     color: colors.primary,
     flexShrink: 1,
   },
+  pendingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: borderRadius.sm,
+    gap: 4,
+  },
+  pendingBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#B45309',
+  },
   timeText: {
     ...typography.caption,
     color: colors.textTertiary,
@@ -180,6 +248,26 @@ const styles = StyleSheet.create({
     color: colors.text,
     lineHeight: 22,
     marginBottom: spacing.lg,
+  },
+  descriptionWithExpand: {
+    marginBottom: spacing.xs,
+  },
+  showMoreBtn: {
+    marginBottom: spacing.md,
+    alignSelf: 'flex-start',
+    paddingVertical: spacing.xs,
+  },
+  showMoreText: {
+    ...typography.captionMedium,
+    color: colors.primary,
+    fontWeight: '600',
+  },
+  hiddenMeasureText: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    opacity: 0,
+    zIndex: -999,
   },
   askerRow: {
     flexDirection: 'row',

@@ -20,9 +20,8 @@ import { useTranslation } from 'react-i18next';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { get, ref, set } from 'firebase/database';
 import { rtdb } from '../../../firebase.config';
-import { checkIdentifiersAvailability, getCurrentUser, sendOTPEmail, verifyEmailOtpAndAttach } from '../../services/firebase/auth';
-import { getUser } from '../../services/firebase/firestore';
-import { createCategoryRequest, getPendingCategoryRequest } from '../../admin/services/adminFirestore';
+import { checkIdentifiersAvailability, getCurrentUser, sendOTPEmail, verifyEmailOtpAndAttach, restartRegistration, signOut } from '../../services/firebase/auth';
+import { getUser } from '../../services/firebase/userProfile';
 import { APP_CONFIG_PATH, fetchRecord } from '../../services/firebase/realtimeDb';
 import { fetchPinCodeInfo } from '../../services/googlePlaces';
 import { clearPendingRegistration, setPendingRegistration } from '../../services/onboarding/pendingRegistration';
@@ -35,6 +34,7 @@ import { borderRadius, colors, spacing, typography } from '../../theme';
 import type { AuthStackParamList, Chapter, User } from '../../types';
 import { DEFAULT_CHAPTER_ID, DEFAULT_CHAPTER_NAME, getUserChapterId } from '../../utils/chapter';
 import { normalizeStringArray, normalizeTextLower } from '../../utils/helpers';
+import { createAppNotification } from '../../utils/notifications';
 
 type RegisterNavigationProp = StackNavigationProp<AuthStackParamList, 'Register'>;
 type RegisterRouteProp = RouteProp<AuthStackParamList, 'Register'>;
@@ -47,9 +47,9 @@ interface RegisterScreenProps {
 type FormErrors = {
   firstName?: string;
   lastName?: string;
+  sponsoredBy?: string;
   businessName?: string;
   companyType?: string;
-  companyCategory?: string;
   email?: string;
   phone?: string;
   whatsAppNumber?: string;
@@ -105,12 +105,13 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
   const [currentStep, setCurrentStep] = useState(0);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [sponsoredBy, setSponsoredBy] = useState('');
+  const [selectedSponsor, setSelectedSponsor] = useState<User | null>(null);
+  const [sponsorSearch, setSponsorSearch] = useState('');
+  const [sponsorDropdownOpen, setSponsorDropdownOpen] = useState(false);
   const [businessName, setBusinessName] = useState('');
   const [companyType, setCompanyType] = useState('');
   const [companyTypeDropdownOpen, setCompanyTypeDropdownOpen] = useState(false);
-  const [companyCategory, setCompanyCategory] = useState('');
-  const [categorySearch, setCategorySearch] = useState('');
-  const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
   const [email, setEmail] = useState(initialEmail);
   const [isEmailOtpSent, setIsEmailOtpSent] = useState(false);
   const [isEmailVerified, setIsEmailVerified] = useState(!!initialEmail);
@@ -145,7 +146,6 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
   const [fallbackBusinessCategories, setFallbackBusinessCategories] = useState<string[]>([]);
   const scrollRef = useRef<ScrollView | null>(null);
   const scrollContentRef = useRef<View | null>(null);
-  const categorySectionRef = useRef<View | null>(null);
   const dropdownMaxHeight = useDropdownMaxHeight(180);
   const keyboardHeight = useKeyboardHeight();
   const businessCategories = useMemo(
@@ -156,6 +156,19 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
     [businessConfig.businessCategories, fallbackBusinessCategories],
   );
   const { items: userProfiles, loading: usersLoading } = useRealtimeCollection<User>('users', 'uid');
+
+  const filteredSponsors = useMemo(() => {
+    const q = normalizeTextLower(sponsorSearch || sponsoredBy);
+    const activeMembers = userProfiles.filter((u) => u.isActive !== false && !u.isDummy && u.name);
+    if (!q) return activeMembers.slice(0, 10);
+    return activeMembers
+      .filter(
+        (u) =>
+          normalizeTextLower(u.name).includes(q) ||
+          normalizeTextLower(u.businessName || '').includes(q)
+      )
+      .slice(0, 10);
+  }, [userProfiles, sponsorSearch, sponsoredBy]);
 
   useEffect(() => {
     const uid = getCurrentUser()?.uid;
@@ -217,46 +230,12 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
     setIsPhoneVerified(true);
   }, [initialPhone]);
 
-  useEffect(() => {
-    if (!categoryDropdownOpen || currentStep !== 1) return;
-    const contentRef = scrollContentRef.current;
-    const sectionRef = categorySectionRef.current;
-    if (!contentRef || !sectionRef) return;
-    const t = setTimeout(() => {
-      if (typeof sectionRef.measureLayout === 'function') {
-        sectionRef.measureLayout(
-          contentRef as unknown as number,
-          (_x: number, y: number) => {
-            scrollRef.current?.scrollTo({
-              y: Math.max(0, y - 100),
-              animated: true,
-            });
-          },
-          () => {},
-        );
-      }
-    }, 150);
-    return () => clearTimeout(t);
-  }, [categoryDropdownOpen, currentStep]);
-
-  const filteredCategories = useMemo(() => {
-    const queryText = normalizeTextLower(categorySearch);
-    if (!queryText) return businessCategories;
-    return businessCategories.filter((cat) =>
-      normalizeTextLower(cat).includes(queryText),
-    );
-  }, [businessCategories, categorySearch]);
-
   const filteredAreaOptions = useMemo(() => {
     const query = businessArea.trim().toLowerCase();
     const options = areas.map((area) => area.name);
     const uniqueOptions = Array.from(new Set([...(query ? options.filter((name) => name.toLowerCase().includes(query)) : options), query].filter(Boolean)));
     return uniqueOptions.slice(0, 10);
   }, [areas, businessArea]);
-  const normalizedCategorySearch = normalizeTextLower(categorySearch);
-  const canCreateCategory = !!normalizedCategorySearch
-    && !businessCategories.some((cat) => normalizeTextLower(cat) === normalizeTextLower(normalizedCategorySearch));
-  const showCategoryDropdown = categoryDropdownOpen && !companyCategory && (filteredCategories.length > 0 || canCreateCategory);
   const chapterOptions = useMemo<Chapter[]>(
     () =>
       chapters.length > 0
@@ -287,6 +266,29 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
   const clearError = (field: keyof FormErrors) => {
     if (!errors[field]) return;
     setErrors((prev) => ({ ...prev, [field]: undefined }));
+  };
+
+  const handleRestartRegistration = () => {
+    Alert.alert(
+      t('register.restartTitle', 'Restart Registration'),
+      t('register.restartMessage', 'Are you sure you want to restart your registration? This will delete any saved progress.'),
+      [
+        { text: t('common.cancel', 'Cancel'), style: 'cancel' },
+        { 
+          text: t('common.restart', 'Restart'), 
+          style: 'destructive',
+          onPress: async () => {
+            setIsSubmitting(true);
+            try {
+              await restartRegistration();
+            } catch (err: any) {
+              Alert.alert('Error', err.message || 'Failed to restart registration.');
+              setIsSubmitting(false);
+            }
+          }
+        }
+      ]
+    );
   };
 
   const resetEmailVerification = () => {
@@ -383,74 +385,27 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
     setCompanyTypeDropdownOpen(false);
   };
 
-  const handleSelectCategory = (category: string) => {
-    setCompanyCategory(category);
-    setCategorySearch(category);
-    setCategoryDropdownOpen(false);
-    clearError('companyCategory');
-  };
-
-  const handleClearCategory = () => {
-    setCompanyCategory('');
-    setCategorySearch('');
-    setCategoryDropdownOpen(false);
-  };
-
   const handleSelectChapter = (chapter: Chapter) => {
     setChapterId(chapter.id);
     setChapterSearch(chapter.name);
     setChapterDropdownOpen(false);
     clearError('chapterId');
-  };
 
-  const handleRequestCategory = async () => {
-    const rawRequestedCategory = categorySearch.trim().replace(/\s+/g, ' ');
-    const requestedCategory = rawRequestedCategory;
-    if (!requestedCategory || !canCreateCategory) return;
-
-    try {
-      const authUser = getCurrentUser();
-      const uid = authUser?.uid;
-
-      if (!uid) {
-        Alert.alert(
-          t('common.error', 'Error'),
-          t('register.sessionExpired', 'Session expired. Please sign in again.'),
-        );
-        return;
-      }
-
-      const requestedByName = [
-        `${firstName}`.trim(),
-        `${lastName}`.trim(),
-      ].filter(Boolean).join(' ') || authUser?.displayName || authUser?.email || 'Unknown User';
-      const requestedByBusinessName = businessName.trim() || 'Unknown Business';
-
-      await createCategoryRequest({
-        category: requestedCategory,
-        requestedById: uid,
-        requestedByName,
-        requestedByBusinessName,
-        status: 'pending',
-      });
-
-      // Set the companyCategory to the requested value so user can proceed with validation
-      setCompanyCategory(requestedCategory);
-      setCategorySearch('');
-      setCategoryDropdownOpen(false);
-
-      Alert.alert(
-        t('register.categoryRequestSentTitle', 'Category Request Sent'),
-        t('register.categoryRequestSentMessage', 'Your category request has been sent to admin for approval. Please select an existing category or try again later.')
-      );
-    } catch (err) {
-      console.error('Failed to submit category request:', err);
-      Alert.alert(
-        t('common.error', 'Error'),
-        t('register.categoryRequestFailed', 'Failed to send category request. Please try again.')
-      );
+    // Auto-fill city, state, and pin code from chapter location
+    if (chapter.location?.city) {
+      setBusinessCity(chapter.location.city);
+      clearError('city');
+    }
+    if (chapter.location?.state) {
+      setBusinessState(chapter.location.state);
+      clearError('state');
+    }
+    if (chapter.location?.pinCode) {
+      setBusinessPinCode(chapter.location.pinCode);
+      clearError('pinCode');
     }
   };
+
 
 
   const handleClearChapter = () => {
@@ -467,12 +422,12 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
     if (stepIndex === 0) {
       if (!firstName.trim()) nextErrors.firstName = t('register.firstNameRequired', 'First name is required');
       if (!lastName.trim()) nextErrors.lastName = t('register.lastNameRequired', 'Last name is required');
+      if (!sponsoredBy.trim()) nextErrors.sponsoredBy = 'Sponsored by is required. You cannot proceed without providing who sponsored you.';
     }
 
     if (stepIndex === 1) {
       if (!businessName.trim()) nextErrors.businessName = t('register.businessNameRequired', 'Business name is required');
       if (!companyType.trim()) nextErrors.companyType = t('register.businessCategoryRequired', 'Company type is required');
-      if (!companyCategory.trim()) nextErrors.companyCategory = t('register.companyCategoryRequired', 'Company category is required');
     }
 
     if (stepIndex === 2) {
@@ -550,20 +505,6 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
   const handleCreateAccount = async () => {
     if (!validateAll()) return;
 
-    const pendingCategory = companyCategory.trim();
-
-    // Check if the company category has a pending request
-    if (pendingCategory) {
-      const pendingRequest = await getPendingCategoryRequest(pendingCategory);
-      if (pendingRequest) {
-        Alert.alert(
-          t('common.error', 'Error'),
-          t('register.categoryPendingApproval', 'Please wait 24 hours until admin approves category')
-        );
-        return;
-      }
-    }
-
     const uid = getCurrentUser()?.uid;
     if (!uid) {
       Alert.alert(
@@ -595,7 +536,7 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
         if (existingByEmail && existingByEmail !== uid) {
           await AsyncStorage.setItem('netconnect_signin_email', finalEmail);
           setNewUser(false);
-          navigation.reset({ index: 0, routes: [{ name: 'BiometricSetup' }] });
+          navigation.reset({ index: 0, routes: [{ name: 'LanguageSelect' }] });
           return;
         }
       }
@@ -641,7 +582,7 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
         businessName: businessName.trim(),
         businessDescription: '',
         companyType: companyType.trim(),
-        businessCategory: companyCategory.trim(),
+        businessCategory: '',
         businessTags: [],
         businessPhotos: [],
         services: [],
@@ -672,6 +613,9 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
         leadershipRole: 'member',
         leadershipRolePoints: 0,
         leadershipRoleCity: '',
+        sponsoredBy: sponsoredBy.trim(),
+        sponsoredByName: selectedSponsor?.name || sponsoredBy.trim(),
+        sponsoredByUid: selectedSponsor?.uid || '',
         // New registrations require admin approval.
         isActive: false,
         profileComplete: true,
@@ -679,15 +623,44 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
         updatedAt: now,
       };
 
-      await set(ref(rtdb, 'users/' + uid), userRecord);
+      const userRef = ref(rtdb, 'users/' + uid);
+      await set(userRef, userRecord);
       if (finalEmail) await AsyncStorage.setItem('netconnect_signin_email', finalEmail);
+
+      // Broadcast new registration notification to everyone (Requirement 34)
+      try {
+        const matchingChapter = chapters.find((c) => c.id === chapterId);
+        const chapterLabel = matchingChapter?.name ? ` (${matchingChapter.name})` : '';
+        const notifTitle = 'New Member Registered';
+        const notifBody = `${fullName} from ${businessName.trim()}${chapterLabel} has registered on BBCN!`;
+
+        userProfiles.forEach((existingUser) => {
+          if (existingUser.uid && existingUser.uid !== uid && existingUser.isActive !== false) {
+            void createAppNotification({
+              userId: existingUser.uid,
+              type: 'system',
+              title: notifTitle,
+              body: notifBody,
+              data: {
+                type: 'new_registration',
+                newMemberUid: uid,
+                newMemberName: fullName,
+                chapterId: chapterId,
+              },
+            });
+          }
+        });
+      } catch (errNotif) {
+        console.error('Failed to broadcast new registration notification:', errNotif);
+      }
+
       try {
         await clearPendingRegistration();
       } catch {
         // ignore cleanup failures; continue with navigation
       }
       setNewUser(false);
-      navigation.reset({ index: 0, routes: [{ name: 'BiometricSetup' }] });
+      navigation.reset({ index: 0, routes: [{ name: 'LanguageSelect' }] });
     } catch {
       Alert.alert(
         t('common.error', 'Error'),
@@ -845,6 +818,101 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
             icon="person-outline"
             autoCapitalize="words"
           />
+
+          <Text style={styles.inputLabel}>
+            Sponsored by <Text style={{ color: colors.error }}>*</Text>
+          </Text>
+          {selectedSponsor ? (
+            <View style={styles.selectedSponsorCard}>
+              <View style={styles.selectedSponsorInfo}>
+                <Ionicons name="checkmark-circle" size={22} color={colors.success} />
+                <View style={{ marginLeft: spacing.sm, flex: 1 }}>
+                  <Text style={styles.selectedSponsorName}>{selectedSponsor.name}</Text>
+                  <Text style={styles.selectedSponsorSub}>
+                    {selectedSponsor.businessName ? `${selectedSponsor.businessName} • ` : ''}BBCN Member
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  setSelectedSponsor(null);
+                  setSponsoredBy('');
+                  setSponsorSearch('');
+                  clearError('sponsoredBy');
+                }}
+                style={styles.clearSponsorBtn}
+                accessibilityLabel="Clear sponsor selection"
+              >
+                <Ionicons name="close-circle" size={22} color={colors.textTertiary} />
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.dropdownWrapper}>
+              <TextInput
+                placeholder="Search member or type sponsor name..."
+                value={sponsorSearch || sponsoredBy}
+                onChangeText={(value) => {
+                  setSponsorSearch(value);
+                  setSponsoredBy(value);
+                  clearError('sponsoredBy');
+                  setSponsorDropdownOpen(true);
+                }}
+                onFocus={() => setSponsorDropdownOpen(true)}
+                error={errors.sponsoredBy}
+                icon="people-outline"
+              />
+              {sponsorDropdownOpen && (
+                <View style={styles.dropdownList}>
+                  <ScrollView style={{ maxHeight: 180 }} keyboardShouldPersistTaps="handled">
+                    {filteredSponsors.map((m) => (
+                      <TouchableOpacity
+                        key={m.uid}
+                        style={styles.dropdownItem}
+                        onPress={() => {
+                          setSelectedSponsor(m);
+                          setSponsoredBy(m.name);
+                          setSponsorSearch(m.name);
+                          setSponsorDropdownOpen(false);
+                          clearError('sponsoredBy');
+                        }}
+                      >
+                        <View style={styles.chapterOptionTextWrap}>
+                          <Text style={styles.dropdownItemText}>{m.name}</Text>
+                          <Text style={styles.chapterOptionMeta}>
+                            {m.businessName ? `${m.businessName} • ` : ''}Member
+                          </Text>
+                        </View>
+                        <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+                      </TouchableOpacity>
+                    ))}
+                    {sponsorSearch.trim().length > 0 &&
+                      !filteredSponsors.some(
+                        (f) => f.name.toLowerCase() === sponsorSearch.trim().toLowerCase()
+                      ) && (
+                        <TouchableOpacity
+                          style={styles.dropdownItem}
+                          onPress={() => {
+                            setSelectedSponsor(null);
+                            setSponsoredBy(sponsorSearch.trim());
+                            setSponsorDropdownOpen(false);
+                            clearError('sponsoredBy');
+                          }}
+                        >
+                          <View style={styles.chapterOptionTextWrap}>
+                            <Text style={styles.dropdownItemText}>Use "{sponsorSearch.trim()}"</Text>
+                            <Text style={styles.chapterOptionMeta}>Custom Sponsor Name</Text>
+                          </View>
+                          <Ionicons name="add-circle-outline" size={18} color={colors.primary} />
+                        </TouchableOpacity>
+                      )}
+                  </ScrollView>
+                </View>
+              )}
+            </View>
+          )}
+          {errors.sponsoredBy && !selectedSponsor ? (
+            <Text style={styles.errorText}>{errors.sponsoredBy}</Text>
+          ) : null}
         </>
       );
     }
@@ -908,82 +976,6 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
             ) : null}
 
             {errors.companyType ? <Text style={styles.errorText}>{errors.companyType}</Text> : null}
-          </View>
-
-          <Text style={styles.inputLabel}>{t('register.companyCategory', 'Company Category')}</Text>
-          <View ref={categorySectionRef} style={styles.dropdownWrapper} collapsable={false}>
-            <TouchableOpacity
-              activeOpacity={0.9}
-              onPress={() => {
-                if (!companyCategory) {
-                  setCategoryDropdownOpen((open) => !open);
-                }
-              }}
-            >
-              <View
-                style={[
-                  styles.dropdownInputRow,
-                  categoryDropdownOpen && styles.dropdownInputRowFocused,
-                  errors.companyCategory && styles.dropdownInputRowError,
-                ]}
-              >
-                <Ionicons name="grid-outline" size={18} color={colors.textTertiary} />
-                <RNTextInput
-                  style={styles.dropdownSearchInput}
-                  value={companyCategory || categorySearch}
-                  onChangeText={(text) => {
-                    if (!companyCategory) {
-                      setCategorySearch(text);
-                      setCategoryDropdownOpen(true);
-                    }
-                  }}
-                  onFocus={() => {
-                    if (!companyCategory) setCategoryDropdownOpen(true);
-                  }}
-                  onBlur={() => {
-                    setTimeout(() => setCategoryDropdownOpen(false), Platform.OS === 'android' ? 300 : 180);
-                  }}
-                  placeholder={t('register.companyCategoryPlaceholder', 'Select company category')}
-                  placeholderTextColor={colors.textTertiary}
-                  editable={!companyCategory}
-                />
-                {companyCategory ? (
-                  <TouchableOpacity onPress={handleClearCategory}>
-                    <Ionicons name="close-circle" size={20} color={colors.textTertiary} />
-                  </TouchableOpacity>
-                ) : (
-                  <Ionicons name="chevron-down" size={18} color={colors.textTertiary} />
-                )}
-              </View>
-            </TouchableOpacity>
-
-            {showCategoryDropdown ? (
-              <ScrollView
-                style={[styles.dropdownList, { maxHeight: dropdownMaxHeight }]}
-                keyboardShouldPersistTaps="handled"
-                nestedScrollEnabled
-              >
-                {canCreateCategory ? (
-                  <TouchableOpacity style={styles.serviceCreateItem} onPress={handleRequestCategory}>
-                    <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.primary} />
-                    <Text style={styles.serviceCreateText}>
-                      {t('register.requestCategoryTag', 'Request "{{category}}"', { category: normalizedCategorySearch })}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-                {filteredCategories.map((cat) => (
-                  <TouchableOpacity
-                    key={cat}
-                    style={styles.dropdownItem}
-                    onPress={() => handleSelectCategory(cat)}
-                  >
-                    <Text style={styles.dropdownItemText}>{cat}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            ) : null}
-
-            {errors.companyCategory ? <Text style={styles.errorText}>{errors.companyCategory}</Text> : null}
           </View>
         </>
       );
@@ -1196,6 +1188,57 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
             style={styles.multiline}
           />
         </View>
+        <TextInput
+          label={t('register.pinCode', 'PIN Code')}
+          placeholder={t('register.pinCodePlaceholder', '6-digit PIN code')}
+          value={businessPinCode}
+          onChangeText={(value) => {
+            const cleanedValue = value.replace(/\D/g, '').slice(0, 6);
+            setBusinessPinCode(cleanedValue);
+            clearError('pinCode');
+
+            if (cleanedValue.length === 6) {
+              const location = lookupCityStateFromPinCode(cleanedValue);
+              if (location) {
+                setBusinessCity(location.city);
+                setBusinessState(location.state);
+                clearError('city');
+                clearError('state');
+              }
+              // Query postal API for city/state and area suggestions
+              (async () => {
+                const remote = await fetchPinCodeInfo(cleanedValue);
+                if (remote) {
+                  if (!location) {
+                    setBusinessCity(remote.city);
+                    setBusinessState(remote.state);
+                    clearError('city');
+                    clearError('state');
+                  }
+                  if (remote.areas.length > 0) {
+                    setAreas(remote.areas.map((name) => ({ id: name.toLowerCase(), name })));
+                    setAreasLoading(false);
+                    if (remote.areas.length === 1) {
+                      setBusinessArea(remote.areas[0]);
+                    } else {
+                      setBusinessArea('');
+                      setAreaDropdownOpen(true);
+                    }
+                  }
+                }
+              })();
+            } else {
+              // Clear area suggestions when pin code is incomplete
+              setAreas([]);
+              setBusinessArea('');
+              setAreaDropdownOpen(false);
+            }
+          }}
+          error={errors.pinCode}
+          icon="pin-outline"
+          keyboardType="number-pad"
+          maxLength={6}
+        />
         <View style={styles.addressAutocompleteWrap}>
           <TextInput
             label={t('register.area', 'Area')}
@@ -1230,41 +1273,6 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
             </View>
           ) : null}
         </View>
-        <TextInput
-          label={t('register.pinCode', 'PIN Code')}
-          placeholder={t('register.pinCodePlaceholder', '6-digit PIN code')}
-          value={businessPinCode}
-          onChangeText={(value) => {
-            const cleanedValue = value.replace(/\D/g, '').slice(0, 6);
-            setBusinessPinCode(cleanedValue);
-            clearError('pinCode');
-
-            if (cleanedValue.length === 6) {
-              const location = lookupCityStateFromPinCode(cleanedValue);
-              if (location) {
-                setBusinessCity(location.city);
-                setBusinessState(location.state);
-                clearError('city');
-                clearError('state');
-              } else {
-                // Fallback: query public postal API for city/state
-                (async () => {
-                  const remote = await fetchPinCodeInfo(cleanedValue);
-                  if (remote) {
-                    setBusinessCity(remote.city);
-                    setBusinessState(remote.state);
-                    clearError('city');
-                    clearError('state');
-                  }
-                })();
-              }
-            }
-          }}
-          error={errors.pinCode}
-          icon="pin-outline"
-          keyboardType="number-pad"
-          maxLength={6}
-        />
         <View style={styles.addressGrid}>
           <TextInput
             label={t('register.city', 'City')}
@@ -1329,14 +1337,20 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={categoryDropdownOpen ? 'none' : 'on-drag'}
+          keyboardDismissMode='on-drag'
         >
         <View ref={scrollContentRef} style={styles.container} collapsable={false}>
           <View style={styles.topBar}>
-            <TouchableOpacity style={styles.backButton} onPress={handleBack}>
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <TouchableOpacity style={styles.backButton} onPress={handleBack}>
+                <Ionicons name="arrow-back" size={22} color={colors.text} />
+              </TouchableOpacity>
+              <Text style={styles.title}>{t('register.title', 'Create Account')}</Text>
+            </View>
+            <TouchableOpacity onPress={handleRestartRegistration} disabled={isSubmitting} style={styles.restartButton}>
+              <Ionicons name="refresh" size={18} color={colors.error} />
+              <Text style={styles.restartButtonText}>{t('common.restart', 'Restart')}</Text>
             </TouchableOpacity>
-            <Text style={styles.title}>{t('register.title', 'Create Account')}</Text>
           </View>
 
           <View style={styles.timelineWrap}>
@@ -1446,7 +1460,20 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: spacing.lg,
+  },
+  restartButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  restartButtonText: {
+    ...typography.bodySmall,
+    color: colors.error,
+    fontWeight: '600',
   },
   backButton: {
     width: 36,
@@ -1769,6 +1796,35 @@ const styles = StyleSheet.create({
   },
   actions: {
     marginTop: spacing.lg,
+  },
+  selectedSponsorCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1.5,
+    borderColor: '#86EFAC',
+    borderRadius: borderRadius.md,
+    padding: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  selectedSponsorInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  selectedSponsorName: {
+    ...typography.bodyMedium,
+    fontWeight: '700',
+    color: '#15803D',
+  },
+  selectedSponsorSub: {
+    ...typography.caption,
+    color: '#166534',
+    marginTop: 2,
+  },
+  clearSponsorBtn: {
+    padding: spacing.xs,
   },
 });
 

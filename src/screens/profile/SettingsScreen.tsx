@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, Alert, ActivityIndicator } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,10 +11,12 @@ import { signOut } from '../../services/firebase/auth';
 import { useAuthStore } from '../../stores/authStore';
 import { colors, typography, spacing, borderRadius, layout, shadows } from '../../theme';
 import type { ProfileStackParamList } from '../../types';
+import { useAppUpdates } from '../../hooks/useAppUpdates';
+import { AppUpdateModal } from '../../components/ui/AppUpdateModal';
 
 type Props = StackScreenProps<ProfileStackParamList, 'Settings'>;
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '0.15';
 
 // ── Screen ─────────────────────────────────────────────────────────────────────
 
@@ -23,6 +25,14 @@ const SettingsScreen: React.FC<Props> = ({ navigation }) => {
   const clearAuth = useAuthStore((s) => s.clearAuth);
   const [biometricEnabled, setBiometricEnabled] = useState(false);
   const [pushNotifications, setPushNotifications] = useState(true);
+
+  const {
+    isChecking,
+    showModal,
+    setShowModal,
+    updateInfo,
+    checkManually,
+  } = useAppUpdates({ autoCheck: false });
 
   const handleLogout = () => {
     Alert.alert(t('settings.logoutTitle'), t('settings.logoutMessage'), [
@@ -71,6 +81,24 @@ const SettingsScreen: React.FC<Props> = ({ navigation }) => {
       ],
     },
     {
+      title: t('settings.updates', 'App Updates'),
+      items: [
+        {
+          key: 'updates',
+          icon: 'cloud-download-outline' as keyof typeof Ionicons.glyphMap,
+          label: t('settings.checkForUpdates', 'Check for Updates'),
+          type: 'action' as const,
+          onPress: checkManually,
+          subtitle: isChecking
+            ? t('settings.checkingForUpdates', 'Checking for updates...')
+            : updateInfo.channel
+            ? `${t('settings.channel', 'Channel')}: ${updateInfo.channel}`
+            : t('settings.otaUpdatesDescription', 'Get the latest features and bug fixes instantly'),
+          loading: isChecking,
+        },
+      ],
+    },
+    {
       title: t('settings.about'),
       items: [
         {
@@ -78,7 +106,12 @@ const SettingsScreen: React.FC<Props> = ({ navigation }) => {
           icon: 'information-circle-outline' as keyof typeof Ionicons.glyphMap,
           label: t('settings.aboutApp'),
           type: 'navigate' as const,
-          onPress: () => {},
+          onPress: () => {
+            Alert.alert(
+              t('settings.aboutApp'),
+              `Brahmin Connect v${APP_VERSION}\n${updateInfo.channel ? `Channel: ${updateInfo.channel}\n` : ''}${t('settings.aboutAppDesc', 'Business networking platform for Brahmin entrepreneurs and professionals.')}`,
+            );
+          },
         },
         {
           key: 'privacy',
@@ -125,18 +158,30 @@ const SettingsScreen: React.FC<Props> = ({ navigation }) => {
                   styles.settingRow,
                   index < section.items.length - 1 && styles.settingRowBorder,
                 ]}
-                onPress={item.type === 'navigate' ? item.onPress : undefined}
-                activeOpacity={item.type === 'navigate' ? 0.7 : 1}
-                disabled={item.type === 'toggle'}
+                onPress={item.type === 'toggle' ? undefined : item.onPress}
+                activeOpacity={item.type === 'toggle' ? 1 : 0.7}
+                disabled={item.type === 'toggle' || (item.type === 'action' && item.loading)}
               >
                 <View style={styles.settingLeft}>
                   <View style={styles.settingIcon}>
                     <Ionicons name={item.icon} size={22} color={colors.primary} />
                   </View>
-                  <Text style={styles.settingLabel}>{item.label}</Text>
+                  <View style={styles.settingTextWrap}>
+                    <Text style={styles.settingLabel}>{item.label}</Text>
+                    {'subtitle' in item && item.subtitle ? (
+                      <Text style={styles.settingSubtitle}>{item.subtitle}</Text>
+                    ) : null}
+                  </View>
                 </View>
                 {item.type === 'navigate' && (
                   <Ionicons name="chevron-forward" size={20} color={colors.textTertiary} />
+                )}
+                {item.type === 'action' && (
+                  item.loading ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Ionicons name="refresh-outline" size={20} color={colors.primary} />
+                  )
                 )}
                 {item.type === 'toggle' && (
                   <Switch
@@ -164,8 +209,16 @@ const SettingsScreen: React.FC<Props> = ({ navigation }) => {
 
       {/* Version */}
       <Text style={styles.version}>
-        {t('settings.version')} {APP_VERSION}
+        {t('settings.version')} {APP_VERSION} {updateInfo.channel ? `• ${updateInfo.channel}` : ''}
       </Text>
+
+      {/* Update Prompt Modal */}
+      <AppUpdateModal
+        visible={showModal}
+        onDismiss={() => setShowModal(false)}
+        channel={updateInfo.channel}
+        runtimeVersion={updateInfo.runtimeVersion}
+      />
     </ScreenWrapper>
   );
 };
@@ -215,7 +268,15 @@ const styles = StyleSheet.create({
   settingLabel: {
     ...typography.body,
     color: colors.text,
+  },
+  settingTextWrap: {
     flex: 1,
+    justifyContent: 'center',
+  },
+  settingSubtitle: {
+    ...typography.caption,
+    color: colors.textTertiary,
+    marginTop: 2,
   },
   logoutButton: {
     marginTop: spacing.xl,

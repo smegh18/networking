@@ -13,7 +13,42 @@ export type LeadershipRole =
   | 'regional_chairman'
   | 'chapter_launch_director'
   | 'founder'
-  | 'support_director';
+  | 'support_director'
+  | 'title_sponsor'
+  | 'team_sponsor'
+  | 'commissioner';
+
+export interface BioSheetGains {
+  goals?: string;
+  accomplishments?: string;
+  interests?: string;
+  networks?: string;
+  skills?: string;
+}
+
+export interface BioSheetTops {
+  idealReferral?: string;
+  topProduct?: string;
+  goldenGoose?: string;
+}
+
+export interface BioSheet {
+  aboutMe?: string;
+  yearsInBusiness?: string;
+  previousJobs?: string;
+  spouseName?: string;
+  children?: string;
+  pets?: string;
+  hobbies?: string;
+  cityOfResidence?: string;
+  yearsInCity?: string;
+  burningDesire?: string;
+  secretToSuccess?: string;
+  unknownFact?: string;
+  gains?: BioSheetGains;
+  tops?: BioSheetTops;
+  updatedAt?: string;
+}
 
 export interface User {
   uid: string;
@@ -27,6 +62,7 @@ export interface User {
   businessDescription: string;
   companyType?: string;
   businessCategory: string;
+  category?: string;
   businessTags: string[];
   businessPhotos: string[];
   gstCertificates?: string[];
@@ -36,15 +72,29 @@ export interface User {
   isWhatsAppSame?: boolean;
   socialLinks: SocialLinks;
   chapterId: string;
+  chapterName?: string;
+  city?: string;
   location: Location;
   dateOfBirth: string;
   language: Language;
   biometricEnabled: boolean;
+  hasPinSetup?: boolean;
+  pinHash?: string;
   role?: AccessRole;
   leadershipRole?: LeadershipRole;
   leadershipRolePoints?: number;
   leadershipRoleCity?: string;
   leadershipRoleChapterIds?: string[];
+  sponsoredBy?: string;
+  sponsoredByName?: string;
+  sponsoredByUid?: string;
+  bioSheet?: BioSheet;
+  gameRole?: 'title_sponsor' | 'team_sponsor' | 'commissioner' | 'player';
+  commissionerTeamIds?: string[];
+  gameTeamId?: string;
+  gameJoinedAt?: string;
+  gamePoints?: number;
+  isDummy?: boolean;
   isActive?: boolean;
   /** Set true once the user finishes registration. */
   profileComplete?: boolean;
@@ -75,6 +125,7 @@ export interface Chapter {
   name: string;
   location: Location;
   memberCount: number;
+  dateOfLaunch?: string;
   createdAt: string;
 }
 
@@ -99,6 +150,12 @@ export interface EventCheckInRecord {
   userName?: string;
   userPhone?: string;
   userEmail?: string;
+  hasBadge?: boolean;
+  hasDressCode?: boolean;
+  isSubstitute?: boolean;
+  substituteName?: string;
+  lateArrivalMinutes?: number;
+  calculatedPoints?: number;
 }
 
 export interface Event {
@@ -113,6 +170,10 @@ export interface Event {
   chapterId: string;
   chapterIds?: string[];
   type: 'meeting' | 'event' | 'webinar';
+  status?: 'approved' | 'pending' | 'rejected' | 'published' | 'cancelled';
+  submittedByUid?: string;
+  submittedByName?: string;
+  remindersSent?: Record<string, boolean>;
   attendees: string[];
   /** Per-user attendance state (uid -> detail). Persisted in RTDB. */
   attendanceDetails?: Record<string, EventAttendanceDetail>;
@@ -178,9 +239,21 @@ export interface Ad {
   id: string;
   userId: string;
   /** Optional navigation target for the banner. Defaults to user profile if omitted. */
-  targetType?: 'user' | 'event';
+  targetType?: 'user' | 'event' | 'url';
   /** UID for user target, or eventId for event target. */
   targetId?: string;
+  /** Web URL for redirecting upon clicking the banner. */
+  redirectUrl?: string;
+  /** Alias for redirectUrl. */
+  targetUrl?: string;
+  /** Audience scope: 'all' for all chapters/users, 'specific_chapters' for targeted chapters. */
+  targetAudience?: 'all' | 'specific_chapters';
+  /** Targeted chapter IDs. */
+  chapterIds?: string[];
+  /** Single chapter target for backward compatibility. */
+  chapterId?: string;
+  placement?: 'home_carousel' | 'sponsor_banner' | 'game_screen' | 'events_screen' | 'network_screen' | 'footer';
+  sponsorType?: 'title_sponsor' | 'team_sponsor' | 'general' | 'regular';
   businessName: string;
   imageURL: string;
   title: string;
@@ -188,6 +261,77 @@ export interface Ad {
   active: boolean;
   createdAt: string;
   expiresAt: string;
+}
+
+export interface GameTournament {
+  id: string;
+  name: string;
+  status: 'active' | 'completed' | 'draft';
+  weeklyEliminationDeadline: string; // ISO string
+  titleSponsorName?: string;
+  titleSponsorUid?: string;
+  titleSponsorAdId?: string;
+  commissionerUids?: string[];
+  rules?: string;
+  createdAt: string;
+}
+
+export interface GameTeam {
+  id: string;
+  tournamentId?: string;
+  name: string;
+  color: string;
+  sponsorName?: string;
+  sponsorUid?: string;
+  commissionerUid?: string;
+  memberUids: string[];
+  memberJoinedAt?: Record<string, string>;
+  points: number;
+  isEliminated?: boolean;
+  eliminatedAt?: string;
+  createdAt?: string;
+}
+
+export interface GameTwist {
+  id: string;
+  tournamentId?: string;
+  title: string;
+  description: string;
+  points: number;
+  deadline?: string;
+  createdBy: string;
+  status: 'draft' | 'published';
+  createdAt: string;
+}
+
+export interface GameTwistEntry {
+  id: string;
+  twistId: string;
+  twistTitle: string;
+  teamId?: string;
+  teamName?: string;
+  memberUid: string;
+  memberName: string;
+  proofText: string;
+  proofImageUrl?: string;
+  status: 'draft' | 'pending' | 'approved' | 'rejected';
+  submittedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNotes?: string;
+  pointsAwarded?: number;
+}
+
+export interface GameMiscPointsEvent {
+  id: string;
+  memberUid: string;
+  memberName: string;
+  teamId?: string;
+  points: number;
+  reason: string;
+  grantedBy: string; // e.g. "Jay Thakar"
+  grantedByEmail: string; // "bbcndevteam@gmail.com"
+  createdAt: string;
 }
 
 export interface AppNotification {
@@ -230,6 +374,9 @@ export interface Business {
   referredById?: string;
   referredByName?: string;
   amount: number;
+  askId?: string;
+  referralId?: string;
+  message?: string;
   createdAt: string;
 }
 
@@ -263,6 +410,7 @@ export interface Ask {
   askerPhone: string;
   askerWhatsapp: string;
   createdAt: string;
+  status?: 'open' | 'closed' | 'pending' | 'approved' | 'rejected';
 }
 
 export interface BusinessConfig {
@@ -286,6 +434,7 @@ export type AuthStackParamList = {
   PhoneLogin: { mode?: 'register' } | undefined;
   OTPVerification: { email: string };
   Register: { email?: string; phone?: string };
+  SetupPin: undefined;
   BiometricSetup: undefined;
   LanguageSelect: undefined;
   AdminLogin: undefined;
@@ -307,7 +456,10 @@ export type MoreStackParamList = {
   EventDetail: { eventId: string };
   EventAttendanceScanner: { eventId: string };
   ReferralStatus: undefined;
+  GiveDirectReferral: undefined;
   Settings: undefined;
+  GameScreen: undefined;
+  SubmitEvent: undefined;
 };
 
 export type DashboardStackParamList = {
@@ -325,10 +477,13 @@ export type DashboardStackParamList = {
   };
   ReferralStatus: undefined;
   AskDetail: { askId: string };
-  Interactions: { tab?: 'sent' | 'received' | 'completed' };
+  Interactions: { tab?: 'sent' | 'received' | 'completed' } | undefined;
   InviteVisitor: undefined;
   BusinessGiven: undefined;
   AddBusiness: undefined;
+  GiveDirectReferral: undefined;
+  GameScreen: undefined;
+  SubmitEvent: undefined;
 };
 
 export type NetworkStackParamList = {

@@ -140,7 +140,7 @@ const styles = StyleSheet.create({
     elevation: 12,
   },
   sidebarBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(15, 23, 42, 0.24)',
     zIndex: 10,
   },

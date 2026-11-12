@@ -14,11 +14,14 @@ import { colors } from './src/theme';
 import { AppSplash } from './src/components/layout/AppSplash';
 import { useAuthInit } from './src/hooks/useAuthInit';
 import { useAuthStore } from './src/stores/authStore';
+import { useAppUpdates } from './src/hooks/useAppUpdates';
+import { AppUpdateModal } from './src/components/ui/AppUpdateModal';
 
 const LoadingScreen = () => <AppSplash name="Brahmin Connect" />;
 
 export default function App() {
   useAuthInit();
+  const { showModal, setShowModal, updateInfo } = useAppUpdates({ autoCheck: true });
   const isWeb = Platform.OS === 'web';
   const authLoading = useAuthStore((s) => s.isLoading);
   const [isReady, setIsReady] = useState(false);
@@ -114,8 +117,14 @@ export default function App() {
     <SafeAreaProvider>
       <I18nextProvider i18n={i18n}>
         <PaperProvider>
-          <StatusBar style="dark" backgroundColor={colors.background} />
+          <StatusBar style="dark" />
           <AppNavigator />
+          <AppUpdateModal
+            visible={showModal}
+            onDismiss={() => setShowModal(false)}
+            channel={updateInfo.channel}
+            runtimeVersion={updateInfo.runtimeVersion}
+          />
         </PaperProvider>
       </I18nextProvider>
     </SafeAreaProvider>

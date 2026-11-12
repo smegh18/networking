@@ -220,10 +220,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
       {onCategorySelect ? (
         <FilterDropdown
-          title="Category"
+          title="Business Cluster"
           icon="briefcase-outline"
-          allLabel="All Categories"
-          searchPlaceholder="Search category"
+          allLabel="All Business Clusters"
+          searchPlaceholder="Search business cluster"
           options={categoryOptions}
           selectedValue={selectedCategory || ''}
           onSelect={(value) => {

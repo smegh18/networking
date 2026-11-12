@@ -7,8 +7,10 @@ import {
   Linking,
   Alert,
   useWindowDimensions,
+  Platform,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ProfileHeader } from './ProfileHeader';
@@ -18,16 +20,22 @@ import { TagsList } from './TagsList';
 import { Section } from '../layout/Section';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
-import { colors, typography, spacing } from '../../theme';
-import { shareToWhatsApp } from '../../utils/helpers';
+import { MemberPerformanceStats } from './MemberPerformanceStats';
+import { MeetingSlipsModal, TimePeriod } from './MeetingSlipsModal';
+import { BioSheetView } from './BioSheetView';
+import { colors, typography, spacing, borderRadius } from '../../theme';
+import { shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import { buildMemberPointsSummary } from '../../utils/memberPoints';
+import { useAuthStore } from '../../stores/authStore';
+import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import type { Ask, User, Event, Meeting, Referral, VisitorInvite, Business } from '../../types';
 
-export type ProfileTab = 'business' | 'activity';
+export type ProfileTab = 'business' | 'activity' | 'bio';
 
 type MemberActivityItem = {
   id: string;
-  kind: 'attendance' | 'meeting' | 'referral_given' | 'referral_received' | 'substitute';
+  kind: 'attendance' | 'meeting' | 'referral_given' | 'referral_received' | 'substitute' | 'business_given' | 'business_received';
+  targetId?: string;
   occurredAt: string;
   title: string;
   summary: string;
@@ -87,10 +95,15 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
   hideMemberActivity = false,
 }) => {
   const { t } = useTranslation();
+  const navigation = useNavigation();
   const { width } = useWindowDimensions();
   const cardsStacked = width < 640;
   const isScrollLayout = layout === 'scroll';
+  const authUser = useAuthStore((s) => s.user);
+  const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
   const [activeTab, setActiveTab] = useState<ProfileTab>(defaultTab);
+  const [selectedPeriod, setSelectedPeriod] = useState<TimePeriod>('lifetime');
+  const [slipsModalVisible, setSlipsModalVisible] = useState<boolean>(false);
 
   const pointsSummary = useMemo(
     () =>
@@ -102,8 +115,9 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
         asks,
         visitorInvites,
         business: businessEntries,
+        users: allUsers,
       }),
-    [asks, events, meetings, referrals, user, visitorInvites, businessEntries],
+    [asks, events, meetings, referrals, user, visitorInvites, businessEntries, allUsers],
   );
 
   const totalPoints = pointsSummary?.totalPoints || 0;
@@ -159,6 +173,7 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
         const config = activityMap[record.status];
         attendanceActivities.push({
           id: `attendance_${event.id}_${record.status}`,
+          targetId: event.id,
           kind: 'attendance',
           occurredAt: record.recordedAt,
           title: config.title,
@@ -174,6 +189,7 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
       if (detail?.status === 'substituted') {
         attendanceActivities.push({
           id: `attendance_${event.id}_substituted`,
+          targetId: event.id,
           kind: 'substitute',
           occurredAt: detail.updatedAt,
           title: `Substitute arranged for ${event.title}`,
@@ -183,13 +199,26 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
           icon: 'swap-horizontal-outline',
           accentColor: colors.info,
         });
+      } else if (!record && detail?.status === 'not_attending') {
+        attendanceActivities.push({
+          id: `attendance_${event.id}_declined`,
+          targetId: event.id,
+          kind: 'attendance',
+          occurredAt: detail.updatedAt,
+          title: `Absent for ${event.title}`,
+          summary: `Declined invitation for ${event.type || 'event'}`,
+          meta: formatActivityTime(detail.updatedAt),
+          shareText: `I couldn't attend ${event.title} on ${formatActivityTime(detail.updatedAt)}.`,
+          icon: 'close-circle-outline',
+          accentColor: colors.error,
+        });
       }
     });
 
     const oneToOneActivities = meetings
       .filter(
         (meeting) =>
-          meeting.type === 'one_on_one'
+          (meeting.type === 'one_on_one' || meeting.type === 'b2b')
           && meeting.status !== 'rejected'
           && (meeting.requesterId === user.uid || meeting.requesteeId === user.uid),
       )
@@ -197,14 +226,16 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
         const otherPerson =
           meeting.requesterId === user.uid ? meeting.requesteeName : meeting.requesterName;
         const scheduledAt = normalizeMeetingTimestamp(meeting);
+        const typeLabel = 'B-2-B';
         return {
           id: `meeting_${meeting.id}`,
+          targetId: meeting.id,
           kind: 'meeting' as const,
           occurredAt: scheduledAt,
-          title: `1-to-1 meeting with ${otherPerson}`,
+          title: `${typeLabel} meeting with ${otherPerson}`,
           summary: `Status: ${formatLabel(meeting.status)} • ${meeting.scheduledTime || 'Scheduled meeting'}`,
           meta: formatActivityTime(scheduledAt),
-          shareText: `I had a 1-to-1 meeting with ${otherPerson} on ${formatActivityTime(scheduledAt)} through Brahmin Connect.`,
+          shareText: `I had a ${typeLabel} meeting with ${otherPerson} on ${formatActivityTime(scheduledAt)} through Brahmin Connect.`,
           icon: 'people-outline' as const,
           accentColor: colors.info,
         };
@@ -219,6 +250,7 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
         const amountText = formatCurrency(referral.amount || 0);
         return {
           id: `referral_${referral.id}_${directionLabel}`,
+          targetId: referral.id,
           kind: isGiven ? ('referral_given' as const) : ('referral_received' as const),
           occurredAt: referral.createdAt,
           title: `${isGiven ? 'Reference given' : 'Reference received'}${amountText ? ` • ${amountText}` : ''}`,
@@ -230,14 +262,85 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
         };
       });
 
-    return [...attendanceActivities, ...oneToOneActivities, ...referralActivities].sort(
-      (a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime(),
-    );
-  }, [events, meetings, referrals, user.uid]);
+    const businessActivities = businessEntries
+      .filter(
+        (b) =>
+          (b.givenById === user.uid || b.givenToId === user.uid)
+          && (!b.status || b.status === 'approved'),
+      )
+      .map((b) => {
+        const isGiven = b.givenById === user.uid;
+        const otherPerson = isGiven ? b.givenToName : b.givenByName;
+        const amountText = formatCurrency(b.amount || 0);
+        return {
+          id: `business_${b.id || b.createdAt}_${isGiven ? 'given' : 'received'}`,
+          targetId: b.id,
+          kind: isGiven ? ('business_given' as const) : ('business_received' as const),
+          occurredAt: b.date || b.createdAt,
+          title: `${isGiven ? t('profile.businessGiven', 'Business Given') : t('profile.businessReceived', 'Business Received')}${amountText ? ` • ${amountText}` : ''}`,
+          summary: `${isGiven ? 'Business given to' : 'Business received from'} ${otherPerson || 'member'} • ${b.name || 'Business'}`,
+          meta: formatActivityTime(b.date || b.createdAt),
+          shareText: `I ${isGiven ? 'gave' : 'received'} business ${isGiven ? 'to' : 'from'} ${otherPerson || 'member'}${amountText ? ` worth ${amountText}` : ''} through Brahmin Connect.`,
+          icon: isGiven ? ('arrow-up-circle-outline' as const) : ('arrow-down-circle-outline' as const),
+          accentColor: isGiven ? colors.success : colors.accent,
+        };
+      });
 
-  const renderActivitySections = () => (
-    <>
-      <Section title="Points Breakdown">
+    return [...attendanceActivities, ...oneToOneActivities, ...referralActivities, ...businessActivities].sort(
+      (a, b) => {
+        const timeA = new Date(a.occurredAt).getTime();
+        const timeB = new Date(b.occurredAt).getTime();
+        return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
+      },
+    );
+  }, [events, meetings, referrals, businessEntries, user.uid, t]);
+
+  const handleActivityPress = (activity: MemberActivityItem) => {
+    if (!navigation) return;
+    try {
+      switch (activity.kind) {
+        case 'attendance':
+          if (activity.targetId) {
+            (navigation as any).navigate('MainTabs', {
+              screen: 'DashboardTab',
+              params: {
+                screen: 'EventDetail',
+                params: { eventId: activity.targetId },
+              },
+            });
+          }
+          break;
+        case 'meeting':
+          (navigation as any).navigate('MainTabs', {
+            screen: 'DashboardTab',
+            params: { screen: 'Interactions' },
+          });
+          break;
+        case 'referral_given':
+        case 'referral_received':
+          (navigation as any).navigate('MainTabs', {
+            screen: 'DashboardTab',
+            params: { screen: 'ReferralStatus' },
+          });
+          break;
+        case 'business_given':
+        case 'business_received':
+          (navigation as any).navigate('MainTabs', {
+            screen: 'DashboardTab',
+            params: { screen: 'BusinessGiven' },
+          });
+          break;
+        default:
+          break;
+      }
+    } catch (err) {
+      console.warn('Activity press navigation error:', err);
+    }
+  };
+
+  const renderActivitySections = () => {
+    const pointsBreakdownSection = (
+      <Section title="Points Breakdown" key="points">
         {pointsSummary && pointsSummary.breakdown.length > 0 ? (
           <Card>
             <View style={styles.pointsList}>
@@ -262,8 +365,44 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
           </Card>
         )}
       </Section>
+    );
 
-      <Section title={t('profile.memberActivity', 'Member Activity')}>
+    const businessStatsSection = (
+      <Section title={t('profile.business', 'Business')} key="business-stats">
+        <View style={[styles.statsCardsRow, cardsStacked && styles.statsCardsRowStacked]}>
+          <Card style={styles.statsCard}>
+            <View style={[styles.statsCardIcon, { backgroundColor: colors.successLight }]}>
+              <Ionicons name="arrow-up-circle-outline" size={22} color={colors.success} />
+            </View>
+            <Text style={styles.statsCardLabel}>{t('profile.businessGiven', 'Business Given')}</Text>
+            <Text style={[styles.statsCardValue, { color: colors.success }]}>
+              ₹{businessGiven.toLocaleString('en-IN')}
+            </Text>
+          </Card>
+          <Card style={styles.statsCard}>
+            <View style={[styles.statsCardIcon, { backgroundColor: colors.accentFaded }]}>
+              <Ionicons name="arrow-down-circle-outline" size={22} color={colors.accent} />
+            </View>
+            <Text style={styles.statsCardLabel}>{t('profile.businessReceived', 'Business Received')}</Text>
+            <Text style={[styles.statsCardValue, { color: colors.accent }]}>
+              ₹{businessReceived.toLocaleString('en-IN')}
+            </Text>
+          </Card>
+        </View>
+      </Section>
+    );
+
+    const memberActivitySection = (
+      <Section title={t('profile.memberActivity', 'Member Activity')} key="activity">
+        <TouchableOpacity
+          style={styles.openSlipsAction}
+          onPress={() => setSlipsModalVisible(true)}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="eye-outline" size={18} color="#C8102E" />
+          <Text style={styles.openSlipsActionText}>View Meeting Slips Dialog</Text>
+          <Ionicons name="chevron-forward" size={16} color="#C8102E" />
+        </TouchableOpacity>
         {activityItems.length === 0 ? (
           <Card>
             <Text style={styles.activityEmpty}>
@@ -276,50 +415,59 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
         ) : (
           <View style={styles.activityList}>
             {activityItems.map((activity) => (
-              <Card key={activity.id} style={styles.activityCard}>
-                <View style={styles.activityHeader}>
-                  <View
-                    style={[
-                      styles.activityIconWrap,
-                      { backgroundColor: `${activity.accentColor}18` },
-                    ]}
+              <TouchableOpacity
+                key={activity.id}
+                activeOpacity={0.75}
+                onPress={() => handleActivityPress(activity)}
+              >
+                <Card style={styles.activityCard}>
+                  <View style={styles.activityHeader}>
+                    <View
+                      style={[
+                        styles.activityIconWrap,
+                        { backgroundColor: `${activity.accentColor}18` },
+                      ]}
+                    >
+                      <Ionicons name={activity.icon} size={18} color={activity.accentColor} />
+                    </View>
+                    <View style={styles.activityTextWrap}>
+                      <Text style={styles.activityTitle}>{activity.title}</Text>
+                      <Text style={styles.activityMeta}>{activity.meta || '-'}</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+                  </View>
+
+                  <Text style={styles.activitySummary}>{activity.summary}</Text>
+
+                  <TouchableOpacity
+                    style={styles.shareButton}
+                    onPress={async (e) => {
+                      e.stopPropagation();
+                      await openWhatsAppShare(activity.shareText);
+                    }}
+                    activeOpacity={0.8}
                   >
-                    <Ionicons name={activity.icon} size={18} color={activity.accentColor} />
-                  </View>
-                  <View style={styles.activityTextWrap}>
-                    <Text style={styles.activityTitle}>{activity.title}</Text>
-                    <Text style={styles.activityMeta}>{activity.meta || '-'}</Text>
-                  </View>
-                </View>
-
-                <Text style={styles.activitySummary}>{activity.summary}</Text>
-
-                <TouchableOpacity
-                  style={styles.shareButton}
-                  onPress={async () => {
-                    try {
-                      await Linking.openURL(shareToWhatsApp(activity.shareText));
-                    } catch {
-                      Alert.alert(
-                        t('common.error', 'Error'),
-                        t('profile.shareWhatsAppFailed', 'Unable to open WhatsApp right now.'),
-                      );
-                    }
-                  }}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="logo-whatsapp" size={16} color={colors.success} />
-                  <Text style={styles.shareButtonText}>
-                    {t('profile.shareOnWhatsApp', 'Share on WhatsApp')}
-                  </Text>
-                </TouchableOpacity>
-              </Card>
+                    <Ionicons name="logo-whatsapp" size={16} color={colors.success} />
+                    <Text style={styles.shareButtonText}>
+                      {t('profile.shareOnWhatsApp', 'Share on WhatsApp')}
+                    </Text>
+                  </TouchableOpacity>
+                </Card>
+              </TouchableOpacity>
             ))}
           </View>
         )}
       </Section>
-    </>
-  );
+    );
+
+    return (
+      <>
+        {pointsBreakdownSection}
+        {businessStatsSection}
+        {memberActivitySection}
+      </>
+    );
+  };
 
   const renderBusinessSections = () => (
     <>
@@ -328,8 +476,25 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
           <View style={styles.infoRow}>
             <Ionicons name="briefcase-outline" size={18} color={colors.textTertiary} />
             <View style={styles.infoContent}>
-              <Text style={styles.infoLabel}>{t('profile.category')}</Text>
+              <Text style={styles.infoLabel}>Business Cluster</Text>
               <Text style={styles.infoValue}>{user.businessCategory || '-'}</Text>
+            </View>
+          </View>
+          <View style={styles.infoRow}>
+            <Ionicons name="apps-outline" size={18} color={colors.textTertiary} />
+            <View style={styles.infoContent}>
+              <Text style={styles.infoLabel}>Category</Text>
+              {(user.services && user.services.length > 0) || user.category ? (
+                <View style={styles.subCategoryChipsWrap}>
+                  <View style={styles.subCategoryChip}>
+                    <Text style={styles.subCategoryChipText}>
+                      {user.services?.[0] || user.category}
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <Text style={styles.infoValue}>-</Text>
+              )}
             </View>
           </View>
           <View style={styles.infoRow}>
@@ -371,9 +536,11 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
         </Section>
       ) : null}
 
-      <Section title={t('profile.tags')}>
-        <TagsList tags={user.businessTags || []} />
-      </Section>
+      {/* {user.businessTags && user.businessTags.length > 0 ? (
+        <Section title={t('profile.tags')}>
+          <TagsList tags={user.businessTags} />
+        </Section>
+      ) : null} */}
 
       <Section title={t('profile.socialLinks')}>
         <SocialLinks
@@ -386,15 +553,27 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
 
       <Section
         title={t('profile.uploads', 'Uploads')}
-        actionLabel={showManagePhotosAction ? t('profile.manage') : undefined}
-        onAction={showManagePhotosAction ? onManagePhotos : undefined}
       >
-        <Text style={styles.subsectionTitle}>{t('profile.businessPhotos')}</Text>
+        <View style={styles.subsectionHeader}>
+          <Text style={styles.subsectionTitle}>{t('profile.businessPhotos', 'Business Photos')}</Text>
+          {showManagePhotosAction && (
+            <TouchableOpacity onPress={onManagePhotos} style={styles.manageAction}>
+              <Text style={styles.manageActionText}>{t('profile.manage', 'Manage')}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
         <BusinessGallery photos={user.businessPhotos || []} />
 
         <View style={styles.divider} />
 
-        <Text style={styles.subsectionTitle}>{t('profile.gstCertificates', 'GST Certificates')}</Text>
+        <View style={styles.subsectionHeader}>
+          <Text style={styles.subsectionTitle}>{t('profile.businessDocuments', 'Business Documents')}</Text>
+          {showManagePhotosAction && (
+            <TouchableOpacity onPress={onManagePhotos} style={styles.manageAction}>
+              <Text style={styles.manageActionText}>{t('profile.manage', 'Manage')}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
         <BusinessGallery photos={user.gstCertificates || []} />
       </Section>
     </>
@@ -407,7 +586,18 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
       {headerSlot ? <View style={styles.headerSlot}>{headerSlot}</View> : null}
 
       <View style={styles.statsSection}>
-        <Text style={styles.statsSectionTitle}>Membership</Text>
+        <View style={styles.statsSectionHeader}>
+          <Text style={styles.statsSectionTitle}>Membership & Activity</Text>
+          <TouchableOpacity
+            style={styles.eyeIconButton}
+            onPress={() => setSlipsModalVisible(true)}
+            activeOpacity={0.7}
+            accessibilityLabel="View meeting slips"
+          >
+            <Ionicons name="eye-outline" size={18} color="#C8102E" />
+            <Text style={styles.eyeIconButtonText}>Meeting Slips</Text>
+          </TouchableOpacity>
+        </View>
         <View style={[styles.statsCardsRow, cardsStacked && styles.statsCardsRowStacked]}>
           <Card
             style={StyleSheet.flatten([
@@ -434,30 +624,20 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
             </Text>
           </Card>
         </View>
-      </View>
 
-      <View style={styles.statsSection}>
-        <Text style={styles.statsSectionTitle}>Business</Text>
-        <View style={[styles.statsCardsRow, cardsStacked && styles.statsCardsRowStacked]}>
-          <Card style={styles.statsCard}>
-            <View style={[styles.statsCardIcon, { backgroundColor: colors.successLight }]}>
-              <Ionicons name="arrow-up-circle-outline" size={22} color={colors.success} />
-            </View>
-            <Text style={styles.statsCardLabel}>Business Given</Text>
-            <Text style={[styles.statsCardValue, { color: colors.success }]}>
-              ₹{businessGiven.toLocaleString('en-IN')}
-            </Text>
-          </Card>
-          <Card style={styles.statsCard}>
-            <View style={[styles.statsCardIcon, { backgroundColor: colors.accentFaded }]}>
-              <Ionicons name="arrow-down-circle-outline" size={22} color={colors.accent} />
-            </View>
-            <Text style={styles.statsCardLabel}>Business Received</Text>
-            <Text style={[styles.statsCardValue, { color: colors.accent }]}>
-              ₹{businessReceived.toLocaleString('en-IN')}
-            </Text>
-          </Card>
-        </View>
+        {/* Member Performance Stats Card (Image 1) */}
+        <MemberPerformanceStats
+          user={user}
+          events={events}
+          meetings={meetings}
+          referrals={referrals}
+          visitorInvites={visitorInvites}
+          businessEntries={businessEntries}
+          users={allUsers}
+          selectedPeriod={selectedPeriod}
+          onSelectPeriod={setSelectedPeriod}
+          onOpenSlips={() => setSlipsModalVisible(true)}
+        />
       </View>
 
       {!isScrollLayout ? (
@@ -468,7 +648,7 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
             activeOpacity={0.8}
           >
             <Text style={[styles.tabText, activeTab === 'business' && styles.tabTextActive]}>
-              {t('profile.businessInfo', 'Business Information')}
+              {t('profile.businessInfo', 'Business')}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -477,7 +657,16 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
             activeOpacity={0.8}
           >
             <Text style={[styles.tabText, activeTab === 'activity' && styles.tabTextActive]}>
-              {t('profile.memberActivity', 'Member Activity')}
+              {t('profile.memberActivity', 'Activity')}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tab, activeTab === 'bio' && styles.tabActive]}
+            onPress={() => setActiveTab('bio')}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.tabText, activeTab === 'bio' && styles.tabTextActive]}>
+              {t('profile.bioSheet', 'Bio Sheet')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -487,10 +676,22 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
         <>
           {!hideMemberActivity && renderActivitySections()}
           {renderBusinessSections()}
+          <BioSheetView
+            user={user}
+            onEditBioSheet={onEditProfile}
+            isCurrentUser={user.uid === authUser?.uid}
+          />
         </>
       ) : (
         <>
           {activeTab === 'activity' && !hideMemberActivity ? renderActivitySections() : null}
+          {activeTab === 'bio' ? (
+            <BioSheetView
+              user={user}
+              onEditBioSheet={onEditProfile}
+              isCurrentUser={user.uid === authUser?.uid}
+            />
+          ) : null}
           {activeTab === 'business' ? (
             <>
               {renderBusinessSections()}
@@ -545,23 +746,77 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
             </View>
           )
         : null}
+
+      <MeetingSlipsModal
+        visible={slipsModalVisible}
+        onClose={() => setSlipsModalVisible(false)}
+        user={user}
+        events={events}
+        meetings={meetings}
+        referrals={referrals}
+        visitorInvites={visitorInvites}
+        businessEntries={businessEntries}
+        initialPeriod={selectedPeriod}
+      />
     </View>
   );
 };
 
 function normalizeMeetingTimestamp(meeting: Meeting): string {
-  if (meeting.createdAt) return meeting.createdAt;
   if (meeting.scheduledDate) {
-    return meeting.scheduledDate.includes('T')
-      ? meeting.scheduledDate
-      : `${meeting.scheduledDate}T00:00:00`;
+    const dateStr = meeting.scheduledDate.includes('T')
+      ? meeting.scheduledDate.split('T')[0]
+      : meeting.scheduledDate;
+
+    if (meeting.scheduledTime) {
+      const match = meeting.scheduledTime.match(/(\d+):(\d+)\s*(AM|PM)?/i);
+      if (match) {
+        let hours = parseInt(match[1], 10);
+        const minutes = parseInt(match[2], 10);
+        const ampm = match[3] ? match[3].toUpperCase() : null;
+        if (ampm === 'PM' && hours < 12) hours += 12;
+        if (ampm === 'AM' && hours === 12) hours = 0;
+        const hh = String(hours).padStart(2, '0');
+        const mm = String(minutes).padStart(2, '0');
+        const dateObj = new Date(`${dateStr}T${hh}:${mm}:00`);
+        if (!isNaN(dateObj.getTime())) {
+          return dateObj.toISOString();
+        }
+      }
+    }
+    const dateObj = new Date(`${dateStr}T12:00:00`);
+    if (!isNaN(dateObj.getTime())) {
+      return dateObj.toISOString();
+    }
+    return meeting.scheduledDate;
   }
+  if (meeting.createdAt) return meeting.createdAt;
   return new Date(0).toISOString();
 }
 
-function formatActivityTime(value: string): string {
+function formatActivityTime(value: string | undefined): string {
+  if (!value) return '-';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [y, m, d] = value.split('-').map(Number);
+    const date = new Date(y, m - 1, d);
+    return date.toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  }
+
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
+
+  if (value.includes('T00:00:00')) {
+    return date.toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  }
+
   return date.toLocaleString('en-IN', {
     day: 'numeric',
     month: 'short',
@@ -630,10 +885,31 @@ const styles = StyleSheet.create({
   statsSection: {
     marginBottom: spacing.xl,
   },
+  statsSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+  },
   statsSectionTitle: {
     ...typography.h4,
     color: colors.text,
-    marginBottom: spacing.md,
+  },
+  eyeIconButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#FFF0F2',
+    borderWidth: 1,
+    borderColor: '#FBD5DA',
+  },
+  eyeIconButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#C8102E',
   },
   statsCardsRow: {
     flexDirection: 'row',
@@ -759,6 +1035,24 @@ const styles = StyleSheet.create({
     ...typography.bodySemiBold,
     color: colors.primary,
   },
+  openSlipsAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#FFF0F2',
+    borderWidth: 1,
+    borderColor: '#FBD5DA',
+    borderRadius: borderRadius.md,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: spacing.md,
+  },
+  openSlipsActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#C8102E',
+  },
   activityList: {
     gap: spacing.lg,
   },
@@ -771,12 +1065,27 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   activityIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: spacing.md,
+    marginRight: spacing.sm,
+  },
+  subsectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.sm,
+  },
+  manageAction: {
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xs,
+  },
+  manageActionText: {
+    ...typography.caption,
+    color: colors.primary,
+    fontWeight: '600',
   },
   activityTextWrap: {
     flex: 1,
@@ -814,5 +1123,24 @@ const styles = StyleSheet.create({
     ...typography.body,
     color: colors.textSecondary,
     lineHeight: 24,
+  },
+  subCategoryChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+  },
+  subCategoryChip: {
+    backgroundColor: colors.primaryFaded,
+    borderColor: `${colors.primary}30`,
+    borderWidth: 1,
+    borderRadius: borderRadius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  subCategoryChipText: {
+    ...typography.captionMedium,
+    color: colors.primary,
+    fontSize: 12,
   },
 });

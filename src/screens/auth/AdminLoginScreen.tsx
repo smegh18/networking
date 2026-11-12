@@ -59,6 +59,7 @@ function buildMinimalAdminUser(uid: string, email: string): Omit<User, 'uid'> & 
 const AdminLoginScreen: React.FC<Props> = ({ navigation }) => {
   const { t } = useTranslation();
   const setUser = useAuthStore((s) => s.setUser);
+  const setAdminSession = useAuthStore((s) => s.setAdminSession);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -91,6 +92,7 @@ const AdminLoginScreen: React.FC<Props> = ({ navigation }) => {
           return;
         }
         const user: User = { ...(data as unknown as User), uid };
+        setAdminSession(true);
         setUser(user);
         return;
       }
@@ -101,6 +103,7 @@ const AdminLoginScreen: React.FC<Props> = ({ navigation }) => {
       }
       const adminUser = buildMinimalAdminUser(uid, trimmedEmail);
       await set(userRef, adminUser);
+      setAdminSession(true);
       setUser(adminUser as User);
     } catch (err: unknown) {
       const message =

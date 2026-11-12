@@ -26,7 +26,7 @@ type Props = {
 
 type MemberActivityItem = {
   id: string;
-  kind: "attendance" | "meeting" | "referral_given" | "referral_received" | "substitute";
+  kind: "attendance" | "meeting" | "referral_given" | "referral_received" | "substitute" | "business_given" | "business_received";
   occurredAt: string;
   title: string;
   summary: string;
@@ -42,6 +42,7 @@ export const AdminUserMemberActivity: React.FC<Props> = ({
   events,
   meetings,
   referrals,
+  businessEntries,
 }) => {
   const { t } = useTranslation();
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -109,13 +110,26 @@ export const AdminUserMemberActivity: React.FC<Props> = ({
             await removeEventAttendance(event.id, user.uid);
           },
         });
+      } else if (!record && detail?.status === "not_attending") {
+        attendanceActivities.push({
+          id: `attendance_${event.id}_declined`,
+          kind: "attendance",
+          occurredAt: detail.updatedAt,
+          title: `Absent for ${event.title}`,
+          summary: `Declined invitation for ${event.type || "event"}`,
+          meta: formatActivityTime(detail.updatedAt),
+          icon: "close-circle-outline",
+          accentColor: colors.error,
+          points: POINT_VALUES.eventAbsent,
+          // No deletion logic mapped for RSVP changes right now
+        });
       }
     });
 
     const oneToOneActivities = meetings
       .filter(
         (meeting) =>
-          meeting.type === "one_on_one" &&
+          (meeting.type === "one_on_one" || meeting.type === "b2b") &&
           meeting.status !== "rejected" &&
           (meeting.requesterId === user.uid || meeting.requesteeId === user.uid),
       )
@@ -123,18 +137,18 @@ export const AdminUserMemberActivity: React.FC<Props> = ({
         const otherPerson =
           meeting.requesterId === user.uid ? meeting.requesteeName : meeting.requesterName;
         const scheduledAt = normalizeMeetingTimestamp(meeting);
-        const isCompleted = meeting.status === "completed";
+        const typeLabel = "B-2-B";
         
         return {
           id: `meeting_${meeting.id}`,
           kind: "meeting" as const,
           occurredAt: scheduledAt,
-          title: `1-to-1 meeting with ${otherPerson}`,
+          title: `${typeLabel} meeting with ${otherPerson}`,
           summary: `Status: ${formatLabel(meeting.status)} • ${meeting.scheduledTime || "Scheduled meeting"}`,
           meta: formatActivityTime(scheduledAt),
           icon: "people-outline" as const,
           accentColor: colors.info,
-          points: isCompleted ? POINT_VALUES.oneOnOneMeeting : 0,
+          points: POINT_VALUES.oneOnOneMeeting,
           onDelete: async () => {
             await deleteMeeting(meeting.id);
           },
@@ -176,10 +190,35 @@ export const AdminUserMemberActivity: React.FC<Props> = ({
         };
       });
 
-    return [...attendanceActivities, ...oneToOneActivities, ...referralActivities].sort(
-      (a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime(),
+    const businessActivities = businessEntries
+      .filter((b) => b.givenById === user.uid || b.givenToId === user.uid)
+      .map((b) => {
+        const isGiven = b.givenById === user.uid;
+        const directionLabel = isGiven ? "given" : "received";
+        const otherPerson = isGiven ? b.givenToName : b.givenByName;
+        const amountText = formatCurrency(b.amount || 0);
+
+        return {
+          id: `business_${b.id}_${directionLabel}`,
+          kind: isGiven ? ("business_given" as const) : ("business_received" as const),
+          occurredAt: b.date || b.createdAt || new Date(0).toISOString(),
+          title: `Business ${isGiven ? "given" : "received"} • ${amountText}`,
+          summary: `${isGiven ? "Business given to" : "Business received from"} ${otherPerson}\nStatus: ${formatLabel(b.status || "pending")}`,
+          meta: formatActivityTime(b.date || b.createdAt || new Date(0).toISOString()),
+          icon: isGiven ? ("arrow-up-circle-outline" as const) : ("arrow-down-circle-outline" as const),
+          accentColor: isGiven ? colors.success : colors.accent,
+          points: 0,
+        };
+      });
+
+    return [...attendanceActivities, ...oneToOneActivities, ...referralActivities, ...businessActivities].sort(
+      (a, b) => {
+        const timeA = new Date(a.occurredAt).getTime();
+        const timeB = new Date(b.occurredAt).getTime();
+        return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
+      },
     );
-  }, [events, meetings, referrals, user.uid]);
+  }, [events, meetings, referrals, businessEntries, user.uid]);
 
   const handleDelete = (item: MemberActivityItem) => {
     if (!item.onDelete) return;
@@ -290,18 +329,60 @@ export const AdminUserMemberActivity: React.FC<Props> = ({
 };
 
 function normalizeMeetingTimestamp(meeting: Meeting): string {
-  if (meeting.createdAt) return meeting.createdAt;
   if (meeting.scheduledDate) {
-    return meeting.scheduledDate.includes("T")
-      ? meeting.scheduledDate
-      : `${meeting.scheduledDate}T00:00:00`;
+    const dateStr = meeting.scheduledDate.includes("T")
+      ? meeting.scheduledDate.split("T")[0]
+      : meeting.scheduledDate;
+
+    if (meeting.scheduledTime) {
+      const match = meeting.scheduledTime.match(/(\d+):(\d+)\s*(AM|PM)?/i);
+      if (match) {
+        let hours = parseInt(match[1], 10);
+        const minutes = parseInt(match[2], 10);
+        const ampm = match[3] ? match[3].toUpperCase() : null;
+        if (ampm === "PM" && hours < 12) hours += 12;
+        if (ampm === "AM" && hours === 12) hours = 0;
+        const hh = String(hours).padStart(2, "0");
+        const mm = String(minutes).padStart(2, "0");
+        const dateObj = new Date(`${dateStr}T${hh}:${mm}:00`);
+        if (!isNaN(dateObj.getTime())) {
+          return dateObj.toISOString();
+        }
+      }
+    }
+    const dateObj = new Date(`${dateStr}T12:00:00`);
+    if (!isNaN(dateObj.getTime())) {
+      return dateObj.toISOString();
+    }
+    return meeting.scheduledDate;
   }
+  if (meeting.createdAt) return meeting.createdAt;
   return new Date(0).toISOString();
 }
 
-function formatActivityTime(value: string): string {
+function formatActivityTime(value: string | undefined): string {
+  if (!value) return "-";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [y, m, d] = value.split("-").map(Number);
+    const date = new Date(y, m - 1, d);
+    return date.toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  }
+
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
+
+  if (value.includes("T00:00:00")) {
+    return date.toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  }
+
   return date.toLocaleString("en-IN", {
     day: "numeric",
     month: "short",

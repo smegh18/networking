@@ -214,10 +214,12 @@ const AdminUserDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
               <Text style={styles.sectionTitle}>Business Details</Text>
               <View style={styles.infoGrid}>
                 <InfoItem label="Business Name" value={user.businessName} />
-                <InfoItem label="Category" value={user.businessCategory} />
+                <InfoItem label="Business Cluster" value={user.businessCategory} />
+                <InfoItem label="Category" value={(user.services && user.services[0]) || user.category || '-'} />
                 <InfoItem label="Description" value={user.businessDescription} fullWidth />
               </View>
 
+{/*
               <Text style={styles.label}>Business Tags</Text>
               <View style={styles.tagGrid}>
                 {user.businessTags?.map((tag) => (
@@ -226,6 +228,7 @@ const AdminUserDetailsScreen: React.FC<Props> = ({ route, navigation }) => {
                   </View>
                 ))}
               </View>
+*/}
             </View>
           </View>
         )}

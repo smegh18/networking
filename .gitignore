@@ -39,3 +39,11 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# secrets & local data dumps
+fcm.json
+asks.json
+business.json
+logs.json
+*-debug.log
+temp_original.tsx

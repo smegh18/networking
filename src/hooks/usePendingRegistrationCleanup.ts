@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { ref, remove } from 'firebase/database';
 import { rtdb } from '../../firebase.config';
 import { useAuthStore } from '../stores/authStore';
@@ -12,9 +12,11 @@ import { deleteCurrentUser, getCurrentUser, signOut } from '../services/firebase
 export function usePendingRegistrationCleanup() {
   const isLoading = useAuthStore((s) => s.isLoading);
   const clearAuth = useAuthStore((s) => s.clearAuth);
+  const hasRun = useRef(false);
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || hasRun.current) return;
+    hasRun.current = true;
 
     let didCancel = false;
     const run = async () => {

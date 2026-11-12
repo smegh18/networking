@@ -6,12 +6,15 @@ interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
   isNewUser: boolean;
+  /** True when the user explicitly logged in via the Admin Login screen. */
+  adminSession: boolean;
 }
 
 interface AuthActions {
   setUser: (user: User | null) => void;
   setLoading: (isLoading: boolean) => void;
   setNewUser: (isNewUser: boolean) => void;
+  setAdminSession: (adminSession: boolean) => void;
   clearAuth: () => void;
 }
 
@@ -22,6 +25,7 @@ const initialState: AuthState = {
   isAuthenticated: false,
   isLoading: true,
   isNewUser: false,
+  adminSession: false,
 };
 
 export const useAuthStore = create<AuthStore>((set) => ({
@@ -39,6 +43,8 @@ export const useAuthStore = create<AuthStore>((set) => ({
   setLoading: (isLoading) => set({ isLoading }),
 
   setNewUser: (isNewUser) => set({ isNewUser }),
+
+  setAdminSession: (adminSession) => set({ adminSession }),
 
   clearAuth: () => set({ ...initialState, isLoading: false }),
 }));

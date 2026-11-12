@@ -69,6 +69,13 @@ export function filterAdsByAdminScope(
   if (isGlobalAdmin || !adminUser) return ads;
   
   return ads.filter((a) => {
+    // If ad targets all chapters, it is in scope
+    if (a.targetAudience === 'all' || a.chapterId === 'all' || a.chapterIds?.includes('all')) return true;
+    // If ad specifically targets admin's chapter
+    if (adminUser.chapterId && (a.chapterIds?.includes(adminUser.chapterId) || a.chapterId === adminUser.chapterId)) {
+      return true;
+    }
+    // Fallback: check owner's chapter
     const owner = users.find(u => u.uid === a.userId);
     return owner && owner.chapterId === adminUser.chapterId;
   });
@@ -118,4 +125,28 @@ export function filterCategoryRequestsByAdminScope(
     const user = users.find(u => u.uid === req.requestedById);
     return user && user.chapterId === adminUser.chapterId;
   });
+}
+
+/**
+ * Super Admin check: Presidents cannot delete anything, only super admin can.
+ */
+export function canAdminDelete(
+  adminUser: User | null | undefined,
+  isGlobalAdmin: boolean
+): boolean {
+  if (isGlobalAdmin) return true;
+  if (adminUser?.role === 'superadmin') return true;
+  return false;
+}
+
+/**
+ * Super Admin check for editing business transaction criteria (member, chapter, etc.)
+ */
+export function canAdminEditBusinessTransaction(
+  adminUser: User | null | undefined,
+  isGlobalAdmin: boolean
+): boolean {
+  if (isGlobalAdmin) return true;
+  if (adminUser?.role === 'superadmin') return true;
+  return false;
 }

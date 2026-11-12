@@ -13,6 +13,8 @@ import InteractionsScreen from '../screens/dashboard/InteractionsScreen';
 import InviteVisitorScreen from '../screens/dashboard/InviteVisitorScreen';
 import BusinessGivenScreen from '../screens/dashboard/BusinessGivenScreen';
 import AddBusinessScreen from '../screens/dashboard/AddBusinessScreen';
+import GiveDirectReferralScreen from '../screens/dashboard/GiveDirectReferralScreen';
+import GameScreen from '../screens/game/GameScreen';
 
 const Stack = createStackNavigator<DashboardStackParamList>();
 
@@ -36,6 +38,8 @@ export const DashboardStack: React.FC = () => {
       <Stack.Screen name="InviteVisitor" component={InviteVisitorScreen} />
       <Stack.Screen name="BusinessGiven" component={BusinessGivenScreen} />
       <Stack.Screen name="AddBusiness" component={AddBusinessScreen} />
+      <Stack.Screen name="GiveDirectReferral" component={GiveDirectReferralScreen} />
+      <Stack.Screen name="GameScreen" component={GameScreen} />
     </Stack.Navigator>
   );
 };

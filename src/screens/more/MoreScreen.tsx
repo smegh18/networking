@@ -68,6 +68,10 @@ export const MoreScreen: React.FC<Props> = ({ navigation }) => {
     navigation.navigate('Settings');
   };
 
+  const handleUpdates = () => {
+    navigation.navigate('Settings');
+  };
+
   const handleAbout = () => {
     Alert.alert(
       t('settings.about'),
@@ -97,16 +101,22 @@ export const MoreScreen: React.FC<Props> = ({ navigation }) => {
   };
 
   const businessCount = currentUser?.uid
-    ? businessEntries.filter((entry) => entry.givenById === currentUser.uid || entry.givenToId === currentUser.uid).length
+    ? businessEntries.filter(
+        (entry) =>
+          (entry.givenById === currentUser.uid || entry.givenToId === currentUser.uid) &&
+          entry.status === 'pending'
+      ).length
     : 0;
 
   const cards: MoreCardItem[] = [
+    { key: 'game', icon: 'trophy-outline', label: 'BBCN Tournament Game', onPress: () => navigation.navigate('GameScreen') },
     { key: 'invite', icon: 'person-add-outline', label: t('inviteVisitor.title', 'Invite Visitor'), onPress: handleInviteVisitor },
     { key: 'business', icon: 'cash-outline', label: t('business.title', 'Business'), onPress: handleBusiness, badgeCount: businessCount },
     { key: 'events', icon: 'calendar-outline', label: t('events.title'), onPress: handleEvents },
     { key: 'referrals', icon: 'git-network-outline', label: t('referrals.title'), onPress: handleReferrals },
     { key: 'notifications', icon: 'notifications-outline', label: t('notifications.title'), onPress: handleNotifications },
     { key: 'settings', icon: 'settings-outline', label: t('settings.title'), onPress: handleSettings },
+    { key: 'updates', icon: 'cloud-download-outline', label: t('settings.updates', 'App Updates'), onPress: handleUpdates },
     { key: 'about', icon: 'information-circle-outline', label: t('settings.about'), onPress: handleAbout },
     { key: 'privacy', icon: 'shield-checkmark-outline', label: t('settings.privacyPolicy'), onPress: handlePrivacy },
     { key: 'terms', icon: 'document-text-outline', label: t('settings.termsOfService'), onPress: handleTerms },

@@ -9,12 +9,14 @@ import { Section } from '../../components/layout/Section';
 import { ProfileHeader } from '../../components/profile/ProfileHeader';
 import { SocialLinks } from '../../components/profile/SocialLinks';
 import { TagsList } from '../../components/profile/TagsList';
+import { BioSheetView } from '../../components/profile/BioSheetView';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAuthStore } from '../../stores/authStore';
 import { getChapterName } from '../../utils/chapter';
-import { openWhatsApp } from '../../utils/helpers';
+import { openWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import type { NetworkStackParamList, User, Chapter } from '../../types';
 
@@ -23,6 +25,7 @@ type Props = StackScreenProps<NetworkStackParamList, 'BusinessProfile'>;
 const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t } = useTranslation();
   const { userId } = route.params;
+  const authUser = useAuthStore((s) => s.user);
   const { items: users } = useRealtimeCollection<User>('users', 'uid');
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
   const user = useMemo(() => users.find((item) => item.uid === userId) ?? null, [userId, users]);
@@ -53,11 +56,7 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
   const handleWhatsApp = async () => {
     const phone = user?.socialLinks?.whatsapp || user?.phone;
     if (!phone) return;
-    try {
-      await Linking.openURL(openWhatsApp(phone));
-    } catch {
-      Alert.alert(t('common.error', 'Error'), t('network.whatsAppFailed', 'Unable to open WhatsApp'));
-    }
+    await openWhatsAppShare(phone, `Hello ${user.name}, connecting with you via Brahmin Business Connect (BBCN).`);
   };
 
   const handleSaveNumber = () => {
@@ -107,8 +106,25 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
           <View style={styles.infoRow}>
             <Ionicons name="briefcase-outline" size={18} color={colors.textTertiary} />
             <View style={styles.infoContent}>
-              <Text style={styles.infoLabel}>{t('profile.category')}</Text>
+              <Text style={styles.infoLabel}>Business Cluster</Text>
               <Text style={styles.infoValue}>{user.businessCategory || '-'}</Text>
+            </View>
+          </View>
+          <View style={styles.infoRow}>
+            <Ionicons name="apps-outline" size={18} color={colors.textTertiary} />
+            <View style={styles.infoContent}>
+              <Text style={styles.infoLabel}>Category</Text>
+              {(user.services && user.services.length > 0) || user.category ? (
+                <View style={styles.subCategoryChipsWrap}>
+                  <View style={styles.subCategoryChip}>
+                    <Text style={styles.subCategoryChipText}>
+                      {user.services?.[0] || user.category}
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <Text style={styles.infoValue}>-</Text>
+              )}
             </View>
           </View>
           <View style={styles.infoRow}>
@@ -141,12 +157,16 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
         </Section>
       ) : null}
 
-      <Section title={t('profile.tags')}>
+      {/* <Section title={t('profile.tags')}>
         <TagsList tags={user.businessTags || []} />
-      </Section>
+      </Section> */}
 
       <Section title={t('profile.businessPhotos')}>
         {renderPhotoCarousel()}
+      </Section>
+
+      <Section title="Member Bio Sheet">
+        <BioSheetView user={user} isCurrentUser={authUser?.uid === user.uid} />
       </Section>
 
       <Section title={t('profile.socialLinks')}>
@@ -259,5 +279,24 @@ const styles = StyleSheet.create({
   emptyPhotosText: {
     ...typography.body,
     color: colors.textTertiary,
+  },
+  subCategoryChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+  },
+  subCategoryChip: {
+    backgroundColor: colors.primaryFaded,
+    borderColor: `${colors.primary}30`,
+    borderWidth: 1,
+    borderRadius: borderRadius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  subCategoryChipText: {
+    ...typography.captionMedium,
+    color: colors.primary,
+    fontSize: 12,
   },
 });

@@ -8,7 +8,8 @@ import { Header } from '../../components/layout/Header';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAuthStore } from '../../stores/authStore';
+import { useUserNotifications } from '../../hooks/useRealtimeData';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import type { NotificationsStackParamList, AppNotification } from '../../types';
 
@@ -25,7 +26,8 @@ const TYPE_CONFIG: Record<string, { icon: keyof typeof Ionicons.glyphMap; color:
 const NotificationDetailScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t } = useTranslation();
   const { notificationId } = route.params;
-  const { items: notifications } = useRealtimeCollection<AppNotification>('notifications');
+  const currentUser = useAuthStore((s) => s.user);
+  const { items: notifications } = useUserNotifications(currentUser?.uid);
   const notification = useMemo(
     () => notifications.find((item) => item.id === notificationId) ?? null,
     [notificationId, notifications],

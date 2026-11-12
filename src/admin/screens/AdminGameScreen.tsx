@@ -1,0 +1,3264 @@
+import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Alert,
+  ScrollView,
+  TextInput,
+  Modal,
+  ActivityIndicator,
+  Animated,
+  Platform,
+  Image,
+} from 'react-native';
+import { StackScreenProps } from '@react-navigation/stack';
+import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { AdminLayout } from '../components/layout/AdminLayout';
+import { AdminDataTable } from '../components/ui/AdminDataTable';
+import { AdminStatusBadge } from '../components/ui/AdminStatusBadge';
+import { AdminKPICard } from '../components/ui/AdminKPICard';
+import { AdminModal } from '../components/ui/AdminModal';
+import { AdminFormField, AdminDropdownField } from '../components/ui/AdminFormField';
+import { AdminSearchableDropdown } from '../components/ui/AdminSearchableDropdown';
+import { ADMIN_LAYOUT } from '../constants/layout';
+import { colors, typography, spacing, borderRadius } from '../../theme';
+import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAdminAuth } from '../hooks/useAdminAuth';
+import { canAdminDelete } from '../utils/adminRBAC';
+import {
+  getActiveGameTournament,
+  updateGameTournament,
+  assignCommissionerToTeams,
+  assignMembersToTeam,
+  removeMemberFromTeam,
+  grantJayThakarMiscPoints,
+  reviewGameTwistEntry,
+  checkAndProcessEliminationIfDue,
+  deleteAndRedistributeTeam,
+  JAY_THAKAR_EMAIL,
+  JAY_THAKAR_NAME,
+} from '../../services/firebase/game';
+import { createRecord, updateRecord, removeRecord } from '../../services/firebase/realtimeDb';
+import { downloadExcelSpreadsheet, downloadXmlSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
+import {
+  recalculateTournamentScores,
+  generateTournamentWorkbookXml,
+  OFFICIAL_BBL_TEAMS,
+  ROLE_MULTIPLIERS,
+  type AwardedPointEntry,
+  type TeamScoreBreakdown,
+  type MemberScoreBreakdown,
+} from '../../services/firebase/tournamentScoring';
+import type { AdminStackParamList } from '../types/admin';
+import type {
+  GameTournament,
+  GameTeam,
+  GameTwist,
+  GameTwistEntry,
+  GameMiscPointsEvent,
+  User,
+  Ad,
+} from '../../types';
+
+type Props = StackScreenProps<AdminStackParamList, 'AdminGame'>;
+
+const BBL_POINT_STRUCTURE_IMAGES = [
+  {
+    id: '1',
+    title: 'Page 1 - Point Matrix',
+    source: require('../../../assets/bbl_point_structure_1.jpeg'),
+  },
+  {
+    id: '2',
+    title: 'Page 2 - Meetings & Misc',
+    source: require('../../../assets/bbl_point_structure_2.jpeg'),
+  },
+];
+
+const isWeb = Platform.OS === 'web';
+
+function DatePickerField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [show, setShow] = useState(false);
+  const initialDate = value ? new Date(value + 'T00:00:00') : new Date();
+
+  if (isWeb) {
+    return (
+      <View style={styles.pickerContainer}>
+        <Ionicons name="calendar-outline" size={18} color={value ? colors.primary : colors.textTertiary} style={styles.pickerIcon} />
+        <input
+          type="date"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          style={{
+            flex: 1,
+            border: 'none',
+            outline: 'none',
+            backgroundColor: 'transparent',
+            fontSize: 14,
+            color: value ? '#0F172A' : '#9CA3AF',
+            fontFamily: 'inherit',
+            padding: '10px 12px 10px 0',
+            cursor: 'pointer',
+          }}
+        />
+      </View>
+    );
+  }
+
+  const handleChange = (event: DateTimePickerEvent, date?: Date) => {
+    if (event.type === 'dismissed' || !date) {
+      setShow(false);
+      return;
+    }
+    setShow(Platform.OS === 'ios');
+    const yyyy = date.getFullYear();
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    const dd = String(date.getDate()).padStart(2, '0');
+    onChange(`${yyyy}-${mm}-${dd}`);
+  };
+
+  return (
+    <View>
+      <TouchableOpacity onPress={() => setShow(true)} activeOpacity={0.8} style={styles.pickerContainer}>
+        <Ionicons name="calendar-outline" size={18} color={value ? colors.primary : colors.textTertiary} style={styles.pickerIcon} />
+        <Text style={{ flex: 1, color: value ? colors.text : colors.textTertiary, fontSize: 14 }}>
+          {value || 'YYYY-MM-DD'}
+        </Text>
+      </TouchableOpacity>
+      {show ? (
+        <DateTimePicker
+          value={initialDate}
+          mode="date"
+          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+          onChange={handleChange}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function TimePickerField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [show, setShow] = useState(false);
+
+  const parseTime = (t: string) => {
+    const [h, m] = (t || '23:59').split(':').map(Number);
+    const d = new Date();
+    if (!Number.isNaN(h) && !Number.isNaN(m)) {
+      d.setHours(h);
+      d.setMinutes(m);
+      d.setSeconds(0);
+      d.setMilliseconds(0);
+    }
+    return d;
+  };
+
+  const initialDate = value ? parseTime(value) : new Date();
+
+  if (isWeb) {
+    return (
+      <View style={styles.pickerContainer}>
+        <Ionicons name="time-outline" size={18} color={value ? colors.primary : colors.textTertiary} style={styles.pickerIcon} />
+        <input
+          type="time"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          style={{
+            flex: 1,
+            border: 'none',
+            outline: 'none',
+            backgroundColor: 'transparent',
+            fontSize: 14,
+            color: value ? '#0F172A' : '#9CA3AF',
+            fontFamily: 'inherit',
+            padding: '10px 12px 10px 0',
+            cursor: 'pointer',
+          }}
+        />
+      </View>
+    );
+  }
+
+  const handleChange = (event: DateTimePickerEvent, date?: Date) => {
+    if (event.type === 'dismissed' || !date) {
+      setShow(false);
+      return;
+    }
+    setShow(Platform.OS === 'ios');
+    const hh = String(date.getHours()).padStart(2, '0');
+    const mm = String(date.getMinutes()).padStart(2, '0');
+    onChange(`${hh}:${mm}`);
+  };
+
+  return (
+    <View>
+      <TouchableOpacity onPress={() => setShow(true)} activeOpacity={0.8} style={styles.pickerContainer}>
+        <Ionicons name="time-outline" size={18} color={value ? colors.primary : colors.textTertiary} style={styles.pickerIcon} />
+        <Text style={{ flex: 1, color: value ? colors.text : colors.textTertiary, fontSize: 14 }}>
+          {value || 'HH:MM'}
+        </Text>
+      </TouchableOpacity>
+      {show ? (
+        <DateTimePicker
+          value={initialDate}
+          mode="time"
+          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+          onChange={handleChange}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+export const AdminGameScreen: React.FC<Props> = () => {
+  const { user: adminUser, isGlobalAdmin, isAdmin } = useAdminAuth();
+
+  const [tournament, setTournament] = useState<GameTournament | null>(null);
+  const [activeTab, setActiveTab] = useState<'teams' | 'elimination' | 'twists' | 'misc_points'>('teams');
+
+  // Realtime collections
+  const { items: teams, loading: teamsLoading } = useRealtimeCollection<GameTeam>('gameTeams');
+  const { items: twists, loading: twistsLoading } = useRealtimeCollection<GameTwist>('gameTwists');
+  const { items: twistEntries, loading: entriesLoading } = useRealtimeCollection<GameTwistEntry>('gameTwistEntries');
+  const { items: miscPoints } = useRealtimeCollection<GameMiscPointsEvent>('gameMiscPoints');
+  const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
+  const { items: ads } = useRealtimeCollection<Ad>('ads');
+
+  // Title Sponsor Modal States
+  const [titleSponsorModalVisible, setTitleSponsorModalVisible] = useState(false);
+  const [titleSponsorUid, setTitleSponsorUid] = useState('');
+  const [titleSponsorName, setTitleSponsorName] = useState('');
+  const [titleSponsorAdId, setTitleSponsorAdId] = useState('');
+  const [savingTitleSponsor, setSavingTitleSponsor] = useState(false);
+
+  // Create/Edit Team Modal
+  const [teamModalVisible, setTeamModalVisible] = useState(false);
+  const [editingTeam, setEditingTeam] = useState<GameTeam | null>(null);
+  const [teamName, setTeamName] = useState('');
+  const [teamColor, setTeamColor] = useState('#B91C1C');
+  const [teamSponsorUid, setTeamSponsorUid] = useState('');
+  const [teamSponsorName, setTeamSponsorName] = useState('');
+  const [teamCommissionerUid, setTeamCommissionerUid] = useState('');
+
+  // Assign Multi-team Commissioner Modal (Item 35)
+  const [commModalVisible, setCommModalVisible] = useState(false);
+  const [selectedCommUid, setSelectedCommUid] = useState('');
+  const [selectedCommTeamIds, setSelectedCommTeamIds] = useState<string[]>([]);
+
+  // Grant Jay Thakar Misc Points Modal (Item 38)
+  const [miscModalVisible, setMiscModalVisible] = useState(false);
+  const [miscTargetMemberUid, setMiscTargetMemberUid] = useState('');
+  const [miscTargetTeamId, setMiscTargetTeamId] = useState('');
+  const [miscPointsAmt, setMiscPointsAmt] = useState('50');
+  const [miscReason, setMiscReason] = useState('');
+  const [grantingMisc, setGrantingMisc] = useState(false);
+
+  // Create Twist Modal (Items 41, 45)
+  const [twistModalVisible, setTwistModalVisible] = useState(false);
+  const [twistTitle, setTwistTitle] = useState('');
+  const [twistDesc, setTwistDesc] = useState('');
+  const [twistPoints, setTwistPoints] = useState('100');
+  const [twistStatus, setTwistStatus] = useState<'draft' | 'published'>('published');
+
+  // Team Elimination Deadline Modal
+  const [eliminationModalVisible, setEliminationModalVisible] = useState(false);
+  const [deadlineDate, setDeadlineDate] = useState('');
+  const [deadlineTime, setDeadlineTime] = useState('23:59');
+  const [savingDeadline, setSavingDeadline] = useState(false);
+
+  // Manage Team Members / Roster Modal
+  const [rosterModalVisible, setRosterModalVisible] = useState(false);
+  const [selectedTeamForRoster, setSelectedTeamForRoster] = useState<GameTeam | null>(null);
+  const [rosterActiveTab, setRosterActiveTab] = useState<'current' | 'add'>('current');
+  const [memberSearchQuery, setMemberSearchQuery] = useState('');
+  const [selectedMemberUidsToAdd, setSelectedMemberUidsToAdd] = useState<string[]>([]);
+  const [savingRoster, setSavingRoster] = useState(false);
+
+  // Delete Team & Remove Member Modal States
+  const [deleteTeamModal, setDeleteTeamModal] = useState<GameTeam | null>(null);
+  const [deletingTeam, setDeletingTeam] = useState(false);
+  const [removeMemberTarget, setRemoveMemberTarget] = useState<{
+    teamId: string;
+    memberUid: string;
+    memberName: string;
+  } | null>(null);
+  const [removingMember, setRemovingMember] = useState(false);
+
+  // Quick Assign Modal
+  const [quickAssignModalVisible, setQuickAssignModalVisible] = useState(false);
+  const [quickTargetTeamId, setQuickTargetTeamId] = useState('');
+
+  // Team Points Breakdown & Entry Deletion Modal States
+  const [pointsModalVisible, setPointsModalVisible] = useState(false);
+  const [selectedTeamForPoints, setSelectedTeamForPoints] = useState<GameTeam | null>(null);
+  const [teamPointsBreakdown, setTeamPointsBreakdown] = useState<TeamScoreBreakdown | null>(null);
+  const [loadingPointsBreakdown, setLoadingPointsBreakdown] = useState(false);
+  const [selectedMemberFilterUid, setSelectedMemberFilterUid] = useState<string>('all');
+  const [entryToDelete, setEntryToDelete] = useState<AwardedPointEntry | null>(null);
+  const [deletingEntry, setDeletingEntry] = useState(false);
+
+  // BBL Tournament Engine States
+  const [rulesModalVisible, setRulesModalVisible] = useState(false);
+  const [pointStructureSlideIndex, setPointStructureSlideIndex] = useState(0);
+  const isSyncingRef = useRef(false);
+
+  // Background sync: checks & processes team elimination and silently recalculates scores
+  const triggerBackgroundSync = useCallback(async () => {
+    if (isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    try {
+      // 1. Process elimination if deadline reached
+      const elimRes = await checkAndProcessEliminationIfDue();
+      if (elimRes.processed) {
+        await loadTournament();
+        Alert.alert(
+          'Elimination Deadline Reached! ⏰',
+          `Team "${elimRes.eliminatedTeamName}" had the lowest points at the cutoff deadline and has been eliminated. Its members have been distributed across surviving teams.`,
+        );
+      }
+
+      // 2. Silently recalculate points across all categories and sync to RTDB
+      await recalculateTournamentScores();
+    } catch (err) {
+      // Silent error logging for background task to avoid interrupting admin
+      console.warn('[BackgroundSync] Error:', err);
+    } finally {
+      isSyncingRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    loadTournament();
+    triggerBackgroundSync();
+
+    // Periodic check every 10 seconds for real-time background sync & elimination check
+    const timer = setInterval(() => {
+      triggerBackgroundSync();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [triggerBackgroundSync]);
+
+  const loadTournament = async () => {
+    const t = await getActiveGameTournament();
+    setTournament(t);
+    setTitleSponsorUid(t?.titleSponsorUid || '');
+    setTitleSponsorName(t?.titleSponsorName || '');
+    setTitleSponsorAdId(t?.titleSponsorAdId || '');
+    if (t?.weeklyEliminationDeadline) {
+      const d = new Date(t.weeklyEliminationDeadline);
+      if (!Number.isNaN(d.getTime())) {
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        const hh = String(d.getHours()).padStart(2, '0');
+        const min = String(d.getMinutes()).padStart(2, '0');
+        setDeadlineDate(`${yyyy}-${mm}-${dd}`);
+        setDeadlineTime(`${hh}:${min}`);
+      }
+    }
+  };
+
+  const openTitleSponsorModal = () => {
+    setTitleSponsorUid(tournament?.titleSponsorUid || '');
+    setTitleSponsorName(tournament?.titleSponsorName || '');
+    setTitleSponsorAdId(tournament?.titleSponsorAdId || '');
+    setTitleSponsorModalVisible(true);
+  };
+
+  const handleSelectTitleSponsorMember = (uid: string) => {
+    setTitleSponsorUid(uid);
+    if (!uid) {
+      setTitleSponsorName('');
+      setTitleSponsorAdId('');
+    } else {
+      const selected = allUsers.find((u) => u.uid === uid);
+      if (selected) {
+        setTitleSponsorName(
+          selected.businessName
+            ? `${selected.name} (${selected.businessName})`
+            : selected.name
+        );
+      }
+    }
+  };
+
+  const handleSaveTitleSponsor = async () => {
+    try {
+      setSavingTitleSponsor(true);
+      const prevTitleSponsorUid = tournament?.titleSponsorUid;
+      const newTitleSponsorUid = titleSponsorUid.trim();
+      const newTitleSponsorName = titleSponsorName.trim();
+      const newTitleSponsorAdId = titleSponsorAdId.trim();
+
+      const tournamentId = tournament?.id || 'bbcn_cup_2026';
+
+      // 1. Update GameTournament in RTDB
+      await updateGameTournament(tournamentId, {
+        titleSponsorUid: newTitleSponsorUid || (null as any),
+        titleSponsorName: newTitleSponsorName || (null as any),
+        titleSponsorAdId: newTitleSponsorAdId || (null as any),
+      });
+
+      // 2. If previous title sponsor is being replaced/removed, reset their gameRole if not a team sponsor
+      if (prevTitleSponsorUid && prevTitleSponsorUid !== newTitleSponsorUid) {
+        const isTeamSponsor = teams.some((t) => t.sponsorUid === prevTitleSponsorUid);
+        await updateRecord(`users/${prevTitleSponsorUid}`, {
+          gameRole: isTeamSponsor ? 'team_sponsor' : 'player',
+        });
+      }
+
+      // 3. If new title sponsor is assigned, update their user record to 'title_sponsor'
+      if (newTitleSponsorUid) {
+        await updateRecord(`users/${newTitleSponsorUid}`, {
+          gameRole: 'title_sponsor',
+        });
+      }
+
+      await loadTournament();
+      setTitleSponsorModalVisible(false);
+      setSavingTitleSponsor(false);
+      triggerBackgroundSync();
+
+      Alert.alert(
+        'Title Sponsor Updated! ⭐',
+        newTitleSponsorUid || newTitleSponsorName
+          ? `"${newTitleSponsorName || 'Title Sponsor'}" is now the Title Sponsor (3.0X multiplier active on all scores).`
+          : 'Title Sponsor has been removed from tournament.'
+      );
+    } catch (err: any) {
+      setSavingTitleSponsor(false);
+      Alert.alert('Error', err?.message || 'Failed to update Title Sponsor.');
+    }
+  };
+
+  const openEliminationModal = () => {
+    if (tournament?.weeklyEliminationDeadline) {
+      const d = new Date(tournament.weeklyEliminationDeadline);
+      if (!Number.isNaN(d.getTime())) {
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        const hh = String(d.getHours()).padStart(2, '0');
+        const min = String(d.getMinutes()).padStart(2, '0');
+        setDeadlineDate(`${yyyy}-${mm}-${dd}`);
+        setDeadlineTime(`${hh}:${min}`);
+      }
+    } else {
+      const nextDate = new Date();
+      nextDate.setDate(nextDate.getDate() + ((7 - nextDate.getDay()) % 7 || 7));
+      const yyyy = nextDate.getFullYear();
+      const mm = String(nextDate.getMonth() + 1).padStart(2, '0');
+      const dd = String(nextDate.getDate()).padStart(2, '0');
+      setDeadlineDate(`${yyyy}-${mm}-${dd}`);
+      setDeadlineTime('23:59');
+    }
+    setEliminationModalVisible(true);
+  };
+
+  // Ranked active teams
+  const rankedTeams = useMemo(() => {
+    const list = [...teams];
+    return list.sort((a, b) => {
+      if (a.isEliminated && !b.isEliminated) return 1;
+      if (!a.isEliminated && b.isEliminated) return -1;
+      return (b.points || 0) - (a.points || 0);
+    });
+  }, [teams]);
+
+  // Open Create Team Modal
+  const openCreateTeamModal = () => {
+    setEditingTeam(null);
+    setTeamName('');
+    setTeamColor('#B91C1C');
+    setTeamSponsorUid('');
+    setTeamSponsorName('');
+    setTeamCommissionerUid('');
+    setTeamModalVisible(true);
+  };
+
+  // Open Edit Team Modal
+  const openEditTeamModal = (team: GameTeam) => {
+    setEditingTeam(team);
+    setTeamName(team.name || '');
+    setTeamColor(team.color || '#B91C1C');
+    setTeamSponsorUid(team.sponsorUid || '');
+    setTeamSponsorName(team.sponsorName || '');
+    setTeamCommissionerUid(team.commissionerUid || '');
+    setTeamModalVisible(true);
+  };
+
+  // Sponsor options from allUsers for searchable dropdown
+  const memberOptions = useMemo(() => [
+    { key: '', label: 'None (No Sponsor)' },
+    ...allUsers.map((u) => ({
+      key: u.uid,
+      label: `${u.name}${u.businessName ? ` (${u.businessName})` : ''}`,
+    })),
+  ], [allUsers]);
+
+  // Commissioner options from allUsers for searchable dropdown
+  const commissionerOptions = useMemo(() => [
+    { key: '', label: 'None (No Commissioner)' },
+    ...allUsers.map((u) => ({
+      key: u.uid,
+      label: `${u.name}${u.businessName ? ` (${u.businessName})` : ''}`,
+    })),
+  ], [allUsers]);
+
+  // Active advertisement banner options for Title Sponsor
+  const adOptions = useMemo(() => [
+    { key: '', label: 'None (No linked Ad banner)' },
+    ...ads.map((a) => ({
+      key: a.id,
+      label: `${a.title || a.businessName || 'Ad'}${a.businessName ? ` (${a.businessName})` : ''} - [${a.sponsorType || a.placement || 'Banner'}]`,
+    })),
+  ], [ads]);
+
+  // When sponsor is selected from dropdown
+  const handleSelectSponsor = (uid: string) => {
+    setTeamSponsorUid(uid);
+    if (!uid) {
+      setTeamSponsorName('');
+    } else {
+      const selected = allUsers.find((u) => u.uid === uid);
+      if (selected) {
+        setTeamSponsorName(selected.businessName ? `${selected.name} (${selected.businessName})` : selected.name);
+      } else {
+        setTeamSponsorName('');
+      }
+    }
+  };
+
+  // Create or Update Team
+  const handleSaveTeam = async () => {
+    if (!teamName.trim()) {
+      Alert.alert('Required', 'Please enter a team name.');
+      return;
+    }
+
+    try {
+      if (editingTeam) {
+        const updatedTeam: Partial<GameTeam> = {
+          name: teamName.trim(),
+          color: teamColor,
+          sponsorName: teamSponsorName.trim() || undefined,
+          sponsorUid: teamSponsorUid.trim() || undefined,
+          commissionerUid: teamCommissionerUid.trim() || undefined,
+        };
+
+        await updateRecord(`gameTeams/${editingTeam.id}`, updatedTeam);
+
+        // If sponsorUid is assigned, update user's gameRole to 'team_sponsor'
+        if (teamSponsorUid.trim()) {
+          await updateRecord(`users/${teamSponsorUid.trim()}`, {
+            gameRole: 'team_sponsor',
+          });
+        }
+
+        setTeamModalVisible(false);
+        setEditingTeam(null);
+        triggerBackgroundSync();
+        Alert.alert('Success', `Team "${teamName.trim()}" updated successfully.`);
+      } else {
+        const teamId = `team_${Date.now()}`;
+        const newTeam: GameTeam = {
+          id: teamId,
+          tournamentId: tournament?.id || 'bbcn_cup_2026',
+          name: teamName.trim(),
+          color: teamColor,
+          sponsorName: teamSponsorName.trim() || undefined,
+          sponsorUid: teamSponsorUid.trim() || undefined,
+          commissionerUid: teamCommissionerUid.trim() || undefined,
+          memberUids: [],
+          points: 0,
+          isEliminated: false,
+          createdAt: new Date().toISOString(),
+        };
+
+        await createRecord(`gameTeams/${teamId}`, newTeam);
+
+        // If sponsorUid is assigned, update user's gameRole to 'team_sponsor'
+        if (teamSponsorUid.trim()) {
+          await updateRecord(`users/${teamSponsorUid.trim()}`, {
+            gameRole: 'team_sponsor',
+          });
+        }
+
+        setTeamModalVisible(false);
+        setTeamName('');
+        setTeamSponsorUid('');
+        setTeamSponsorName('');
+        setTeamCommissionerUid('');
+
+        // Open manage members modal immediately so admin can enroll members
+        openManageMembersModal(newTeam);
+        triggerBackgroundSync();
+        Alert.alert('Team Created! 🎉', `Team "${newTeam.name}" has been created. You can now select and enroll members below.`);
+      }
+    } catch {
+      Alert.alert('Error', editingTeam ? 'Failed to update team.' : 'Failed to create team.');
+    }
+  };
+
+  // User to Team mapping to determine team assignment
+  const userToTeamMap = useMemo(() => {
+    const map: Record<string, { teamId: string; teamName: string }> = {};
+    teams.forEach((t) => {
+      if (Array.isArray(t.memberUids)) {
+        t.memberUids.forEach((uid) => {
+          map[uid] = { teamId: t.id, teamName: t.name };
+        });
+      }
+    });
+    allUsers.forEach((u) => {
+      if (u.gameTeamId && !map[u.uid]) {
+        const found = teams.find((t) => t.id === u.gameTeamId);
+        if (found) {
+          map[u.uid] = { teamId: found.id, teamName: found.name };
+        }
+      }
+    });
+    return map;
+  }, [teams, allUsers]);
+
+  // Current modal team in sync with realtime collection
+  const currentModalTeam = useMemo(() => {
+    if (!selectedTeamForRoster) return null;
+    return teams.find((t) => t.id === selectedTeamForRoster.id) || selectedTeamForRoster;
+  }, [teams, selectedTeamForRoster]);
+
+  // Current enrolled members in selected team
+  const currentTeamMembers = useMemo(() => {
+    if (!currentModalTeam || !Array.isArray(currentModalTeam.memberUids)) return [];
+    return allUsers.filter((u) => currentModalTeam.memberUids.includes(u.uid));
+  }, [allUsers, currentModalTeam]);
+
+  // Available members to add to selected team (filtered by search query)
+  const availableMembersToAdd = useMemo(() => {
+    const q = memberSearchQuery.trim().toLowerCase();
+    const enrolledUids = new Set(currentModalTeam?.memberUids || []);
+    const filtered = allUsers.filter((u) => {
+      if (enrolledUids.has(u.uid)) return false;
+      if (!q) return true;
+      const name = (u.name || '').toLowerCase();
+      const bName = (u.businessName || '').toLowerCase();
+      const email = (u.email || '').toLowerCase();
+      return name.includes(q) || bName.includes(q) || email.includes(q);
+    });
+
+    // Unassigned members first, then members in other teams
+    return filtered.sort((a, b) => {
+      const aInOther = !!userToTeamMap[a.uid] && userToTeamMap[a.uid].teamId !== currentModalTeam?.id;
+      const bInOther = !!userToTeamMap[b.uid] && userToTeamMap[b.uid].teamId !== currentModalTeam?.id;
+      if (aInOther === bInOther) return (a.name || '').localeCompare(b.name || '');
+      return aInOther ? 1 : -1;
+    });
+  }, [allUsers, currentModalTeam, memberSearchQuery, userToTeamMap]);
+
+  // Open Roster modal for a specific team
+  const openManageMembersModal = (team: GameTeam) => {
+    setSelectedTeamForRoster(team);
+    setRosterActiveTab('current');
+    setMemberSearchQuery('');
+    setSelectedMemberUidsToAdd([]);
+    setRosterModalVisible(true);
+  };
+
+  // Open Quick Assign modal from header
+  const openQuickAssignModal = () => {
+    if (teams.length === 0) {
+      Alert.alert('No Teams', 'Please create at least one team first.');
+      return;
+    }
+    const defaultTeam = selectedTeamForRoster || teams[0];
+    setQuickTargetTeamId(defaultTeam.id);
+    setSelectedTeamForRoster(defaultTeam);
+    setRosterActiveTab('add');
+    setMemberSearchQuery('');
+    setSelectedMemberUidsToAdd([]);
+    setRosterModalVisible(true);
+  };
+
+  // Remove a member from a team
+  const handleRemoveMember = (teamId: string, memberUid: string, memberName: string) => {
+    setRemoveMemberTarget({ teamId, memberUid, memberName });
+  };
+
+  const confirmRemoveMember = async () => {
+    if (!removeMemberTarget) return;
+    const { teamId, memberUid } = removeMemberTarget;
+    setRemovingMember(true);
+    try {
+      await removeMemberFromTeam(teamId, memberUid);
+      setRemoveMemberTarget(null);
+      triggerBackgroundSync();
+    } catch {
+      setRemoveMemberTarget(null);
+    } finally {
+      setRemovingMember(false);
+    }
+  };
+
+  // Delete an entire tournament team and redistribute members & points (same as team elimination)
+  const confirmDeleteTeam = async () => {
+    if (!deleteTeamModal) return;
+    const teamToDelete = deleteTeamModal;
+    setDeletingTeam(true);
+    try {
+      const res = await deleteAndRedistributeTeam(teamToDelete.id);
+      setDeleteTeamModal(null);
+      await triggerBackgroundSync();
+      Alert.alert(
+        'Team Deleted & Members Distributed! 🔄',
+        `Team "${teamToDelete.name}" was deleted. ${res.distributedMembers.length} member(s) and ${res.pointsPerTeam} points per team were distributed across surviving teams.`,
+      );
+    } catch (err: any) {
+      console.error('Failed to delete team:', err);
+      Alert.alert('Error', err?.message || 'Failed to delete team.');
+    } finally {
+      setDeletingTeam(false);
+    }
+  };
+
+  // Open Team Points Breakdown Modal
+  const openTeamPointsModal = async (team: GameTeam) => {
+    setSelectedTeamForPoints(team);
+    setSelectedMemberFilterUid('all');
+    setPointsModalVisible(true);
+    setLoadingPointsBreakdown(true);
+    try {
+      const res = await recalculateTournamentScores();
+      const tb = res.teams.find((t) => t.teamId === team.id);
+      setTeamPointsBreakdown(tb || null);
+    } catch (err) {
+      console.error('Failed to load team points breakdown:', err);
+    } finally {
+      setLoadingPointsBreakdown(false);
+    }
+  };
+
+  // Confirm delete of an individual point-earning activity entry
+  const handleConfirmDeleteEntry = async () => {
+    if (!entryToDelete) return;
+    setDeletingEntry(true);
+    try {
+      await removeRecord(entryToDelete.deletePath);
+
+      await triggerBackgroundSync();
+
+      const res = await recalculateTournamentScores();
+      if (selectedTeamForPoints) {
+        const updatedTb = res.teams.find((t) => t.teamId === selectedTeamForPoints.id);
+        setTeamPointsBreakdown(updatedTb || null);
+      }
+
+      setEntryToDelete(null);
+      Alert.alert(
+        'Entry Deleted! 🗑️',
+        `Point entry for "${entryToDelete.memberName}" has been removed and scores recalculated immediately.`
+      );
+    } catch (err: any) {
+      console.error('Failed to delete point entry:', err);
+      Alert.alert('Error', err?.message || 'Failed to delete point entry.');
+    } finally {
+      setDeletingEntry(false);
+    }
+  };
+
+  // Add selected members to team
+  const handleAddSelectedMembers = async (targetTeamId: string) => {
+    if (!targetTeamId) {
+      Alert.alert('Error', 'Please select a target team.');
+      return;
+    }
+    if (selectedMemberUidsToAdd.length === 0) {
+      Alert.alert('Required', 'Please select at least one member to add.');
+      return;
+    }
+
+    const team = teams.find((t) => t.id === targetTeamId);
+    if (!team) return;
+
+    // Ensure selected members do not already belong to another team
+    const validUidsToAdd = selectedMemberUidsToAdd.filter((uid) => {
+      const info = userToTeamMap[uid];
+      return !info || info.teamId === targetTeamId;
+    });
+
+    if (validUidsToAdd.length === 0) {
+      Alert.alert('Cannot Add', 'Selected member(s) already belong to another team.');
+      return;
+    }
+
+    try {
+      setSavingRoster(true);
+      const existingUids = Array.isArray(team.memberUids) ? team.memberUids : [];
+      const combined = Array.from(new Set([...existingUids, ...validUidsToAdd]));
+
+      await assignMembersToTeam(targetTeamId, combined);
+
+      setSelectedMemberUidsToAdd([]);
+      setMemberSearchQuery('');
+      setSavingRoster(false);
+      setRosterActiveTab('current');
+      triggerBackgroundSync();
+
+      Alert.alert(
+        'Members Added!',
+        `Successfully added ${validUidsToAdd.length} member(s) to "${team.name}".`,
+      );
+    } catch {
+      setSavingRoster(false);
+      Alert.alert('Error', 'Failed to assign members to team.');
+    }
+  };
+
+  // Assign Commissioner across multiple teams (Item 35)
+  const handleAssignCommissioner = async () => {
+    if (!selectedCommUid || selectedCommTeamIds.length === 0) {
+      Alert.alert('Required', 'Please choose a commissioner member and at least one team.');
+      return;
+    }
+
+    try {
+      await assignCommissionerToTeams(selectedCommUid, selectedCommTeamIds);
+      setCommModalVisible(false);
+      setSelectedCommUid('');
+      setSelectedCommTeamIds([]);
+      triggerBackgroundSync();
+      Alert.alert('Success', 'Commissioner assigned across selected teams successfully.');
+    } catch {
+      Alert.alert('Error', 'Failed to assign commissioner.');
+    }
+  };
+
+  // Grant Misc Points by Jay Thakar (Item 38)
+  const handleGrantMiscPoints = async () => {
+    if (!miscTargetMemberUid || !miscReason.trim()) {
+      Alert.alert('Required', 'Please select a member and enter a reason for granting points.');
+      return;
+    }
+
+    const member = allUsers.find((u) => u.uid === miscTargetMemberUid);
+    const pts = parseInt(miscPointsAmt, 10) || 50;
+
+    try {
+      setGrantingMisc(true);
+      await grantJayThakarMiscPoints({
+        memberUid: miscTargetMemberUid,
+        memberName: member?.name || 'Member',
+        teamId: miscTargetTeamId || undefined,
+        points: pts,
+        reason: miscReason.trim(),
+      });
+
+      setMiscModalVisible(false);
+      setMiscTargetMemberUid('');
+      setMiscTargetTeamId('');
+      setMiscReason('');
+      triggerBackgroundSync();
+      Alert.alert(
+        'Points Granted!',
+        `Successfully granted ${pts} miscellaneous event points by ${JAY_THAKAR_NAME} (${JAY_THAKAR_EMAIL}).`,
+      );
+    } catch {
+      Alert.alert('Error', 'Failed to grant miscellaneous points.');
+    } finally {
+      setGrantingMisc(false);
+    }
+  };
+
+  // Save Twist (Draft or Published) (Item 41, 45)
+  const handleSaveTwist = async () => {
+    if (!twistTitle.trim()) {
+      Alert.alert('Required', 'Please enter a twist title.');
+      return;
+    }
+
+    try {
+      const twistId = `twist_${Date.now()}`;
+      const newTwist: GameTwist = {
+        id: twistId,
+        tournamentId: tournament?.id || 'bbcn_cup_2026',
+        title: twistTitle.trim(),
+        description: twistDesc.trim(),
+        points: parseInt(twistPoints, 10) || 100,
+        createdBy: adminUser?.name || 'Admin',
+        status: twistStatus,
+        createdAt: new Date().toISOString(),
+      };
+
+      await createRecord(`gameTwists/${twistId}`, newTwist);
+      setTwistModalVisible(false);
+      setTwistTitle('');
+      setTwistDesc('');
+      Alert.alert('Success', `Twist challenge ${twistStatus === 'draft' ? 'saved as draft' : 'published'}!`);
+    } catch {
+      Alert.alert('Error', 'Failed to create twist.');
+    }
+  };
+
+  // Review Twist Entry (Approve / Reject) (Item 46)
+  const handleReviewEntry = async (entry: GameTwistEntry, newStatus: 'approved' | 'rejected') => {
+    try {
+      await reviewGameTwistEntry({
+        entryId: entry.id,
+        status: newStatus,
+        reviewerName: adminUser?.name || 'Tournament Admin',
+        reviewNotes: newStatus === 'approved' ? 'Verified by Tournament Admin' : 'Insufficient verification proof',
+      });
+      triggerBackgroundSync();
+      Alert.alert('Updated', `Entry marked as ${newStatus}. Points ${newStatus === 'approved' ? 'awarded!' : 'declined.'}`);
+    } catch {
+      Alert.alert('Error', 'Failed to review entry.');
+    }
+  };
+
+  // Save Custom Elimination Deadline
+  const handleSaveDeadline = async () => {
+    if (!deadlineDate) {
+      Alert.alert('Date Required', 'Please select a date for the elimination deadline.');
+      return;
+    }
+    try {
+      setSavingDeadline(true);
+      const timeStr = deadlineTime || '23:59';
+      const [year, month, day] = deadlineDate.split('-').map(Number);
+      const [hour, minute] = timeStr.split(':').map(Number);
+      const d = new Date(year, month - 1, day, hour || 0, minute || 0, 0);
+      const iso = d.toISOString();
+
+      await updateGameTournament(tournament?.id || 'bbcn_cup_2026', {
+        weeklyEliminationDeadline: iso,
+      });
+      await loadTournament();
+      setSavingDeadline(false);
+      setEliminationModalVisible(false);
+      triggerBackgroundSync();
+      Alert.alert('Deadline Updated! ⏰', `Team elimination deadline set to ${d.toLocaleString('en-IN')}`);
+    } catch (err: any) {
+      setSavingDeadline(false);
+      Alert.alert('Update Error', err?.message || 'Failed to update elimination deadline.');
+    }
+  };
+
+
+
+
+  // Excel Multi-sheet Workbook Export (Matching ALL IN ONE RECORDS_final round.xlsx & POINT STRUCTURE.xlsx)
+  const handleExportExcel = async () => {
+    try {
+      const res = await recalculateTournamentScores();
+      const xml = generateTournamentWorkbookXml({
+        tournamentName: tournament?.name || 'BBCN Tournament Game',
+        teams: res.teams,
+        members: res.members,
+        overallStats: res.overallStats,
+      });
+
+      await downloadXmlSpreadsheet(
+        `BBL_ALL_IN_ONE_RECORDS_${new Date().toISOString().slice(0, 10)}.xls`,
+        xml
+      );
+    } catch {
+      // Fallback export if needed
+      const excelColumns: ExcelColumn<GameTeam>[] = [
+        {
+          header: 'Rank',
+          key: 'id',
+          type: 'String',
+          getValue: (team) => `#${rankedTeams.indexOf(team) + 1}`,
+        },
+        {
+          header: 'Team Name',
+          key: 'name',
+          type: 'String',
+          getValue: (team) => team.name || '',
+        },
+        {
+          header: 'Team Sponsor',
+          key: 'sponsorName',
+          type: 'String',
+          getValue: (team) => team.sponsorName || 'N/A',
+        },
+        {
+          header: 'Commissioner',
+          key: 'commissionerUid',
+          type: 'String',
+          getValue: (team) => {
+            const user = allUsers.find((u) => u.uid === team.commissionerUid);
+            return user?.name || 'Commissioner';
+          },
+        },
+        {
+          header: 'Members Enrolled',
+          key: 'memberUids',
+          type: 'Number',
+          getValue: (team) => (Array.isArray(team.memberUids) ? team.memberUids.length : 0),
+          includeInTotal: true,
+          totalFormula: 'SUM',
+        },
+        {
+          header: 'Points Accumulated',
+          key: 'points',
+          type: 'Number',
+          getValue: (team) => Number(team.points) || 0,
+          includeInTotal: true,
+          totalFormula: 'SUM',
+        },
+        {
+          header: 'Elimination Status',
+          key: 'isEliminated',
+          type: 'String',
+          getValue: (team) => (team.isEliminated ? 'ELIMINATED' : 'ACTIVE'),
+        },
+      ];
+
+      await downloadExcelSpreadsheet({
+        filename: `BBCN_Admin_Tournament_${new Date().toISOString().slice(0, 10)}.xls`,
+        sheetName: 'Tournament Standings',
+        title: `${tournament?.name || 'BBCN Tournament Game'} - Official Standings`,
+        columns: excelColumns,
+        data: rankedTeams,
+        includeSummaryRow: true,
+      });
+    }
+  };
+
+  return (
+    <AdminLayout title="BBCN Tournament Game" activeScreen="AdminGame">
+      {/* Top Tournament Summary Bar */}
+      <View style={styles.topSummaryCard}>
+        <View style={{ flex: 1, minWidth: 260 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Ionicons name="trophy" size={24} color="#F59E0B" />
+            <Text style={styles.tournamentTitle}>{tournament?.name || 'BBCN Premier League'}</Text>
+          </View>
+          <Text style={styles.tournamentDeadlineText}>
+            ⏰ Weekly Elimination Deadline:{' '}
+            {tournament?.weeklyEliminationDeadline
+              ? new Date(tournament.weeklyEliminationDeadline).toLocaleString('en-IN')
+              : 'Not set'}
+          </Text>
+
+          {/* Title Sponsor Status Badge */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                backgroundColor: tournament?.titleSponsorUid || tournament?.titleSponsorName ? '#FEF3C7' : '#F8FAFC',
+                borderColor: tournament?.titleSponsorUid || tournament?.titleSponsorName ? '#F59E0B' : '#E2E8F0',
+                borderWidth: 1,
+                borderRadius: borderRadius.full,
+                paddingHorizontal: 10,
+                paddingVertical: 3,
+              }}
+            >
+              <Ionicons
+                name="sparkles"
+                size={13}
+                color={tournament?.titleSponsorUid || tournament?.titleSponsorName ? '#D97706' : '#94A3B8'}
+              />
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '700',
+                  color: tournament?.titleSponsorUid || tournament?.titleSponsorName ? '#B45309' : '#64748B',
+                }}
+              >
+                Title Sponsor: {tournament?.titleSponsorName || 'Not Configured'}
+              </Text>
+              {(tournament?.titleSponsorUid || tournament?.titleSponsorName) && (
+                <View
+                  style={{
+                    backgroundColor: '#D97706',
+                    borderRadius: borderRadius.full,
+                    paddingHorizontal: 6,
+                    paddingVertical: 1,
+                    marginLeft: 2,
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#FFFFFF' }}>3.0X</Text>
+                </View>
+              )}
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.topButtonsRow}>
+          <TouchableOpacity
+            style={[styles.actionBtnPrimary, { backgroundColor: '#D97706' }]}
+            onPress={openTitleSponsorModal}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="sparkles" size={16} color="#FFFFFF" />
+            <Text style={styles.actionBtnText}>
+              {tournament?.titleSponsorUid || tournament?.titleSponsorName ? 'Edit Title Sponsor' : 'Add Title Sponsor'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.actionBtnPrimary, { backgroundColor: '#7C3AED' }]}
+            onPress={() => setRulesModalVisible(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="book-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.actionBtnText}>Point Structure (BBL)</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.actionBtnPrimary, { backgroundColor: '#DC2626' }]}
+            onPress={openEliminationModal}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="timer-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.actionBtnText}>Team Elimination</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionBtnMisc}
+            onPress={() => setMiscModalVisible(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="star" size={16} color="#FFFFFF" />
+            <Text style={styles.actionBtnText}>Grant Misc Points ({JAY_THAKAR_NAME})</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionBtnExcel}
+            onPress={handleExportExcel}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="download-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.actionBtnText}>Export Excel (3 Sheets)</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Tabs */}
+      <View style={styles.tabBar}>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'teams' && styles.tabActive]}
+          onPress={() => setActiveTab('teams')}
+        >
+          <Text style={[styles.tabText, activeTab === 'teams' && styles.tabTextActive]}>
+            Teams ({teams.length})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'twists' && styles.tabActive]}
+          onPress={() => setActiveTab('twists')}
+        >
+          <Text style={[styles.tabText, activeTab === 'twists' && styles.tabTextActive]}>
+            Twists ({twists.length}) & Review Entries ({twistEntries.filter((e) => e.status === 'pending').length} pending)
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'misc_points' && styles.tabActive]}
+          onPress={() => setActiveTab('misc_points')}
+        >
+          <Text style={[styles.tabText, activeTab === 'misc_points' && styles.tabTextActive]}>
+            Jay Thakar Points Log ({miscPoints.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* TAB 1: TEAMS MANAGEMENT */}
+      {activeTab === 'teams' && (
+        <View>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Tournament Teams & Leaderboard</Text>
+            <View style={{ flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }}>
+              <TouchableOpacity
+                style={styles.secondaryBtn}
+                onPress={openQuickAssignModal}
+              >
+                <Ionicons name="person-add-outline" size={16} color={colors.primary} />
+                <Text style={styles.secondaryBtnText}>Add Members to Team</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.secondaryBtn}
+                onPress={() => setCommModalVisible(true)}
+              >
+                <Ionicons name="person-circle-outline" size={16} color={colors.primary} />
+                <Text style={styles.secondaryBtnText}>Assign Multi-Team Commissioner</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={openCreateTeamModal}
+              >
+                <Ionicons name="add" size={16} color="#FFFFFF" />
+                <Text style={styles.primaryBtnText}>Create Team</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Teams Table */}
+          <AdminDataTable
+            columns={[
+              {
+                key: 'rank',
+                label: 'Rank',
+                width: 80,
+                render: (item: GameTeam) => <Text style={{ fontWeight: '800' }}>#{rankedTeams.findIndex((t) => t.id === item.id) + 1}</Text>,
+              },
+              { key: 'name', label: 'Team Name', sortable: true, width: 180 },
+              { key: 'sponsorName', label: 'Team Sponsor', width: 160 },
+              {
+                key: 'commissionerUid',
+                label: 'Commissioner',
+                width: 170,
+                render: (item: GameTeam) => {
+                  const comm = allUsers.find((u) => u.uid === item.commissionerUid);
+                  return (
+                    <Text style={{ ...typography.captionMedium, color: comm ? '#7E22CE' : colors.textTertiary }}>
+                      {comm?.name || 'Not assigned'}
+                    </Text>
+                  );
+                },
+              },
+              {
+                key: 'memberUids',
+                label: 'Members',
+                width: 140,
+                render: (item: GameTeam) => {
+                  const count = item.memberUids?.length || 0;
+                  return (
+                    <TouchableOpacity
+                      onPress={() => openManageMembersModal(item)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        backgroundColor: count === 0 ? '#FEF3C7' : '#EFF6FF',
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: borderRadius.sm,
+                        borderWidth: 1,
+                        borderColor: count === 0 ? '#FDE68A' : '#BFDBFE',
+                        alignSelf: 'flex-start',
+                      }}
+                    >
+                      <Ionicons
+                        name={count === 0 ? 'person-add-outline' : 'people'}
+                        size={14}
+                        color={count === 0 ? '#B45309' : colors.primary}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: count === 0 ? '#B45309' : colors.primary,
+                        }}
+                      >
+                        {count === 0 ? '+ Add Members' : `${count} Members`}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                },
+              },
+              {
+                key: 'points',
+                label: 'Points',
+                sortable: true,
+                width: 110,
+                render: (item: GameTeam) => (
+                  <Text style={{ ...typography.bodySmallMedium, color: colors.primary, fontWeight: '800' }}>
+                    {item.points || 0}
+                  </Text>
+                ),
+              },
+              {
+                key: 'isEliminated',
+                label: 'Status',
+                width: 130,
+                render: (item: GameTeam) => (
+                  <AdminStatusBadge
+                    label={item.isEliminated ? 'ELIMINATED' : 'ACTIVE'}
+                    color={item.isEliminated ? colors.error : colors.success}
+                  />
+                ),
+              },
+              {
+                key: 'actions',
+                label: 'Actions',
+                width: 360,
+                render: (item: GameTeam) => (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <TouchableOpacity
+                      onPress={() => openEditTeamModal(item)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        paddingVertical: 5,
+                        paddingHorizontal: 8,
+                        backgroundColor: '#F1F5F9',
+                        borderRadius: borderRadius.sm,
+                        borderWidth: 1,
+                        borderColor: '#CBD5E1',
+                      }}
+                    >
+                      <Ionicons name="create-outline" size={13} color={colors.text} />
+                      <Text style={{ fontSize: 11, color: colors.text, fontWeight: '700' }}>
+                        Edit
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => openManageMembersModal(item)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        paddingVertical: 5,
+                        paddingHorizontal: 10,
+                        backgroundColor: colors.primary,
+                        borderRadius: borderRadius.sm,
+                      }}
+                    >
+                      <Ionicons name="person-add" size={13} color="#FFFFFF" />
+                      <Text style={{ fontSize: 11, color: '#FFFFFF', fontWeight: '700' }}>
+                        + Add Members
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => openTeamPointsModal(item)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        paddingVertical: 5,
+                        paddingHorizontal: 10,
+                        backgroundColor: '#EEF2FF',
+                        borderRadius: borderRadius.sm,
+                        borderWidth: 1,
+                        borderColor: '#C7D2FE',
+                      }}
+                    >
+                      <Ionicons name="bar-chart" size={13} color="#4F46E5" />
+                      <Text style={{ fontSize: 11, color: '#4F46E5', fontWeight: '700' }}>
+                        View Points
+                      </Text>
+                    </TouchableOpacity>
+                    {(canAdminDelete(adminUser, isGlobalAdmin) || isAdmin) && (
+                      <TouchableOpacity
+                        onPress={() => setDeleteTeamModal(item)}
+                        style={{ padding: 4 }}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="trash-outline" size={18} color={colors.error} />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                ),
+              },
+            ]}
+            data={rankedTeams}
+            keyExtractor={(item) => item.id}
+            loading={teamsLoading}
+            emptyMessage="No teams found. Click '+ Create Team' above."
+          />
+        </View>
+      )}
+
+      {/* TAB 2: TWISTS & SUBMISSION REVIEWS (Items 41, 45, 46) */}
+      {activeTab === 'twists' && (
+        <View>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Twist Challenges Management</Text>
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={() => setTwistModalVisible(true)}
+            >
+              <Ionicons name="add" size={16} color="#FFFFFF" />
+              <Text style={styles.primaryBtnText}>Create Twist</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Twists List */}
+          <View style={{ marginBottom: spacing.xl }}>
+            <AdminDataTable
+              columns={[
+                { key: 'title', label: 'Twist Title', width: 220 },
+                { key: 'description', label: 'Challenge Description', width: 300 },
+                {
+                  key: 'points',
+                  label: 'Points',
+                  width: 100,
+                  render: (item: GameTwist) => (
+                    <Text style={{ fontWeight: '800', color: colors.warning }}>+{item.points} PTS</Text>
+                  ),
+                },
+                {
+                  key: 'status',
+                  label: 'Status',
+                  width: 120,
+                  render: (item: GameTwist) => (
+                    <AdminStatusBadge
+                      label={item.status === 'draft' ? 'Draft' : 'Published'}
+                      color={item.status === 'draft' ? colors.warning : colors.success}
+                    />
+                  ),
+                },
+                {
+                  key: 'actions',
+                  label: 'Actions',
+                  width: 120,
+                  render: (item: GameTwist) => (
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {item.status === 'draft' && (
+                        <TouchableOpacity
+                          onPress={() => updateRecord(`gameTwists/${item.id}`, { status: 'published' })}
+                        >
+                          <Ionicons name="cloud-upload-outline" size={18} color={colors.primary} />
+                        </TouchableOpacity>
+                      )}
+                      {canAdminDelete(adminUser, isGlobalAdmin) && (
+                        <TouchableOpacity onPress={() => removeRecord(`gameTwists/${item.id}`)}>
+                          <Ionicons name="trash-outline" size={18} color={colors.error} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  ),
+                },
+              ]}
+              data={twists}
+              keyExtractor={(item) => item.id}
+              loading={twistsLoading}
+              emptyMessage="No twists created yet."
+            />
+          </View>
+
+          {/* Submissions Review (Item 46) */}
+          <Text style={[styles.sectionTitle, { marginBottom: spacing.md }]}>Member Proof Submissions Review</Text>
+          <AdminDataTable
+            columns={[
+              { key: 'twistTitle', label: 'Twist Title', width: 180 },
+              { key: 'memberName', label: 'Member', width: 160 },
+              { key: 'teamName', label: 'Team', width: 140 },
+              { key: 'proofText', label: 'Proof Submitted', width: 240 },
+              {
+                key: 'pointsAwarded',
+                label: 'Points',
+                width: 90,
+                render: (item: GameTwistEntry) => <Text style={{ fontWeight: '700' }}>+{item.pointsAwarded || 50}</Text>,
+              },
+              {
+                key: 'status',
+                label: 'Status',
+                width: 110,
+                render: (item: GameTwistEntry) => (
+                  <AdminStatusBadge
+                    label={item.status.toUpperCase()}
+                    color={
+                      item.status === 'approved'
+                        ? colors.success
+                        : item.status === 'rejected'
+                        ? colors.error
+                        : colors.warning
+                    }
+                  />
+                ),
+              },
+              {
+                key: 'actions',
+                label: 'Review Actions',
+                width: 160,
+                render: (item: GameTwistEntry) => (
+                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                    {item.status === 'pending' || item.status === 'draft' ? (
+                      <>
+                        <TouchableOpacity
+                          style={styles.reviewApproveBtn}
+                          onPress={() => handleReviewEntry(item, 'approved')}
+                        >
+                          <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                          <Text style={styles.reviewBtnText}>Approve</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.reviewRejectBtn}
+                          onPress={() => handleReviewEntry(item, 'rejected')}
+                        >
+                          <Ionicons name="close" size={14} color="#FFFFFF" />
+                          <Text style={styles.reviewBtnText}>Reject</Text>
+                        </TouchableOpacity>
+                      </>
+                    ) : (
+                      <Text style={{ ...typography.captionSmall, color: colors.textTertiary }}>Reviewed</Text>
+                    )}
+                  </View>
+                ),
+              },
+            ]}
+            data={twistEntries}
+            keyExtractor={(item) => item.id}
+            loading={entriesLoading}
+            emptyMessage="No twist proof submissions."
+          />
+        </View>
+      )}
+
+      {/* TAB 3: JAY THAKAR MISC POINTS LOG (Items 38, 39) */}
+      {activeTab === 'misc_points' && (
+        <View>
+          <View style={styles.sectionHeaderRow}>
+            <View>
+              <Text style={styles.sectionTitle}>Miscellaneous Points Log</Text>
+              <Text style={styles.sectionSubtitle}>
+                Points granted by {JAY_THAKAR_NAME} ({JAY_THAKAR_EMAIL}) reflecting in tournament and member profiles.
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.actionBtnMisc}
+              onPress={() => setMiscModalVisible(true)}
+            >
+              <Ionicons name="add" size={16} color="#FFFFFF" />
+              <Text style={styles.actionBtnText}>Grant Points</Text>
+            </TouchableOpacity>
+          </View>
+
+          <AdminDataTable
+            columns={[
+              {
+                key: 'createdAt',
+                label: 'Date',
+                width: 120,
+                render: (item: GameMiscPointsEvent) => (
+                  <Text>{new Date(item.createdAt).toLocaleDateString('en-IN')}</Text>
+                ),
+              },
+              { key: 'memberName', label: 'Member Name', width: 180 },
+              {
+                key: 'teamId',
+                label: 'Credited Team',
+                width: 160,
+                render: (item: GameMiscPointsEvent) => {
+                  const team = teams.find((t) => t.id === item.teamId);
+                  return <Text>{team?.name || 'Personal only'}</Text>;
+                },
+              },
+              { key: 'reason', label: 'Reason / Event Occasion', width: 260 },
+              {
+                key: 'points',
+                label: 'Points',
+                width: 100,
+                render: (item: GameMiscPointsEvent) => (
+                  <Text style={{ fontWeight: '800', color: colors.success }}>+{item.points} PTS</Text>
+                ),
+              },
+              {
+                key: 'grantedBy',
+                label: 'Granted By',
+                width: 200,
+                render: (item: GameMiscPointsEvent) => (
+                  <Text style={{ ...typography.captionMedium, color: colors.primary, fontWeight: '700' }}>
+                    {item.grantedBy} ({item.grantedByEmail})
+                  </Text>
+                ),
+              },
+            ]}
+            data={miscPoints}
+            keyExtractor={(item) => item.id}
+            emptyMessage="No miscellaneous points recorded yet."
+          />
+        </View>
+      )}
+
+      {/* MODAL 1: Create or Edit Team */}
+      <AdminModal
+        visible={teamModalVisible}
+        title={editingTeam ? 'Edit Tournament Team' : 'Create Tournament Team'}
+        confirmLabel={editingTeam ? 'Save Changes' : 'Create Team'}
+        confirmColor={colors.primary}
+        onConfirm={handleSaveTeam}
+        onCancel={() => {
+          setTeamModalVisible(false);
+          setEditingTeam(null);
+        }}
+      >
+        <ScrollView
+          style={{ maxHeight: 440 }}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={{ gap: spacing.md, paddingBottom: spacing.md }}>
+            <AdminFormField
+              label="Team Name *"
+              value={teamName}
+              onChangeText={setTeamName}
+              placeholder="e.g. Royal Brahmins XI"
+            />
+            <AdminSearchableDropdown
+              label="Team Sponsor (Select Member)"
+              value={teamSponsorUid}
+              options={memberOptions}
+              onSelect={handleSelectSponsor}
+              placeholder="Type to search and select sponsor..."
+            />
+            {teamSponsorName ? (
+              <View
+                style={{
+                  backgroundColor: '#F0FDF4',
+                  borderColor: '#BBF7D0',
+                  borderWidth: 1,
+                  padding: spacing.xs,
+                  paddingHorizontal: spacing.sm,
+                  borderRadius: borderRadius.sm,
+                  marginTop: -spacing.xs,
+                }}
+              >
+                <Text style={{ fontSize: 12, color: colors.success, fontWeight: '600' }}>
+                  ✓ Selected Sponsor: {teamSponsorName}
+                </Text>
+              </View>
+            ) : null}
+            <AdminSearchableDropdown
+              label="Commissioner (Optional)"
+              value={teamCommissionerUid}
+              options={commissionerOptions}
+              onSelect={setTeamCommissionerUid}
+              placeholder="Type to search and select commissioner..."
+            />
+          </View>
+        </ScrollView>
+      </AdminModal>
+
+      {/* MODAL 2: Assign Multi-team Commissioner (Item 35) */}
+      <AdminModal
+        visible={commModalVisible}
+        title="Assign Single Commissioner Across Multiple Teams"
+        confirmLabel="Assign Commissioner"
+        confirmColor={colors.primary}
+        onConfirm={handleAssignCommissioner}
+        onCancel={() => setCommModalVisible(false)}
+      >
+        <ScrollView style={{ maxHeight: 380 }}>
+          <Text style={{ ...typography.caption, color: colors.textSecondary, marginBottom: spacing.sm }}>
+            Select an active member to act as Commissioner across multiple teams simultaneously:
+          </Text>
+
+          <AdminDropdownField
+            label="Commissioner Member *"
+            value={selectedCommUid}
+            options={allUsers.map((u) => ({ key: u.uid, label: `${u.name} (${u.email})` }))}
+            onSelect={setSelectedCommUid}
+          />
+
+          <Text style={{ ...typography.bodySmallMedium, marginTop: spacing.md, marginBottom: spacing.xs }}>
+            Select Teams to Supervise:
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {teams.map((t) => {
+              const selected = selectedCommTeamIds.includes(t.id);
+              return (
+                <TouchableOpacity
+                  key={t.id}
+                  style={{
+                    backgroundColor: selected ? colors.primary : '#F1F5F9',
+                    paddingHorizontal: 12,
+                    paddingVertical: 6,
+                    borderRadius: borderRadius.md,
+                  }}
+                  onPress={() => {
+                    setSelectedCommTeamIds((prev) =>
+                      prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                    );
+                  }}
+                >
+                  <Text style={{ color: selected ? '#FFFFFF' : colors.text, fontWeight: selected ? '700' : '500' }}>
+                    {t.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </ScrollView>
+      </AdminModal>
+
+      {/* MODAL 3: Grant Misc Points by Jay Thakar (Item 38) */}
+      <AdminModal
+        visible={miscModalVisible}
+        title={`Grant Miscellaneous Points — ${JAY_THAKAR_NAME}`}
+        confirmLabel={grantingMisc ? 'Granting...' : 'Grant Points'}
+        confirmColor={colors.success}
+        onConfirm={handleGrantMiscPoints}
+        onCancel={() => setMiscModalVisible(false)}
+      >
+        <ScrollView style={{ maxHeight: 420 }}>
+          <View style={styles.authBadge}>
+            <Ionicons name="checkmark-circle" size={16} color="#047857" />
+            <Text style={styles.authBadgeText}>Authorized Grantor: {JAY_THAKAR_NAME} ({JAY_THAKAR_EMAIL})</Text>
+          </View>
+
+          <View style={{ marginTop: spacing.md }}>
+            <AdminDropdownField
+              label="Recipient Member *"
+              value={miscTargetMemberUid}
+              options={allUsers.map((u) => ({ key: u.uid, label: `${u.name} (${u.businessName || 'Member'})` }))}
+              onSelect={(uid) => {
+                setMiscTargetMemberUid(uid);
+                const user = allUsers.find((u) => u.uid === uid);
+                if (user?.gameTeamId) setMiscTargetTeamId(user.gameTeamId);
+              }}
+            />
+          </View>
+
+          <View style={{ marginTop: spacing.md }}>
+            <AdminDropdownField
+              label="Recipient Team (Optional)"
+              value={miscTargetTeamId}
+              options={[{ key: '', label: 'No team (Personal points only)' }, ...teams.map((t) => ({ key: t.id, label: t.name }))]}
+              onSelect={setMiscTargetTeamId}
+            />
+          </View>
+
+          <View style={{ marginTop: spacing.md }}>
+            <AdminFormField
+              label="Points Amount *"
+              value={miscPointsAmt}
+              onChangeText={setMiscPointsAmt}
+              keyboardType="numeric"
+              placeholder="e.g. 50, 100, 200"
+            />
+          </View>
+
+          <View style={{ marginTop: spacing.md }}>
+            <AdminFormField
+              label="Reason / Occasion *"
+              value={miscReason}
+              onChangeText={setMiscReason}
+              placeholder="e.g. Special festival host, exceptional cross-chapter referral"
+            />
+          </View>
+        </ScrollView>
+      </AdminModal>
+
+      {/* MODAL 4: Create Twist (Draft / Publish) (Items 41, 45) */}
+      <AdminModal
+        visible={twistModalVisible}
+        title="Create Twist Challenge"
+        confirmLabel="Save Twist"
+        confirmColor={colors.primary}
+        onConfirm={handleSaveTwist}
+        onCancel={() => setTwistModalVisible(false)}
+      >
+        <View style={{ gap: spacing.md }}>
+          <AdminFormField
+            label="Twist Title *"
+            value={twistTitle}
+            onChangeText={setTwistTitle}
+            placeholder="e.g. Bring 3 Visitors to this week's meet"
+          />
+          <AdminFormField
+            label="Description *"
+            value={twistDesc}
+            onChangeText={setTwistDesc}
+            placeholder="Detail instructions for members to earn this twist bonus"
+            multiline
+            numberOfLines={3}
+          />
+          <AdminFormField
+            label="Award Points *"
+            value={twistPoints}
+            onChangeText={setTwistPoints}
+            keyboardType="numeric"
+            placeholder="e.g. 150"
+          />
+          <AdminDropdownField
+            label="Publish Status (Item 45) *"
+            value={twistStatus}
+            options={[
+              { key: 'published', label: 'Published (Live to all members)' },
+              { key: 'draft', label: 'Draft (Save for later)' },
+            ]}
+            onSelect={(val) => setTwistStatus(val as any)}
+          />
+        </View>
+      </AdminModal>
+
+      {/* MODAL 5: Team Elimination Custom Deadline */}
+      <AdminModal
+        visible={eliminationModalVisible}
+        title="Team Elimination"
+        confirmLabel={savingDeadline ? 'Saving...' : 'Save Deadline'}
+        confirmColor={colors.primary}
+        onConfirm={handleSaveDeadline}
+        onCancel={() => setEliminationModalVisible(false)}
+      >
+        <ScrollView style={{ maxHeight: 440 }} keyboardShouldPersistTaps="handled">
+          <View style={{ padding: spacing.xs, gap: spacing.md }}>
+            <View style={styles.deadlineInfoCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="timer-outline" size={20} color={colors.primary} />
+                <Text style={styles.deadlineCardTitle}>Current Elimination Deadline</Text>
+              </View>
+              <Text style={styles.deadlineCardValue}>
+                {tournament?.weeklyEliminationDeadline
+                  ? new Date(tournament.weeklyEliminationDeadline).toLocaleString('en-IN', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })
+                  : 'Not set'}
+              </Text>
+            </View>
+
+            <View>
+              <Text style={styles.formFieldLabel}>Select Elimination Date *</Text>
+              <DatePickerField value={deadlineDate} onChange={setDeadlineDate} />
+            </View>
+
+            <View>
+              <Text style={styles.formFieldLabel}>Select Elimination Cutoff Time *</Text>
+              <TimePickerField value={deadlineTime} onChange={setDeadlineTime} />
+            </View>
+
+            <View style={styles.deadlineHelperBox}>
+              <Ionicons name="information-circle-outline" size={18} color="#0284C7" />
+              <Text style={styles.deadlineHelperText}>
+                Setting this custom deadline schedules the weekly team elimination cutoff. Teams and members can track the countdown timer inside their app.
+              </Text>
+            </View>
+          </View>
+        </ScrollView>
+      </AdminModal>
+
+      {/* MODAL 6: Manage Team Roster & Add Members */}
+      <AdminModal
+        visible={rosterModalVisible}
+        title={currentModalTeam ? `Team Roster — ${currentModalTeam.name}` : 'Manage Team Members'}
+        confirmLabel={
+          rosterActiveTab === 'add'
+            ? savingRoster
+              ? 'Adding...'
+              : `Add ${selectedMemberUidsToAdd.length} Members`
+            : 'Done'
+        }
+        confirmColor={colors.primary}
+        onConfirm={() => {
+          if (rosterActiveTab === 'add' && currentModalTeam && selectedMemberUidsToAdd.length > 0) {
+            handleAddSelectedMembers(currentModalTeam.id);
+          } else {
+            setRosterModalVisible(false);
+          }
+        }}
+        onCancel={() => setRosterModalVisible(false)}
+      >
+        <ScrollView style={{ maxHeight: 480 }}>
+          {/* Team Switcher dropdown */}
+          {teams.length > 1 && (
+            <View style={{ marginBottom: spacing.md }}>
+              <AdminDropdownField
+                label="Selected Team"
+                value={currentModalTeam?.id || ''}
+                options={teams.map((t) => ({ key: t.id, label: `${t.name} (${t.memberUids?.length || 0} members)` }))}
+                onSelect={(id) => {
+                  const t = teams.find((item) => item.id === id);
+                  if (t) {
+                    setSelectedTeamForRoster(t);
+                    setSelectedMemberUidsToAdd([]);
+                  }
+                }}
+              />
+            </View>
+          )}
+
+          {/* Sub tabs: Current Roster vs Add Members */}
+          <View style={styles.rosterTabBar}>
+            <TouchableOpacity
+              style={[styles.rosterTab, rosterActiveTab === 'current' && styles.rosterTabActive]}
+              onPress={() => setRosterActiveTab('current')}
+            >
+              <Text
+                style={[
+                  styles.rosterTabText,
+                  rosterActiveTab === 'current' && styles.rosterTabTextActive,
+                ]}
+              >
+                Enrolled Members ({currentTeamMembers.length})
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.rosterTab, rosterActiveTab === 'add' && styles.rosterTabActive]}
+              onPress={() => setRosterActiveTab('add')}
+            >
+              <Text
+                style={[
+                  styles.rosterTabText,
+                  rosterActiveTab === 'add' && styles.rosterTabTextActive,
+                ]}
+              >
+                + Add Members {selectedMemberUidsToAdd.length > 0 ? `(${selectedMemberUidsToAdd.length})` : ''}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* TAB: Current Enrolled Roster */}
+          {rosterActiveTab === 'current' && (
+            <View style={{ marginTop: spacing.sm }}>
+              {currentTeamMembers.length === 0 ? (
+                <View style={styles.emptyRosterBox}>
+                  <Ionicons name="people-outline" size={32} color={colors.textTertiary} />
+                  <Text style={styles.emptyRosterText}>No members enrolled in this team yet.</Text>
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { alignSelf: 'center', marginTop: spacing.md }]}
+                    onPress={() => setRosterActiveTab('add')}
+                  >
+                    <Ionicons name="person-add" size={14} color="#FFFFFF" />
+                    <Text style={styles.primaryBtnText}>Add Members Now</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View style={{ gap: spacing.xs }}>
+                  {currentTeamMembers.map((member) => (
+                    <View key={member.uid} style={styles.memberRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.memberName}>{member.name}</Text>
+                        <Text style={styles.memberSubtitle}>
+                          {member.businessName ? `${member.businessName} • ` : ''}
+                          {member.phone || member.email}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.removeMemberBtn}
+                        onPress={() => currentModalTeam && handleRemoveMember(currentModalTeam.id, member.uid, member.name)}
+                      >
+                        <Ionicons name="trash-outline" size={15} color={colors.error} />
+                        <Text style={styles.removeMemberText}>Remove</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* TAB: Add New Members */}
+          {rosterActiveTab === 'add' && (
+            <View style={{ marginTop: spacing.sm }}>
+              <Text style={{ ...typography.caption, color: colors.textSecondary, marginBottom: spacing.xs }}>
+                Select members to enroll into "{currentModalTeam?.name}".
+              </Text>
+
+              {/* Search input */}
+              <View style={styles.searchBox}>
+                <Ionicons name="search" size={16} color={colors.textTertiary} />
+                <TextInput
+                  style={styles.searchInput}
+                  value={memberSearchQuery}
+                  onChangeText={setMemberSearchQuery}
+                  placeholder="Search by name, business, or email..."
+                  placeholderTextColor={colors.textTertiary}
+                />
+                {memberSearchQuery ? (
+                  <TouchableOpacity onPress={() => setMemberSearchQuery('')}>
+                    <Ionicons name="close-circle" size={16} color={colors.textTertiary} />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
+              {/* Selection summary */}
+              {selectedMemberUidsToAdd.length > 0 && (
+                <View style={styles.selectionBanner}>
+                  <Text style={styles.selectionBannerText}>
+                    ✓ {selectedMemberUidsToAdd.length} member(s) selected
+                  </Text>
+                  <TouchableOpacity onPress={() => setSelectedMemberUidsToAdd([])}>
+                    <Text style={styles.clearSelectionText}>Clear</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {/* Members List */}
+              <View style={{ maxHeight: 260 }}>
+                {availableMembersToAdd.length === 0 ? (
+                  <Text style={styles.emptySearchText}>No matching members found.</Text>
+                ) : (
+                  availableMembersToAdd.slice(0, 50).map((user) => {
+                    const isSelected = selectedMemberUidsToAdd.includes(user.uid);
+                    const memberTeamInfo = userToTeamMap[user.uid];
+                    const isInOtherTeam = !!memberTeamInfo && memberTeamInfo.teamId !== currentModalTeam?.id;
+
+                    return (
+                      <TouchableOpacity
+                        key={user.uid}
+                        disabled={isInOtherTeam}
+                        style={[
+                          styles.memberSelectRow,
+                          isSelected && styles.memberSelectRowActive,
+                          isInOtherTeam && styles.memberSelectRowDisabled,
+                          Platform.OS === 'web' && isInOtherTeam ? ({ cursor: 'not-allowed' } as any) : null,
+                        ]}
+                        onPress={() => {
+                          if (isInOtherTeam) return;
+                          setSelectedMemberUidsToAdd((prev) =>
+                            prev.includes(user.uid)
+                              ? prev.filter((id) => id !== user.uid)
+                              : [...prev, user.uid]
+                          );
+                        }}
+                        activeOpacity={isInOtherTeam ? 1 : 0.7}
+                      >
+                        <Ionicons
+                          name={
+                            isInOtherTeam
+                              ? 'lock-closed'
+                              : isSelected
+                              ? 'checkbox'
+                              : 'square-outline'
+                          }
+                          size={isInOtherTeam ? 16 : 20}
+                          color={
+                            isInOtherTeam
+                              ? '#94A3B8'
+                              : isSelected
+                              ? colors.primary
+                              : colors.textTertiary
+                          }
+                          style={isInOtherTeam ? { marginHorizontal: 2 } : undefined}
+                        />
+                        <View style={{ flex: 1, marginLeft: 8 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <Text
+                              style={[
+                                styles.memberName,
+                                isSelected && { color: colors.primary },
+                                isInOtherTeam && { color: '#64748B' },
+                              ]}
+                            >
+                              {user.name}
+                            </Text>
+                            {isInOtherTeam && memberTeamInfo?.teamName ? (
+                              <View style={styles.inTeamBadge}>
+                                <Text style={styles.inTeamBadgeText}>
+                                  In team: {memberTeamInfo.teamName}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          <Text style={[styles.memberSubtitle, isInOtherTeam && { color: '#94A3B8' }]}>
+                            {user.businessName ? `${user.businessName} • ` : ''}
+                            {user.email || user.phone}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
+              </View>
+
+              {/* Add Button */}
+              {selectedMemberUidsToAdd.length > 0 && (
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { marginTop: spacing.md, justifyContent: 'center' }]}
+                  onPress={() => currentModalTeam && handleAddSelectedMembers(currentModalTeam.id)}
+                  disabled={savingRoster}
+                >
+                  <Ionicons name="person-add" size={16} color="#FFFFFF" />
+                  <Text style={styles.primaryBtnText}>
+                    {savingRoster ? 'Adding...' : `Add ${selectedMemberUidsToAdd.length} Members to Team`}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        </ScrollView>
+      </AdminModal>
+      {/* MODAL 7: BBL Point Structure Reference Slider */}
+      <AdminModal
+        visible={rulesModalVisible}
+        title="Official BBL Point Structure"
+        confirmLabel="Close"
+        confirmColor={colors.primary}
+        onConfirm={() => setRulesModalVisible(false)}
+        onCancel={() => setRulesModalVisible(false)}
+        maxWidth={800}
+      >
+        <View style={styles.sliderContainer}>
+          {/* Slide Switcher Header / Tabs */}
+          <View style={styles.sliderTabRow}>
+            {BBL_POINT_STRUCTURE_IMAGES.map((item, idx) => {
+              const isActive = pointStructureSlideIndex === idx;
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={[styles.sliderTabBtn, isActive && styles.sliderTabBtnActive]}
+                  onPress={() => setPointStructureSlideIndex(idx)}
+                  activeOpacity={0.7}
+                >
+                  <Ionicons
+                    name={isActive ? 'document-text' : 'document-text-outline'}
+                    size={16}
+                    color={isActive ? '#FFFFFF' : colors.textSecondary}
+                  />
+                  <Text style={[styles.sliderTabBtnText, isActive && styles.sliderTabBtnTextActive]}>
+                    {item.title}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* Main Slide Display with Left/Right Arrows */}
+          <View style={styles.sliderMainView}>
+            {/* Previous Button */}
+            <TouchableOpacity
+              style={[
+                styles.sliderNavBtn,
+                styles.sliderNavBtnLeft,
+                pointStructureSlideIndex === 0 && styles.sliderNavBtnDisabled,
+              ]}
+              disabled={pointStructureSlideIndex === 0}
+              onPress={() => setPointStructureSlideIndex((prev) => Math.max(0, prev - 1))}
+              activeOpacity={0.7}
+              accessibilityLabel="Previous image"
+            >
+              <Ionicons
+                name="chevron-back"
+                size={24}
+                color={pointStructureSlideIndex === 0 ? '#94A3B8' : '#1E293B'}
+              />
+            </TouchableOpacity>
+
+            {/* Scrollable / Zoomable Image View */}
+            <ScrollView
+              style={styles.sliderImageScroll}
+              contentContainerStyle={styles.sliderImageContent}
+              maximumZoomScale={3}
+              minimumZoomScale={1}
+              showsHorizontalScrollIndicator={false}
+              showsVerticalScrollIndicator={false}
+            >
+              <Image
+                source={BBL_POINT_STRUCTURE_IMAGES[pointStructureSlideIndex].source}
+                style={styles.sliderImage}
+                resizeMode="contain"
+              />
+            </ScrollView>
+
+            {/* Next Button */}
+            <TouchableOpacity
+              style={[
+                styles.sliderNavBtn,
+                styles.sliderNavBtnRight,
+                pointStructureSlideIndex === BBL_POINT_STRUCTURE_IMAGES.length - 1 && styles.sliderNavBtnDisabled,
+              ]}
+              disabled={pointStructureSlideIndex === BBL_POINT_STRUCTURE_IMAGES.length - 1}
+              onPress={() =>
+                setPointStructureSlideIndex((prev) =>
+                  Math.min(BBL_POINT_STRUCTURE_IMAGES.length - 1, prev + 1)
+                )
+              }
+              activeOpacity={0.7}
+              accessibilityLabel="Next image"
+            >
+              <Ionicons
+                name="chevron-forward"
+                size={24}
+                color={
+                  pointStructureSlideIndex === BBL_POINT_STRUCTURE_IMAGES.length - 1
+                    ? '#94A3B8'
+                    : '#1E293B'
+                }
+              />
+            </TouchableOpacity>
+          </View>
+
+          {/* Slide Indicator Dots & Counter */}
+          <View style={styles.sliderFooter}>
+            <View style={styles.sliderDotsRow}>
+              {BBL_POINT_STRUCTURE_IMAGES.map((_, idx) => (
+                <TouchableOpacity
+                  key={idx}
+                  onPress={() => setPointStructureSlideIndex(idx)}
+                  style={[
+                    styles.sliderDot,
+                    pointStructureSlideIndex === idx && styles.sliderDotActive,
+                  ]}
+                />
+              ))}
+            </View>
+            <Text style={styles.sliderCounterText}>
+              Page {pointStructureSlideIndex + 1} of {BBL_POINT_STRUCTURE_IMAGES.length}
+            </Text>
+          </View>
+        </View>
+      </AdminModal>
+
+      {/* MODAL 8: Delete Team Confirmation */}
+      <AdminModal
+        visible={!!deleteTeamModal}
+        title="Delete Team & Redistribute Members"
+        message={`Are you sure you want to delete team "${deleteTeamModal?.name}"? Its members and points will be redistributed across surviving teams, same as team elimination.`}
+        confirmLabel={deletingTeam ? 'Deleting & Redistributing...' : 'Delete & Redistribute'}
+        confirmColor={colors.error}
+        onConfirm={confirmDeleteTeam}
+        onCancel={() => setDeleteTeamModal(null)}
+      />
+
+      {/* MODAL 9: Remove Member Confirmation */}
+      <AdminModal
+        visible={!!removeMemberTarget}
+        title="Remove Member from Team"
+        message={`Are you sure you want to remove ${removeMemberTarget?.memberName} from this team?`}
+        confirmLabel={removingMember ? 'Removing...' : 'Remove'}
+        confirmColor={colors.error}
+        onConfirm={confirmRemoveMember}
+        onCancel={() => setRemoveMemberTarget(null)}
+      />
+
+      {/* MODAL 10: Team Points & Individual Member Point Entries */}
+      <Modal
+        visible={pointsModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPointsModalVisible(false)}
+      >
+        <View style={styles.pointsModalBackdrop}>
+          <View style={styles.pointsModalContainer}>
+            {/* Header */}
+            <View style={styles.pointsModalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                <View
+                  style={[
+                    styles.teamColorPill,
+                    { backgroundColor: selectedTeamForPoints?.color || '#B91C1C' },
+                  ]}
+                />
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <Text style={styles.pointsModalTitle}>
+                      {selectedTeamForPoints?.name || 'Team'} — Points Ledger
+                    </Text>
+                    <View style={styles.pointsTotalBadge}>
+                      <Ionicons name="trophy" size={14} color="#B45309" />
+                      <Text style={styles.pointsTotalBadgeText}>
+                        {teamPointsBreakdown ? `${teamPointsBreakdown.totalPoints} PTS` : `${selectedTeamForPoints?.points || 0} PTS`}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.pointsModalSubtitle}>
+                    Team Sponsor: {selectedTeamForPoints?.sponsorName || 'N/A'} • Points awarded ONLY from activities at or after joining
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                onPress={() => setPointsModalVisible(false)}
+                style={styles.modalCloseButton}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Member Filter Chips */}
+            <View style={styles.memberFilterContainer}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8, paddingHorizontal: spacing.md, paddingVertical: 10 }}
+              >
+                <TouchableOpacity
+                  onPress={() => setSelectedMemberFilterUid('all')}
+                  style={[
+                    styles.memberChip,
+                    selectedMemberFilterUid === 'all' && styles.memberChipActive,
+                  ]}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.memberChipText,
+                      selectedMemberFilterUid === 'all' && styles.memberChipTextActive,
+                    ]}
+                  >
+                    All Members ({teamPointsBreakdown?.awardedEntries?.length || 0})
+                  </Text>
+                </TouchableOpacity>
+
+                {(teamPointsBreakdown?.members || []).map((m) => (
+                  <TouchableOpacity
+                    key={m.uid}
+                    onPress={() => setSelectedMemberFilterUid(m.uid)}
+                    style={[
+                      styles.memberChip,
+                      selectedMemberFilterUid === m.uid && styles.memberChipActive,
+                    ]}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.memberChipText,
+                        selectedMemberFilterUid === m.uid && styles.memberChipTextActive,
+                      ]}
+                    >
+                      {m.name} ({m.totalPoints} pts)
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
+            {/* Entries List or Loader */}
+            {loadingPointsBreakdown ? (
+              <View style={styles.pointsLoadingContainer}>
+                <ActivityIndicator size="large" color={colors.primary} />
+                <Text style={styles.pointsLoadingText}>
+                  Calculating points from database records since team join date...
+                </Text>
+              </View>
+            ) : (
+              <ScrollView style={styles.pointsListScroll} contentContainerStyle={{ padding: spacing.md, paddingBottom: 24 }}>
+                {(() => {
+                  const filteredEntries = (teamPointsBreakdown?.awardedEntries || []).filter((e) => {
+                    if (selectedMemberFilterUid === 'all') return true;
+                    return e.memberUid === selectedMemberFilterUid;
+                  });
+
+                  if (filteredEntries.length === 0) {
+                    return (
+                      <View style={styles.emptyPointsContainer}>
+                        <Ionicons name="stats-chart-outline" size={44} color={colors.textTertiary} />
+                        <Text style={styles.emptyPointsTitle}>No Point Entries Recorded</Text>
+                        <Text style={styles.emptyPointsSubtitle}>
+                          {selectedMemberFilterUid === 'all'
+                            ? 'Points are dynamically calculated ONLY from activities that occurred at or after each user joined this team. Historical activities before joining are ignored.'
+                            : 'This member has not logged any activities since joining the team.'}
+                        </Text>
+                      </View>
+                    );
+                  }
+
+                  return (
+                    <View style={{ gap: 10 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                        <Text style={{ ...typography.captionSmall, color: colors.textSecondary, fontWeight: '700' }}>
+                          AWARDED POINT ENTRIES ({filteredEntries.length})
+                        </Text>
+                        <Text style={{ ...typography.captionSmall, color: colors.textTertiary }}>
+                          Admin can delete any entry to recalculate points
+                        </Text>
+                      </View>
+
+                      {filteredEntries.map((entry) => {
+                        const isPenalty = entry.awardedPoints < 0;
+                        let typeBg = '#EFF6FF';
+                        let typeText = '#1D4ED8';
+                        let typeBorder = '#BFDBFE';
+
+                        if (entry.type === 'business') {
+                          typeBg = '#ECFDF5';
+                          typeText = '#047857';
+                          typeBorder = '#A7F3D0';
+                        } else if (entry.type === 'referral') {
+                          typeBg = '#FFFBEB';
+                          typeText = '#B45309';
+                          typeBorder = '#FDE68A';
+                        } else if (entry.type === 'visitor') {
+                          typeBg = '#F5F3FF';
+                          typeText = '#6D28D9';
+                          typeBorder = '#DDD6FE';
+                        } else if (entry.type === 'induction') {
+                          typeBg = '#FDF2F8';
+                          typeText = '#BE185D';
+                          typeBorder = '#FBCFE8';
+                        } else if (entry.type === 'attendance') {
+                          typeBg = '#F8FAFC';
+                          typeText = '#334155';
+                          typeBorder = '#CBD5E1';
+                        } else if (entry.type === 'twist') {
+                          typeBg = '#FFF7ED';
+                          typeText = '#C2410C';
+                          typeBorder = '#FED7AA';
+                        }
+
+                        return (
+                          <View key={entry.id} style={styles.entryRowCard}>
+                            <View style={{ flex: 1, gap: 4 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <View style={[styles.entryTypeTag, { backgroundColor: typeBg, borderColor: typeBorder }]}>
+                                  <Text style={[styles.entryTypeTagText, { color: typeText }]}>
+                                    {entry.typeLabel}
+                                  </Text>
+                                </View>
+                                <Text style={styles.entryDateText}>
+                                  📅 {entry.date}
+                                </Text>
+                                <View style={styles.entryMultiplierPill}>
+                                  <Text style={styles.entryMultiplierPillText}>
+                                    {entry.multiplier}X
+                                  </Text>
+                                </View>
+                              </View>
+
+                              <Text style={styles.entryMemberName}>
+                                {entry.memberName}
+                              </Text>
+
+                              <Text style={styles.entryDescription}>
+                                {entry.description}
+                              </Text>
+
+                              <Text style={styles.entryCalculationFormula}>
+                                Base: {entry.basePoints.toLocaleString('en-IN')} pts × {entry.multiplier}X
+                                {entry.rawAmount ? ` • Amount: ₹${entry.rawAmount.toLocaleString('en-IN')}` : ''}
+                              </Text>
+                            </View>
+
+                            <View style={styles.entryPointsColumn}>
+                              <Text style={[styles.entryPointsValue, { color: isPenalty ? colors.error : colors.success }]}>
+                                {entry.awardedPoints > 0 ? `+${entry.awardedPoints.toLocaleString('en-IN')}` : entry.awardedPoints.toLocaleString('en-IN')} PTS
+                              </Text>
+
+                              {entry.canDelete && (
+                                <TouchableOpacity
+                                  onPress={() => setEntryToDelete(entry)}
+                                  style={styles.deleteEntryBtn}
+                                  activeOpacity={0.7}
+                                >
+                                  <Ionicons name="trash-outline" size={13} color={colors.error} />
+                                  <Text style={styles.deleteEntryBtnText}>Delete</Text>
+                                </TouchableOpacity>
+                              )}
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  );
+                })()}
+              </ScrollView>
+            )}
+
+            {/* Footer */}
+            <View style={styles.pointsModalFooter}>
+              <Text style={{ ...typography.captionSmall, color: colors.textSecondary, flex: 1 }}>
+                Deleting an entry removes the source record from the database and recalculates all team standings dynamically.
+              </Text>
+              <TouchableOpacity
+                onPress={() => setPointsModalVisible(false)}
+                style={styles.pointsModalCloseBtn}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.pointsModalCloseBtnText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL 11: Confirm Delete Point Entry */}
+      <AdminModal
+        visible={!!entryToDelete}
+        title="Delete Awarded Point Entry? 🗑️"
+        message={
+          entryToDelete
+            ? `Are you sure you want to delete this point entry for "${entryToDelete.memberName}"?\n\n• Category: ${entryToDelete.typeLabel}\n• Description: ${entryToDelete.description}\n• Points: ${entryToDelete.awardedPoints} PTS\n• Date: ${entryToDelete.date}\n\nThis will permanently delete the underlying record and deduct the points immediately.`
+            : ''
+        }
+        confirmLabel={deletingEntry ? 'Deleting...' : 'Delete & Deduct Points'}
+        confirmColor={colors.error}
+        onConfirm={handleConfirmDeleteEntry}
+        onCancel={() => setEntryToDelete(null)}
+      />
+
+      {/* MODAL 12: Configure Tournament Title Sponsor (3.0X Points) */}
+      <AdminModal
+        visible={titleSponsorModalVisible}
+        title="⭐ Configure Tournament Title Sponsor"
+        confirmLabel={savingTitleSponsor ? 'Saving...' : 'Save Title Sponsor'}
+        confirmColor="#D97706"
+        onConfirm={handleSaveTitleSponsor}
+        onCancel={() => setTitleSponsorModalVisible(false)}
+      >
+        <ScrollView
+          style={{ maxHeight: 460 }}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={{ gap: spacing.md, paddingBottom: spacing.md }}>
+            <View
+              style={{
+                backgroundColor: '#FEF3C7',
+                borderColor: '#FDE68A',
+                borderWidth: 1,
+                borderRadius: borderRadius.md,
+                padding: spacing.sm,
+              }}
+            >
+              <Text style={{ ...typography.captionMedium, color: '#92400E', fontWeight: '700' }}>
+                ⭐ Title Sponsor Multiplier: 3.0X
+              </Text>
+              <Text style={{ ...typography.captionSmall, color: '#B45309', marginTop: 2 }}>
+                The Title Sponsor receives a 3.0X multiplier on all tournament points (B2B, Deals, Referrals, Visitors, Attendance). Their brand banner is also highlighted prominently on the tournament game screen.
+              </Text>
+            </View>
+
+            <AdminSearchableDropdown
+              label="Select Member for Title Sponsor"
+              value={titleSponsorUid}
+              options={memberOptions}
+              onSelect={handleSelectTitleSponsorMember}
+              placeholder="Search member by name or business..."
+            />
+
+            <AdminFormField
+              label="Title Sponsor Display / Company Name *"
+              value={titleSponsorName}
+              onChangeText={setTitleSponsorName}
+              placeholder="e.g. Acme Corporation / John Doe"
+            />
+
+            <AdminSearchableDropdown
+              label="Link Sponsor Ad / Banner (Optional)"
+              value={titleSponsorAdId}
+              options={adOptions}
+              onSelect={setTitleSponsorAdId}
+              placeholder="Select an active ad banner..."
+            />
+
+            {titleSponsorUid || titleSponsorName ? (
+              <TouchableOpacity
+                onPress={() => {
+                  setTitleSponsorUid('');
+                  setTitleSponsorName('');
+                  setTitleSponsorAdId('');
+                }}
+                style={{
+                  alignSelf: 'flex-start',
+                  paddingVertical: 6,
+                  paddingHorizontal: 12,
+                  backgroundColor: '#FEE2E2',
+                  borderRadius: borderRadius.sm,
+                  marginTop: 4,
+                }}
+                activeOpacity={0.7}
+              >
+                <Text style={{ fontSize: 12, color: colors.error, fontWeight: '700' }}>
+                  🗑️ Remove Title Sponsor from Tournament
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </ScrollView>
+      </AdminModal>
+    </AdminLayout>
+  );
+};
+
+export default AdminGameScreen;
+
+const styles = StyleSheet.create({
+  topSummaryCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: borderRadius.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.md,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.md,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  tournamentTitle: {
+    ...typography.h3,
+    color: colors.text,
+  },
+  tournamentDeadlineText: {
+    ...typography.captionMedium,
+    color: colors.textSecondary,
+    marginTop: 4,
+  },
+  topButtonsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    flexWrap: 'wrap',
+  },
+  actionBtnPrimary: {
+    backgroundColor: '#DC2626',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: borderRadius.md,
+  },
+  actionBtnMisc: {
+    backgroundColor: '#059669',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: borderRadius.md,
+  },
+  actionBtnExcel: {
+    backgroundColor: colors.success,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: borderRadius.md,
+  },
+  actionBtnText: {
+    ...typography.captionMedium,
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  tabBar: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: spacing.md,
+  },
+  tab: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: borderRadius.md,
+    backgroundColor: '#F1F5F9',
+  },
+  tabActive: {
+    backgroundColor: colors.primary,
+  },
+  tabText: {
+    ...typography.captionMedium,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  tabTextActive: {
+    color: '#FFFFFF',
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+  },
+  sectionTitle: {
+    ...typography.h3,
+    color: colors.text,
+  },
+  sectionSubtitle: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  primaryBtn: {
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: borderRadius.md,
+  },
+  primaryBtnText: {
+    ...typography.captionMedium,
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  secondaryBtn: {
+    backgroundColor: colors.primaryFaded,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: borderRadius.md,
+  },
+  secondaryBtnText: {
+    ...typography.captionMedium,
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  reviewApproveBtn: {
+    backgroundColor: colors.success,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: borderRadius.sm,
+  },
+  reviewRejectBtn: {
+    backgroundColor: colors.error,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: borderRadius.sm,
+  },
+  reviewBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  authBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#D1FAE5',
+    padding: 10,
+    borderRadius: borderRadius.md,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  authBadgeText: {
+    ...typography.captionMedium,
+    color: '#065F46',
+    fontWeight: '700',
+  },
+  pickerContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.sm,
+    minHeight: 44,
+  },
+  pickerIcon: {
+    marginRight: spacing.sm,
+  },
+  formFieldLabel: {
+    ...typography.captionMedium,
+    color: colors.text,
+    fontWeight: '700',
+    marginBottom: spacing.xs,
+  },
+  deadlineInfoCard: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: borderRadius.md,
+    padding: spacing.md,
+    gap: 4,
+  },
+  deadlineCardTitle: {
+    ...typography.captionMedium,
+    color: '#1E40AF',
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  deadlineCardValue: {
+    ...typography.bodyMedium,
+    color: '#1E3A8A',
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  deadlineHelperBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#F0F9FF',
+    borderColor: '#BAE6FD',
+    borderWidth: 1,
+    borderRadius: borderRadius.md,
+    padding: spacing.sm,
+    gap: 8,
+    marginTop: spacing.xs,
+  },
+  deadlineHelperText: {
+    ...typography.caption,
+    color: '#0369A1',
+    flex: 1,
+    lineHeight: 18,
+  },
+  rosterTabBar: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    paddingBottom: spacing.xs,
+  },
+  rosterTab: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: borderRadius.sm,
+  },
+  rosterTabActive: {
+    backgroundColor: colors.primaryFaded,
+  },
+  rosterTabText: {
+    ...typography.captionMedium,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  rosterTabTextActive: {
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  emptyRosterBox: {
+    padding: spacing.xl,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: borderRadius.md,
+  },
+  emptyRosterText: {
+    ...typography.caption,
+    color: colors.textTertiary,
+    marginTop: spacing.xs,
+  },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    backgroundColor: '#F8FAFC',
+    borderRadius: borderRadius.sm,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  memberName: {
+    ...typography.bodySmallMedium,
+    color: colors.text,
+    fontWeight: '600',
+  },
+  memberSubtitle: {
+    ...typography.captionSmall,
+    color: colors.textSecondary,
+    marginTop: 1,
+  },
+  removeMemberBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: borderRadius.xs,
+    backgroundColor: '#FEE2E2',
+  },
+  removeMemberText: {
+    fontSize: 11,
+    color: colors.error,
+    fontWeight: '700',
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    marginBottom: spacing.xs,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.text,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 2,
+  },
+  selectionBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.primaryFaded,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: borderRadius.sm,
+    marginVertical: spacing.xs,
+  },
+  selectionBannerText: {
+    ...typography.captionSmall,
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  clearSelectionText: {
+    ...typography.captionSmall,
+    color: colors.primary,
+    textDecorationLine: 'underline',
+  },
+  memberSelectRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: borderRadius.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  memberSelectRowActive: {
+    backgroundColor: colors.primaryFaded + '30',
+  },
+  memberSelectRowDisabled: {
+    opacity: 0.55,
+    backgroundColor: '#F8FAFC',
+  },
+  inTeamBadge: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+    borderRadius: borderRadius.xs,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  inTeamBadgeText: {
+    fontSize: 9.5,
+    color: '#64748B',
+    fontWeight: '700',
+  },
+  transferBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: borderRadius.xs,
+  },
+  transferBadgeText: {
+    fontSize: 9,
+    color: '#B45309',
+    fontWeight: '700',
+  },
+  emptySearchText: {
+    ...typography.caption,
+    color: colors.textTertiary,
+    textAlign: 'center',
+    paddingVertical: spacing.lg,
+  },
+  pointsModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.md,
+  },
+  pointsModalContainer: {
+    width: '100%',
+    maxWidth: 960,
+    maxHeight: '90%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: borderRadius.lg,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  pointsModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+  },
+  teamColorPill: {
+    width: 14,
+    height: 38,
+    borderRadius: borderRadius.xs,
+  },
+  pointsModalTitle: {
+    ...typography.h3,
+    color: colors.text,
+  },
+  pointsModalSubtitle: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  pointsTotalBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: borderRadius.sm,
+  },
+  pointsTotalBadgeText: {
+    ...typography.captionMedium,
+    color: '#92400E',
+    fontWeight: '800',
+  },
+  modalCloseButton: {
+    padding: 6,
+    borderRadius: borderRadius.md,
+    backgroundColor: '#F1F5F9',
+  },
+  memberFilterContainer: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+  },
+  memberChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: borderRadius.full,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  memberChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  memberChipText: {
+    ...typography.captionMedium,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  memberChipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  pointsLoadingContainer: {
+    padding: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pointsLoadingText: {
+    marginTop: 12,
+    ...typography.captionMedium,
+    color: colors.textSecondary,
+  },
+  pointsListScroll: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+  },
+  emptyPointsContainer: {
+    padding: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: borderRadius.md,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginTop: spacing.md,
+  },
+  emptyPointsTitle: {
+    ...typography.bodyMedium,
+    fontWeight: '700',
+    color: colors.text,
+    marginTop: spacing.sm,
+  },
+  emptyPointsSubtitle: {
+    ...typography.caption,
+    color: colors.textTertiary,
+    textAlign: 'center',
+    maxWidth: 520,
+    marginTop: spacing.xs,
+    lineHeight: 18,
+  },
+  entryRowCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    padding: spacing.md,
+    borderRadius: borderRadius.md,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: spacing.md,
+  },
+  entryTypeTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: borderRadius.xs,
+    borderWidth: 1,
+  },
+  entryTypeTagText: {
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  entryDateText: {
+    ...typography.captionSmall,
+    color: colors.textSecondary,
+  },
+  entryMultiplierPill: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: borderRadius.xs,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  entryMultiplierPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
+  entryMemberName: {
+    ...typography.bodySmallMedium,
+    color: colors.text,
+    fontWeight: '700',
+  },
+  entryDescription: {
+    ...typography.caption,
+    color: colors.textSecondary,
+  },
+  entryCalculationFormula: {
+    fontSize: 11,
+    color: colors.textTertiary,
+  },
+  entryPointsColumn: {
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    minWidth: 100,
+  },
+  entryPointsValue: {
+    ...typography.bodyMedium,
+    fontWeight: '800',
+  },
+  deleteEntryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: borderRadius.xs,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  deleteEntryBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.error,
+  },
+  pointsModalFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    gap: spacing.md,
+  },
+  pointsModalCloseBtn: {
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    borderRadius: borderRadius.md,
+  },
+  pointsModalCloseBtnText: {
+    ...typography.captionMedium,
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  sliderContainer: {
+    alignItems: 'center',
+    width: '100%',
+  },
+  sliderTabRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+    width: '100%',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+  },
+  sliderTabBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  sliderTabBtnActive: {
+    backgroundColor: '#7C3AED',
+    borderColor: '#6D28D9',
+  },
+  sliderTabBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  sliderTabBtnTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  sliderMainView: {
+    width: '100%',
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0F172A',
+    borderRadius: 12,
+    overflow: 'hidden',
+    paddingVertical: 8,
+  },
+  sliderImageScroll: {
+    width: '100%',
+    maxHeight: 520,
+  },
+  sliderImageContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sliderImage: {
+    width: '100%',
+    height: 480,
+    maxWidth: 720,
+  },
+  sliderNavBtn: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -20,
+    zIndex: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowOffset: { width: 0, height: 2 },
+    shadowRadius: 4,
+  },
+  sliderNavBtnLeft: {
+    left: 10,
+  },
+  sliderNavBtnRight: {
+    right: 10,
+  },
+  sliderNavBtnDisabled: {
+    opacity: 0.25,
+  },
+  sliderFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    marginTop: 12,
+    paddingHorizontal: 8,
+  },
+  sliderDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sliderDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#CBD5E1',
+  },
+  sliderDotActive: {
+    width: 22,
+    backgroundColor: '#7C3AED',
+  },
+  sliderCounterText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+});

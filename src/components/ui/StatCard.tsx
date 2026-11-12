@@ -20,6 +20,10 @@ export const StatCard: React.FC<StatCardProps> = ({
   style,
   compact = false,
 }) => {
+  const strVal = String(value ?? '');
+  const isLong = strVal.length > 9;
+  const isVeryLong = strVal.length > 12;
+
   return (
     <View style={[styles.card, compact && styles.cardCompact, { borderLeftColor: color }, style]}>
       <View
@@ -31,7 +35,17 @@ export const StatCard: React.FC<StatCardProps> = ({
       >
         <Ionicons name={icon} size={compact ? 16 : 22} color={color} />
       </View>
-      <Text style={[styles.value, compact && styles.valueCompact]} numberOfLines={1}>
+      <Text
+        style={[
+          styles.value,
+          compact && styles.valueCompact,
+          isLong && (compact ? styles.valueCompactLong : styles.valueLong),
+          isVeryLong && (compact ? styles.valueCompactVeryLong : styles.valueVeryLong),
+        ]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.7}
+      >
         {value}
       </Text>
       <Text style={[styles.title, compact && styles.titleCompact]} numberOfLines={2}>
@@ -76,9 +90,27 @@ const styles = StyleSheet.create({
     color: colors.text,
     marginBottom: spacing.xs,
   },
+  valueLong: {
+    fontSize: 20,
+    lineHeight: 26,
+  },
+  valueVeryLong: {
+    fontSize: 17,
+    lineHeight: 22,
+  },
   valueCompact: {
     fontSize: 15,
     lineHeight: 20,
+    fontWeight: '700',
+  },
+  valueCompactLong: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
+  },
+  valueCompactVeryLong: {
+    fontSize: 11,
+    lineHeight: 15,
     fontWeight: '700',
   },
   title: {

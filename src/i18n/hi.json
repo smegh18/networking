@@ -23,7 +23,9 @@
     "error": "कुछ गड़बड़ हो गई",
     "success": "सफल",
     "viewAll": "सभी देखें",
-    "seeMore": "और देखें"
+    "seeMore": "और देखें",
+    "showMore": "और देखें",
+    "showLess": "कम देखें"
   },
   "auth": {
     "welcome": "Brahmin Connect में आपका स्वागत है",
@@ -201,7 +203,10 @@
     "manage": "प्रबंधित करें",
     "servicesOffered": "प्रदान की जाने वाली सेवाएं",
     "businessAddress": "व्यवसाय का पता",
-    "openInMaps": "गूगल मैप्स में खोलें"
+    "openInMaps": "गूगल मैप्स में खोलें",
+    "business": "व्यवसाय",
+    "businessGiven": "दिया गया व्यवसाय",
+    "businessReceived": "प्राप्त व्यवसाय"
   },
   "editProfile": {
     "title": "प्रोफ़ाइल संपादित करें",
@@ -259,7 +264,22 @@
     "preferences": "प्राथमिकताएं",
     "logout": "लॉगआउट",
     "logoutTitle": "लॉगआउट",
-    "logoutMessage": "क्या आप वाकई लॉगआउट करना चाहते हैं?"
+    "logoutMessage": "क्या आप वाकई लॉगआउट करना चाहते हैं?",
+    "updates": "ऐप अपडेट",
+    "checkForUpdates": "अपडेट जांचें",
+    "checkingForUpdates": "अपडेट की जांच हो रही है...",
+    "downloadingUpdate": "अपडेट डाउनलोड हो रहा है...",
+    "updateAvailable": "अपडेट इंस्टॉल के लिए तैयार",
+    "updateAvailableMessage": "एक नया अपडेट डाउनलोड हो गया है। नवीनतम सुविधाओं को लागू करने के लिए ऐप को अभी रीस्टार्ट करें।",
+    "upToDate": "ऐप अप-टू-डेट है",
+    "upToDateMessage": "आप पहले से ही ब्राह्मण कनेक्ट का नवीनतम संस्करण उपयोग कर रहे हैं।",
+    "updateError": "इस समय अपडेट की जांच करने में असमर्थ। कृपया बाद में पुनः प्रयास करें।",
+    "restartNow": "अभी रीस्टार्ट करें",
+    "later": "बाद में (अगले लॉन्च पर)",
+    "devModeTitle": "डेवलपमेंट मोड",
+    "devModeMessage": "ओवर-द-एयर (OTA) अपडेट प्रोडक्शन बिल्ड में सक्रिय होते हैं। डेवलपमेंट मोड में परिवर्तन मेट्रो के माध्यम से लाइव-रीलोड होते हैं।",
+    "webNotSupported": "ओवर-द-एयर अपडेट केवल मोबाइल ऐप पर लागू होते हैं।",
+    "channel": "चैनल"
   },
   "events": {
     "title": "कार्यक्रम",
@@ -354,6 +374,13 @@
     "given": "दिए गए",
     "received": "प्राप्त",
     "giveReferral": "रेफ़रल दें",
+    "giveDirectReferral": "सीधा रेफ़रल दें",
+    "referenceName": "रेफरेंस नाम",
+    "referenceNamePlaceholder": "रेफरेंस नाम दर्ज करें",
+    "referenceMobileNumber": "रेफरेंस मोबाइल नंबर",
+    "referenceMobilePlaceholder": "रेफरेंस मोबाइल नंबर दर्ज करें",
+    "memberBeingReferred": "रेफर किया जा रहा सदस्य",
+    "searchMemberToRefer": "सदस्य खोजें...",
     "businessDesc": "व्यवसाय विवरण",
     "contactName": "संपर्क नाम",
     "contactPhone": "संपर्क फ़ोन",

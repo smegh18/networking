@@ -1,5 +1,6 @@
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
+const crypto = require('crypto');
 
 admin.initializeApp({
   databaseURL: "https://bbcn-networking-default-rtdb.firebaseio.com"
@@ -288,12 +289,82 @@ exports.checkIdentifiers = functions.region('us-central1').https.onCall(async (d
   const emailInUse = !!((emailAuthUid && emailAuthUid !== excludeUid) || (rtdbEmailUid && rtdbEmailUid !== excludeUid));
   const phoneInUse = !!((phoneAuthUid && phoneAuthUid !== excludeUid) || (rtdbPhoneUid && rtdbPhoneUid !== excludeUid));
 
+  let hasPinSetup = false;
+  if (rtdbPhoneUid) {
+    const snap = await RTDB.ref(`users/${rtdbPhoneUid}/hasPinSetup`).once('value');
+    hasPinSetup = !!snap.val();
+  }
+
   return {
     emailInUse,
     phoneInUse,
     emailUid: emailAuthUid || rtdbEmailUid || '',
     phoneUid: phoneAuthUid || rtdbPhoneUid || '',
+    hasPinSetup,
   };
+});
+
+/**
+ * Callable: setPin
+ * Body: { pin: string }
+ * Sets a 4-digit PIN for the currently authenticated user.
+ */
+exports.setPin = functions.region('us-central1').https.onCall(async (data, context) => {
+  const uid = context.auth && context.auth.uid;
+  if (!uid) throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated to set a PIN.');
+  
+  const pin = data && data.pin ? String(data.pin) : '';
+  if (!pin || pin.length !== 4) throw new functions.https.HttpsError('invalid-argument', 'PIN must be 4 digits.');
+
+  // Create a simple hash using the PIN and UID
+  const pinHash = crypto.createHash('sha256').update(pin + uid).digest('hex');
+  
+  await RTDB.ref(`users/${uid}`).update({ 
+    pinHash, 
+    hasPinSetup: true 
+  });
+  
+  return { success: true };
+});
+
+/**
+ * Callable: loginWithPin
+ * Body: { phone: string, pin: string }
+ * Verifies the PIN for a phone number and returns a Custom Auth Token.
+ */
+exports.loginWithPin = functions.region('us-central1').https.onCall(async (data) => {
+  const phone = data && data.phone ? String(data.phone) : '';
+  const pin = data && data.pin ? String(data.pin) : '';
+  const phoneTail = getPhoneTail(phone);
+  
+  if (!phoneTail || !pin || pin.length !== 4) {
+    throw new functions.https.HttpsError('invalid-argument', 'Phone and 4-digit PIN are required.');
+  }
+
+  const uid = await findRtdbUidByPhone(phoneTail);
+  if (!uid) {
+    throw new functions.https.HttpsError('not-found', 'User not found for this phone number.');
+  }
+
+  const snap = await RTDB.ref(`users/${uid}`).once('value');
+  const userRecord = snap.val() || {};
+  
+  if (!userRecord.hasPinSetup || !userRecord.pinHash) {
+    throw new functions.https.HttpsError('failed-precondition', 'No PIN is setup for this account.');
+  }
+
+  const computedHash = crypto.createHash('sha256').update(pin + uid).digest('hex');
+  if (computedHash !== userRecord.pinHash) {
+    throw new functions.https.HttpsError('unauthenticated', 'Invalid PIN.');
+  }
+
+  try {
+    const customToken = await AUTH.createCustomToken(uid);
+    return { customToken };
+  } catch (error) {
+    console.error('[loginWithPin] Error creating custom token:', error);
+    throw new functions.https.HttpsError('internal', 'Failed to generate authentication token.');
+  }
 });
 
 /**
@@ -372,8 +443,8 @@ exports.onAuthUserCreated = functions.region('us-central1').auth.user().onCreate
     phone: user.phoneNumber ? getPhoneTail(user.phoneNumber) : '',
     name: user.displayName || '',
     profileComplete: false,
-    chapterId: DEFAULT_CHAPTER_ID,
-    isActive: true,
+    chapterId: '',
+    isActive: false,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     _authSync: { source: 'auth.onCreate', at: admin.database.ServerValue.TIMESTAMP },
@@ -410,10 +481,6 @@ exports.onRtdbUserWrite = functions.region('us-central1').database.ref('/users/{
 
   const after = change.after.val() || {};
   const before = change.before.exists() ? (change.before.val() || {}) : {};
-
-  if (!String(after.chapterId || '').trim()) {
-    await change.after.ref.update({ chapterId: DEFAULT_CHAPTER_ID });
-  }
 
   // Notify admins when a user completes registration and requires approval.
   try {
@@ -530,83 +597,6 @@ exports.onRtdbUserWrite = functions.region('us-central1').database.ref('/users/{
   return null;
 });
 
-/**
- * Mirror RTDB meetings to Firestore.
- */
-exports.mirrorMeetingToFirestore = functions.region('us-central1').database.ref('/meetings/{meetingId}').onWrite(async (change, context) => {
-  const meetingId = context.params.meetingId;
-  const after = change.after.val();
-
-  if (!change.after.exists()) {
-    await FIRESTORE.collection('meetings').doc(meetingId).delete();
-    return null;
-  }
-
-  if (after._source === 'firestore') {
-    // Remove the flag so it doesn't linger
-    await change.after.ref.update({ _source: null });
-    return null;
-  }
-
-  await FIRESTORE.collection('meetings').doc(meetingId).set({
-    ...after,
-    _source: 'rtdb'
-  }, { merge: true });
-
-  return null;
-});
-
-/**
- * Mirror Firestore meetings to RTDB.
- */
-exports.mirrorMeetingToRtdb = functions.region('us-central1').firestore.document('meetings/{meetingId}').onWrite(async (change, context) => {
-  const meetingId = context.params.meetingId;
-  const after = change.after.data();
-
-  if (!change.after.exists) {
-    await RTDB.ref(`meetings/${meetingId}`).remove();
-    return null;
-  }
-
-  if (after._source === 'rtdb') {
-    await change.after.ref.update({ _source: admin.firestore.FieldValue.delete() });
-    return null;
-  }
-
-  await RTDB.ref(`meetings/${meetingId}`).update({
-    ...after,
-    _source: 'firestore'
-  });
-
-  return null;
-});
-
-/**
- * HTTP Endpoint to one-time sync existing chapters and meetings from RTDB to Firestore.
- */
-exports.syncRtdbToFirestore = functions.region('us-central1').https.onRequest(async (req, res) => {
-  try {
-    const chaptersSnap = await RTDB.ref('chapters').once('value');
-    if (chaptersSnap.exists()) {
-      const chapters = chaptersSnap.val();
-      for (const [id, data] of Object.entries(chapters)) {
-        await FIRESTORE.collection('chapters').doc(id).set(data);
-      }
-    }
-
-    const meetingsSnap = await RTDB.ref('meetings').once('value');
-    if (meetingsSnap.exists()) {
-      const meetings = meetingsSnap.val();
-      for (const [id, data] of Object.entries(meetings)) {
-        await FIRESTORE.collection('meetings').doc(id).set(data);
-      }
-    }
-
-    res.send("Sync complete! Chapters and meetings have been copied to Firestore.");
-  } catch (error) {
-    res.status(500).send(error.toString());
-  }
-});
 
 /**
  * RTDB trigger: send push notification via Expo Push API
@@ -654,13 +644,71 @@ exports.sendPushNotification = functions.region('us-central1').database.ref('/no
     const receipt = await response.json();
     console.log(`Push sent to ${data.userId}, response:`, JSON.stringify(receipt));
     
-    await snap.ref.update({ pushStatus: 'sent' });
+    // Check if Expo explicitly rejected the push ticket
+    let isError = false;
+    let errorMessage = '';
+    
+    if (receipt && receipt.data) {
+      const ticket = Array.isArray(receipt.data) ? receipt.data[0] : receipt.data;
+      if (ticket && ticket.status === 'error') {
+        isError = true;
+        errorMessage = ticket.message || 'Unknown Expo Error';
+      }
+    } else if (receipt && receipt.errors) {
+      isError = true;
+      errorMessage = 'Validation error from Expo API';
+    }
+
+    if (isError) {
+      console.error(`Expo rejected push to ${data.userId}: ${errorMessage}`);
+      await snap.ref.update({ pushStatus: 'error', pushError: errorMessage });
+    } else {
+      await snap.ref.update({ pushStatus: 'sent' });
+    }
   } catch (err) {
     console.error(`Error sending push to ${data.userId}:`, err);
-    await snap.ref.update({ pushStatus: 'error' });
+    await snap.ref.update({ pushStatus: 'error', pushError: err.message });
   }
   
   return null;
+});
+
+/**
+ * Callable: getTodaysBirthdays
+ * Returns a lightweight array of users whose birthday is today.
+ * Offloads heavy user-collection filtering from the client app.
+ */
+exports.getTodaysBirthdays = functions.region('us-central1').https.onCall(async () => {
+  const snap = await RTDB.ref('users').once('value');
+  if (!snap.exists()) return [];
+
+  const users = snap.val() || {};
+  const today = new Date();
+  const currentMonth = today.getMonth();
+  const currentDate = today.getDate();
+
+  const birthdayUsers = [];
+  for (const [uid, user] of Object.entries(users)) {
+    if (user && user.dateOfBirth) {
+      try {
+        const dob = new Date(user.dateOfBirth);
+        if (dob.getMonth() === currentMonth && dob.getDate() === currentDate) {
+          birthdayUsers.push({
+            uid,
+            name: user.name || '',
+            phone: user.phone || '',
+            socialLinks: user.socialLinks || {},
+            profileImage: user.profileImage || '',
+            businessCategory: user.businessCategory || '',
+          });
+        }
+      } catch (err) {
+        // Ignore invalid dates
+      }
+    }
+  }
+
+  return birthdayUsers;
 });
 
 /**
@@ -713,3 +761,239 @@ exports.setPresidentCredentials = functions.region('us-central1').https.onCall(a
 
   return { success: true };
 });
+
+/**
+ * Scheduled: cleanupIncompleteRegistrations
+ * Runs every 12 hours. Removes users from RTDB and Auth who:
+ * - Have profileComplete !== true
+ * - Were created more than 1 hour ago
+ * - Are not admin/superadmin
+ */
+exports.cleanupIncompleteRegistrations = functions
+  .region('us-central1')
+  .pubsub.schedule('every 12 hours')
+  .onRun(async () => {
+    const ONE_HOUR_MS = 60 * 60 * 1000;
+    const cutoff = Date.now() - ONE_HOUR_MS;
+
+    const snap = await RTDB.ref('users').once('value');
+    if (!snap.exists()) return null;
+
+    const users = snap.val() || {};
+    const removals = [];
+
+    for (const [uid, user] of Object.entries(users)) {
+      // Only target incomplete registrations
+      if (user.profileComplete === true) continue;
+      // Never touch admins
+      if (user.role === 'admin' || user.role === 'superadmin') continue;
+
+      const createdMs = new Date(user.createdAt).getTime();
+      if (isNaN(createdMs) || createdMs > cutoff) continue;
+
+      removals.push(uid);
+    }
+
+    for (const uid of removals) {
+      try {
+        // Delete from RTDB (triggers onRtdbUserWrite which also deletes Auth)
+        await RTDB.ref(`users/${uid}`).remove();
+      } catch (e) {
+        console.error(`[cleanup] Failed to remove RTDB user ${uid}:`, e);
+      }
+      try {
+        // Explicitly delete Auth user as well (belt-and-suspenders)
+        await AUTH.deleteUser(uid);
+      } catch (e) {
+        // Ignore auth/user-not-found (already deleted by trigger)
+        if (!e || e.code !== 'auth/user-not-found') {
+          console.error(`[cleanup] Failed to delete Auth user ${uid}:`, e);
+        }
+      }
+    }
+
+    if (removals.length > 0) {
+      console.log(`[cleanup] Removed ${removals.length} incomplete registrations:`, removals);
+    }
+    return null;
+  });
+
+/**
+ * Callable: deleteIncompleteRegistration
+ * Allows a user with profileComplete !== true to delete their own
+ * incomplete registration so they can re-register from scratch.
+ */
+exports.deleteIncompleteRegistration = functions
+  .region('us-central1')
+  .https.onCall(async (data, context) => {
+    if (!context.auth || !context.auth.uid) {
+      throw new functions.https.HttpsError('unauthenticated', 'Sign in required.');
+    }
+
+    const uid = String(context.auth.uid);
+
+    // Verify the user's profile is actually incomplete
+    const userSnap = await RTDB.ref(`users/${uid}`).once('value');
+    if (userSnap.exists()) {
+      const user = userSnap.val();
+      if (user.profileComplete === true) {
+        throw new functions.https.HttpsError(
+          'failed-precondition',
+          'Cannot restart: registration is already complete.'
+        );
+      }
+      // Remove RTDB record
+      await RTDB.ref(`users/${uid}`).remove();
+    }
+
+    // Delete Auth user
+    try {
+      await AUTH.deleteUser(uid);
+    } catch (e) {
+      if (!e || e.code !== 'auth/user-not-found') {
+        throw new functions.https.HttpsError('internal', 'Failed to delete auth account.');
+      }
+    }
+
+    return { success: true };
+  });
+
+exports.onBusinessApproved = functions.database.ref('/business/{businessId}').onUpdate(async (change, context) => {
+  const before = change.before.val();
+  const after = change.after.val();
+  
+  if (after.status === 'approved' && before.status !== 'approved' && after.type === 'ask_board' && after.askId) {
+    const askId = after.askId;
+    console.log('Business approved, closing ask:', askId);
+    
+    await RTDB.ref(`asks/${askId}`).update({ status: 'closed' });
+    
+    const refsSnap = await RTDB.ref('referrals').orderByChild('askId').equalTo(askId).once('value');
+    const refs = refsSnap.val() || {};
+    
+    const updates = {};
+    for (const refId of Object.keys(refs)) {
+      if (refs[refId].status === 'pending' || refs[refId].status === 'contacted') {
+        updates[`referrals/${refId}/status`] = 'lost';
+      }
+    }
+    
+    if (Object.keys(updates).length > 0) {
+      console.log('Marking referrals as lost:', updates);
+      await RTDB.ref().update(updates);
+    }
+  }
+});
+
+/**
+ * Scheduled Cloud Function: Automated Event Reminders (Item 28)
+ * Checks events every 5 minutes and dispatches notifications at:
+ * 24 hours, 12 hours, 6 hours, 3 hours, 1 hour, 30 minutes, 15 minutes before start.
+ */
+exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun(async (_context) => {
+  const REMINDER_WINDOWS = [
+    { key: '24h', label: 'in 24 Hours', ms: 24 * 60 * 60 * 1000, tol: 35 * 60 * 1000 },
+    { key: '12h', label: 'in 12 Hours', ms: 12 * 60 * 60 * 1000, tol: 30 * 60 * 1000 },
+    { key: '6h', label: 'in 6 Hours', ms: 6 * 60 * 60 * 1000, tol: 25 * 60 * 1000 },
+    { key: '3h', label: 'in 3 Hours', ms: 3 * 60 * 60 * 1000, tol: 20 * 60 * 1000 },
+    { key: '1h', label: 'in 1 Hour', ms: 1 * 60 * 60 * 1000, tol: 15 * 60 * 1000 },
+    { key: '30m', label: 'in 30 Minutes', ms: 30 * 60 * 1000, tol: 10 * 60 * 1000 },
+    { key: '15m', label: 'in 15 Minutes', ms: 15 * 60 * 1000, tol: 10 * 60 * 1000 },
+  ];
+
+  try {
+    const [eventsSnap, usersSnap] = await Promise.all([
+      RTDB.ref('events').once('value'),
+      RTDB.ref('users').once('value'),
+    ]);
+
+    if (!eventsSnap.exists() || !usersSnap.exists()) return null;
+
+    const events = eventsSnap.val() || {};
+    const users = usersSnap.val() || {};
+    const now = Date.now();
+    const allUsers = Object.keys(users).map((uid) => ({ ...users[uid], uid }));
+
+    const updates = {};
+    const notifTime = new Date().toISOString();
+
+    for (const [eventId, ev] of Object.entries(events)) {
+      if (!ev || ev.status === 'pending' || ev.status === 'cancelled' || !ev.date) continue;
+
+      // Parse start time
+      const dateStr = ev.date.includes('T') ? ev.date.split('T')[0] : ev.date;
+      const parts = dateStr.split('-');
+      if (parts.length !== 3) continue;
+
+      const dateObj = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      if (ev.time) {
+        const match = ev.time.match(/(\d+):(\d+)\s*(AM|PM)?/i);
+        if (match) {
+          let hours = parseInt(match[1], 10);
+          const mins = parseInt(match[2], 10);
+          const ampm = match[3] ? match[3].toUpperCase() : null;
+          if (ampm === 'PM' && hours < 12) hours += 12;
+          if (ampm === 'AM' && hours === 12) hours = 0;
+          dateObj.setHours(hours, mins, 0, 0);
+        } else {
+          dateObj.setHours(9, 0, 0, 0);
+        }
+      } else {
+        dateObj.setHours(9, 0, 0, 0);
+      }
+
+      const startTime = dateObj.getTime();
+      const timeUntil = startTime - now;
+      if (timeUntil < 0) continue;
+
+      const remindersSent = ev.remindersSent || {};
+
+      for (const win of REMINDER_WINDOWS) {
+        const inWindow = timeUntil <= win.ms && timeUntil > win.ms - win.tol;
+        if (inWindow && !remindersSent[win.key]) {
+          const targetChapterIds = ev.chapterIds && ev.chapterIds.length > 0
+            ? ev.chapterIds
+            : ev.chapterId
+            ? [ev.chapterId]
+            : ['all'];
+
+          const isUniversal = targetChapterIds.includes('all');
+          const recipients = allUsers.filter((u) => {
+            if (u.isActive === false) return false;
+            if (isUniversal) return true;
+            return u.chapterId && targetChapterIds.includes(u.chapterId);
+          });
+
+          for (const recipient of recipients) {
+            const notifKey = RTDB.ref('notifications').push().key;
+            if (notifKey) {
+              updates[`notifications/${notifKey}`] = {
+                id: notifKey,
+                userId: recipient.uid,
+                type: 'event',
+                title: `Reminder: ${ev.title} ${win.label}!`,
+                body: `${ev.title} starts ${win.label.toLowerCase()} at ${ev.location || 'BBCN'}. Please be prepared!`,
+                data: { eventId, screen: 'EventDetail' },
+                read: false,
+                createdAt: notifTime,
+              };
+            }
+          }
+
+          updates[`events/${eventId}/remindersSent/${win.key}`] = true;
+        }
+      }
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await RTDB.ref().update(updates);
+      console.log(`[checkEventReminders] Dispatched ${Object.keys(updates).length} updates/notifications.`);
+    }
+
+    return null;
+  } catch (err) {
+    console.error('[checkEventReminders] Error:', err);
+    return null;
+  }
+});
+

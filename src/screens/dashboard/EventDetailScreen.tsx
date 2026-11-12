@@ -353,6 +353,7 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
               icon="checkmark-circle-outline"
               variant={status === 'attending' ? 'primary' : 'outline'}
               size="sm"
+              disabled={attendanceAlreadyMarked}
               style={styles.rsvpOption}
             />
             <Button
@@ -361,6 +362,7 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
               icon="close-circle-outline"
               variant={status === 'not_attending' ? 'primary' : 'outline'}
               size="sm"
+              disabled={attendanceAlreadyMarked}
               style={styles.rsvpOption}
             />
             <Button
@@ -369,7 +371,7 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
               icon="person-add-outline"
               variant={status === 'substituted' ? 'primary' : 'outline'}
               size="sm"
-              disabled={!canSubstitute}
+              disabled={!canSubstitute || attendanceAlreadyMarked}
               style={styles.rsvpOption}
             />
           </View>

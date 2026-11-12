@@ -9,7 +9,9 @@ import EventsScreen from '../screens/dashboard/EventsScreen';
 import EventDetailScreen from '../screens/dashboard/EventDetailScreen';
 import EventAttendanceScannerScreen from '../screens/dashboard/EventAttendanceScannerScreen';
 import ReferralStatusScreen from '../screens/dashboard/ReferralStatusScreen';
+import GiveDirectReferralScreen from '../screens/dashboard/GiveDirectReferralScreen';
 import SettingsScreen from '../screens/profile/SettingsScreen';
+import GameScreen from '../screens/game/GameScreen';
 
 const Stack = createStackNavigator<MoreStackParamList>();
 
@@ -29,7 +31,9 @@ export const MoreStack: React.FC = () => {
       <Stack.Screen name="EventDetail" component={EventDetailScreen} />
       <Stack.Screen name="EventAttendanceScanner" component={EventAttendanceScannerScreen} />
       <Stack.Screen name="ReferralStatus" component={ReferralStatusScreen} />
+      <Stack.Screen name="GiveDirectReferral" component={GiveDirectReferralScreen} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
+      <Stack.Screen name="GameScreen" component={GameScreen} />
     </Stack.Navigator>
   );
 };

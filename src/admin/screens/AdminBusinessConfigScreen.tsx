@@ -16,6 +16,7 @@ const AdminBusinessConfigScreen: React.FC<Props> = ({ navigation }) => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [categories, setCategories] = useState<string[]>([]);
+  const [popularTags, setPopularTags] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState('');
   const [servicesByCategory, setServicesByCategory] = useState<Record<string, string[]>>({});
   const [tagsByCategory, setTagsByCategory] = useState<Record<string, string[]>>({});
@@ -38,6 +39,7 @@ const AdminBusinessConfigScreen: React.FC<Props> = ({ navigation }) => {
       try {
         const config = await getBusinessConfigAdmin();
         setCategories(config.businessCategories || []);
+        setPopularTags(config.popularTags || []);
         setServicesByCategory(config.servicesByCategory || {});
         setTagsByCategory(config.tagsByCategory || {});
         const first = (config.businessCategories || [])[0] || '';
@@ -82,7 +84,7 @@ const AdminBusinessConfigScreen: React.FC<Props> = ({ navigation }) => {
 
     const payload: BusinessConfig = {
       businessCategories: categories,
-      popularTags: [],
+      popularTags: popularTags,
       servicesByCategory: nextServicesByCategory,
       tagsByCategory: nextTagsByCategory,
     };
@@ -102,53 +104,46 @@ const AdminBusinessConfigScreen: React.FC<Props> = ({ navigation }) => {
 
   return (
     <AdminLayout
-      title="Business Config"
+      title="Business Categories"
       activeScreen="AdminBusinessConfig"
       showBackButton
       onBack={() => navigation.goBack()}
     >
       <ScrollView style={styles.container}>
         <Text style={styles.hint}>
-          Manage categories, services, and tags used by Register/Edit Profile screens.
+          Manage business clusters and their categories used across the app.
         </Text>
 
         <AdminChipsInput
-          label="Business Categories"
+          label="Business Clusters"
           values={categories}
           onChange={setCategories}
-          placeholder="Type and press Enter to add"
+          placeholder="Type cluster name and press Enter to add"
         />
 
         <View style={styles.divider} />
 
         <AdminDropdownField
-          label="Category of Services"
+          label="Categories"
           value={selectedCategory}
           options={categoryOptions}
           onSelect={(value) => setSelectedCategory(value)}
-          placeholder="Select category"
+          placeholder="Select business cluster to manage categories"
         />
 
         {selectedCategory && (
           <>
             <AdminChipsInput
-              label={`Services for "${selectedCategory}"`}
+              label={`Categories for "${selectedCategory}"`}
               values={currentServices}
               onChange={handleServicesChange}
-              placeholder="Type and press Enter to add"
-            />
-
-            <AdminChipsInput
-              label={`Tags for "${selectedCategory}"`}
-              values={currentTags}
-              onChange={handleTagsChange}
-              placeholder="Type and press Enter to add"
+              placeholder="Type category and press Enter to add"
             />
           </>
         )}
 
         <TouchableOpacity style={[styles.saveButton, saving && styles.saveButtonDisabled]} onPress={handleSave} disabled={saving || loading}>
-          <Text style={styles.saveButtonText}>{saving ? 'Saving...' : 'Save Config'}</Text>
+          <Text style={styles.saveButtonText}>{saving ? 'Saving...' : 'Save Categories'}</Text>
         </TouchableOpacity>
       </ScrollView>
     </AdminLayout>

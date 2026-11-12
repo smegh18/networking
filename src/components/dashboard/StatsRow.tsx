@@ -9,21 +9,10 @@ interface StatsRowProps {
   stats: DashboardStats;
 }
 
-/** Format raw amount in Rupees to K, L, or Cr */
+/** Format raw amount in Rupees to full complete currency string (e.g. ₹1,50,000) without truncation */
 function formatAmountStr(amount: number): string {
-  if (amount >= 10000000) {
-    const cr = amount / 10000000;
-    return cr % 1 === 0 ? `₹${cr}Cr` : `₹${cr.toFixed(1)}Cr`;
-  }
-  if (amount >= 100000) {
-    const l = amount / 100000;
-    return l % 1 === 0 ? `₹${l}L` : `₹${l.toFixed(1)}L`;
-  }
-  if (amount >= 1000) {
-    const k = amount / 1000;
-    return k % 1 === 0 ? `₹${k}K` : `₹${k.toFixed(1)}K`;
-  }
-  return `₹${amount}`;
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return '₹0';
+  return `₹${Math.round(amount).toLocaleString('en-IN')}`;
 }
 
 export const StatsRow: React.FC<StatsRowProps> = ({ stats }) => {
@@ -36,8 +25,8 @@ export const StatsRow: React.FC<StatsRowProps> = ({ stats }) => {
     { title: t('dashboard.bbcTotal'), value: formatAmountStr(stats.bbcTotal ?? 0), icon: 'briefcase-outline' as const, color: colors.statsGiven },
     { title: t('dashboard.chapterBusiness'), value: formatAmountStr(stats.chapterBusiness ?? 0), icon: 'business-outline' as const, color: colors.statsReceived },
     { title: t('dashboard.cityBusiness'), value: formatAmountStr(stats.cityBusiness ?? 0), icon: 'location-outline' as const, color: colors.statsReferralGiven },
-    { title: t('dashboard.businessGivenAmount', 'Business Given Amount'), value: formatAmountStr(stats.businessGivenAmount ?? 0), icon: 'arrow-up-circle-outline' as const, color: colors.success },
-    { title: t('dashboard.businessReceivedAmount', 'Business Received Amount'), value: formatAmountStr(stats.businessReceivedAmount ?? 0), icon: 'arrow-down-circle-outline' as const, color: colors.accent },
+    { title: t('dashboard.businessGivenAmount', 'Total Business Given'), value: formatAmountStr(stats.businessGivenAmount ?? 0), icon: 'arrow-up-circle-outline' as const, color: colors.success },
+    { title: t('dashboard.businessReceivedAmount', 'Total Business Received'), value: formatAmountStr(stats.businessReceivedAmount ?? 0), icon: 'arrow-down-circle-outline' as const, color: colors.accent },
   ];
 
   const renderStat = (item: (typeof items)[0], index: number, style?: object) => (

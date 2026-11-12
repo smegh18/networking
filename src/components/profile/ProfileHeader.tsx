@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import { Avatar } from '../ui/Avatar';
 import { User } from '../../types';
@@ -13,6 +14,7 @@ interface ProfileHeaderProps {
 
 export const ProfileHeader: React.FC<ProfileHeaderProps> = ({ user, showChapter = true, chapterName }) => {
   const locationText = [user.location?.city, user.location?.state].filter(Boolean).join(', ');
+  const sponsorName = user.sponsoredByName || user.sponsoredBy;
   return (
     <View style={styles.container}>
       <Avatar uri={user.photoURL} name={user.name} size="xl" />
@@ -29,6 +31,28 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({ user, showChapter 
           {locationText ? <Text style={styles.location}>{locationText}</Text> : null}
         </View>
       ) : null}
+      {sponsorName ? (
+        <View style={styles.sponsoredBadge}>
+          <Ionicons name="ribbon" size={14} color="#D97706" />
+          <Text style={styles.sponsoredText}>Sponsored by {sponsorName}</Text>
+        </View>
+      ) : null}
+      <View style={styles.statusBadge}>
+        <View
+          style={[
+            styles.statusDot,
+            { backgroundColor: user.isActive !== false ? colors.success : colors.error },
+          ]}
+        />
+        <Text
+          style={[
+            styles.statusText,
+            { color: user.isActive !== false ? colors.success : colors.error },
+          ]}
+        >
+          {user.isActive !== false ? 'Active' : 'Inactive'}
+        </Text>
+      </View>
     </View>
   );
 };
@@ -72,5 +96,44 @@ const styles = StyleSheet.create({
     ...typography.bodySmall,
     color: colors.textSecondary,
     marginTop: 2,
+  },
+  sponsoredBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 4,
+    backgroundColor: '#FEF3C7',
+    borderRadius: borderRadius.full,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  sponsoredText: {
+    ...typography.captionMedium,
+    color: '#B45309',
+    fontWeight: '600',
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 3,
+    backgroundColor: '#F0FDF4',
+    borderRadius: borderRadius.full,
+    borderWidth: 1,
+    borderColor: '#DCFCE7',
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  statusText: {
+    ...typography.captionMedium,
+    fontWeight: '700',
+    fontSize: 12,
   },
 });

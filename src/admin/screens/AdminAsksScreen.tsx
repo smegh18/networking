@@ -1,22 +1,28 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, Platform } from 'react-native';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
 import { AdminLayout } from '../components/layout/AdminLayout';
 import { AdminDataTable } from '../components/ui/AdminDataTable';
+import { AdminTabFilter } from '../components/ui/AdminTabFilter';
+import { AdminStatusBadge } from '../components/ui/AdminStatusBadge';
 import { AdminModal } from '../components/ui/AdminModal';
 import { ADMIN_LAYOUT } from '../constants/layout';
 import { colors, typography, spacing, borderRadius } from '../../theme';
-import { getAllAsks, getAllReferrals, deleteAsk } from '../services/adminFirestore';
+import { getAllAsks, getAllReferrals, deleteAsk, updateAskStatus } from '../services/adminFirestore';
+import { useAdminAuth } from '../hooks/useAdminAuth';
+import { canAdminDelete } from '../utils/adminRBAC';
 import type { AdminStackParamList } from '../types/admin';
 import type { Ask, Referral } from '../../types';
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminAsks'>;
 
 const AdminAsksScreen: React.FC<Props> = () => {
+  const { user: adminUser, isGlobalAdmin } = useAdminAuth();
   const [asks, setAsks] = useState<Ask[]>([]);
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState('all');
   const [detailAsk, setDetailAsk] = useState<Ask | null>(null);
   const [deleteModal, setDeleteModal] = useState<Ask | null>(null);
 
@@ -37,6 +43,43 @@ const AdminAsksScreen: React.FC<Props> = () => {
     }
   };
 
+  const handleApproveAsk = async (ask: Ask) => {
+    try {
+      await updateAskStatus(ask.id, 'approved');
+      Alert.alert('Success', `Ask for "${ask.service}" has been approved.`);
+      await loadData();
+    } catch (err) {
+      Alert.alert('Error', 'Failed to approve ask.');
+    }
+  };
+
+  const handleRejectAsk = async (ask: Ask) => {
+    try {
+      await updateAskStatus(ask.id, 'rejected');
+      Alert.alert('Success', `Ask for "${ask.service}" has been rejected.`);
+      await loadData();
+    } catch (err) {
+      Alert.alert('Error', 'Failed to reject ask.');
+    }
+  };
+
+  const filteredAsks = useMemo(() => {
+    if (activeTab === 'all') return asks;
+    if (activeTab === 'pending') return asks.filter((a) => a.status === 'pending');
+    if (activeTab === 'approved') return asks.filter((a) => a.status === 'approved' || (!a.status && a.status !== 'rejected' && a.status !== 'closed'));
+    if (activeTab === 'rejected') return asks.filter((a) => a.status === 'rejected');
+    if (activeTab === 'closed') return asks.filter((a) => a.status === 'closed');
+    return asks;
+  }, [asks, activeTab]);
+
+  const tabs = useMemo(() => [
+    { key: 'all', label: 'All', count: asks.length },
+    { key: 'pending', label: 'Pending Approval', count: asks.filter((a) => a.status === 'pending').length },
+    { key: 'approved', label: 'Approved', count: asks.filter((a) => a.status === 'approved' || (!a.status && a.status !== 'rejected' && a.status !== 'closed')).length },
+    { key: 'rejected', label: 'Rejected', count: asks.filter((a) => a.status === 'rejected').length },
+    { key: 'closed', label: 'Closed', count: asks.filter((a) => a.status === 'closed').length },
+  ], [asks]);
+
   const referralsForAsk = useMemo(() => {
     if (!detailAsk) return [];
     return referrals.filter((r) => r.askId === detailAsk.id);
@@ -44,6 +87,11 @@ const AdminAsksScreen: React.FC<Props> = () => {
 
   const handleDelete = async () => {
     if (!deleteModal) return;
+    if (!canAdminDelete(adminUser, isGlobalAdmin)) {
+      setDeleteModal(null);
+      Alert.alert('Unauthorized', 'Only super administrators can delete asks.');
+      return;
+    }
     try {
       await deleteAsk(deleteModal.id);
       setDeleteModal(null);
@@ -72,7 +120,24 @@ const AdminAsksScreen: React.FC<Props> = () => {
   const columns = [
     { key: 'service', label: 'Service', sortable: true, width: 180 },
     { key: 'category', label: 'Category', sortable: true, width: 160 },
-    { key: 'description', label: 'Description', width: 250 },
+    {
+      key: 'status',
+      label: 'Status',
+      width: 140,
+      render: (item: Ask) => {
+        const s = item.status || 'approved';
+        const config = {
+          pending: { label: 'Pending', color: '#F59E0B' },
+          approved: { label: 'Approved', color: '#10B981' },
+          open: { label: 'Approved', color: '#10B981' },
+          rejected: { label: 'Rejected', color: '#EF4444' },
+          closed: { label: 'Closed', color: '#64748B' },
+        }[s] || { label: s, color: '#64748B' };
+
+        return <AdminStatusBadge label={config.label} color={config.color} />;
+      },
+    },
+    { key: 'description', label: 'Description', width: 220 },
     { key: 'askerName', label: 'Asked By', sortable: true, width: 150 },
     { key: 'askerBusinessName', label: 'Business', width: 160 },
     {
@@ -86,15 +151,66 @@ const AdminAsksScreen: React.FC<Props> = () => {
         </Text>
       ),
     },
+    {
+      key: 'actions',
+      label: 'Actions',
+      width: 130,
+      render: (item: Ask) => {
+        const isPending = item.status === 'pending';
+        return (
+          <View style={styles.actions}>
+            {isPending && (
+              <>
+                <TouchableOpacity
+                  onPress={(e) => {
+                    if (Platform.OS === 'web' && e.stopPropagation) e.stopPropagation();
+                    handleApproveAsk(item);
+                  }}
+                  activeOpacity={0.7}
+                  style={styles.actionIconBtn}
+                >
+                  <Ionicons name="checkmark-circle" size={20} color={colors.success} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={(e) => {
+                    if (Platform.OS === 'web' && e.stopPropagation) e.stopPropagation();
+                    handleRejectAsk(item);
+                  }}
+                  activeOpacity={0.7}
+                  style={styles.actionIconBtn}
+                >
+                  <Ionicons name="close-circle" size={20} color={colors.error} />
+                </TouchableOpacity>
+              </>
+            )}
+            {canAdminDelete(adminUser, isGlobalAdmin) && (
+              <TouchableOpacity
+                onPress={(e) => {
+                  if (Platform.OS === 'web' && e.stopPropagation) e.stopPropagation();
+                  setDeleteModal(item);
+                  setDetailAsk(null);
+                }}
+                activeOpacity={0.7}
+                style={styles.actionIconBtn}
+              >
+                <Ionicons name="trash-outline" size={18} color={colors.error} />
+              </TouchableOpacity>
+            )}
+          </View>
+        );
+      },
+    },
   ];
 
   return (
     <AdminLayout title="Ask Board" activeScreen="AdminAsks">
-      <Text style={styles.subtitle}>{asks.length} asks posted</Text>
+      <View style={styles.topBar}>
+        <AdminTabFilter tabs={tabs} activeKey={activeTab} onSelect={setActiveTab} />
+      </View>
 
       <AdminDataTable
         columns={columns}
-        data={asks}
+        data={filteredAsks}
         keyExtractor={(item) => item.id}
         loading={loading}
         emptyMessage="No asks found"
@@ -111,6 +227,66 @@ const AdminAsksScreen: React.FC<Props> = () => {
       >
         {detailAsk && (
           <ScrollView style={styles.detailScroll} showsVerticalScrollIndicator={false}>
+            {detailAsk.status === 'pending' && (
+              <View style={styles.modalApprovalBanner}>
+                <Ionicons name="alert-circle-outline" size={20} color="#B45309" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.modalApprovalText}>
+                    This Ask is pending admin approval and not yet visible to other members.
+                  </Text>
+                  <View style={styles.modalApprovalButtons}>
+                    <TouchableOpacity
+                      style={styles.modalApproveBtn}
+                      onPress={() => {
+                        handleApproveAsk(detailAsk);
+                        setDetailAsk(null);
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Ionicons name="checkmark" size={16} color={colors.textInverse} />
+                      <Text style={styles.modalApproveBtnText}>Approve</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.modalRejectBtn}
+                      onPress={() => {
+                        handleRejectAsk(detailAsk);
+                        setDetailAsk(null);
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Ionicons name="close" size={16} color={colors.error} />
+                      <Text style={styles.modalRejectBtnText}>Reject</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            )}
+
+            <View style={styles.detailSection}>
+              <Text style={styles.detailLabel}>Status</Text>
+              <View style={{ marginTop: 4 }}>
+                <AdminStatusBadge
+                  label={
+                    detailAsk.status === 'pending'
+                      ? 'Pending Approval'
+                      : detailAsk.status === 'rejected'
+                      ? 'Rejected'
+                      : detailAsk.status === 'closed'
+                      ? 'Closed'
+                      : 'Approved'
+                  }
+                  color={
+                    detailAsk.status === 'pending'
+                      ? '#F59E0B'
+                      : detailAsk.status === 'rejected'
+                      ? '#EF4444'
+                      : detailAsk.status === 'closed'
+                      ? '#64748B'
+                      : '#10B981'
+                  }
+                />
+              </View>
+            </View>
             <View style={styles.detailSection}>
               <Text style={styles.detailLabel}>Service</Text>
               <Text style={styles.detailValue}>{detailAsk.service}</Text>
@@ -163,10 +339,6 @@ const AdminAsksScreen: React.FC<Props> = () => {
                     <Text style={styles.referralValue}>{r.contactName}</Text>
                   </View>
                   <View style={styles.referralRow}>
-                    <Text style={styles.referralLabel}>Amount</Text>
-                    <Text style={styles.referralValue}>{formatAmount(r.amount)}</Text>
-                  </View>
-                  <View style={styles.referralRow}>
                     <Text style={styles.referralLabel}>Status</Text>
                     <Text style={styles.referralValue}>{r.status}</Text>
                   </View>
@@ -174,17 +346,19 @@ const AdminAsksScreen: React.FC<Props> = () => {
               ))
             )}
 
-            <TouchableOpacity
-              style={styles.deleteButton}
-              onPress={() => {
-                setDeleteModal(detailAsk);
-                setDetailAsk(null);
-              }}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="trash-outline" size={18} color={colors.error} />
-              <Text style={styles.deleteButtonText}>Delete Ask</Text>
-            </TouchableOpacity>
+            {canAdminDelete(adminUser, isGlobalAdmin) && (
+              <TouchableOpacity
+                style={styles.deleteButton}
+                onPress={() => {
+                  setDeleteModal(detailAsk);
+                  setDetailAsk(null);
+                }}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="trash-outline" size={18} color={colors.error} />
+                <Text style={styles.deleteButtonText}>Delete Ask</Text>
+              </TouchableOpacity>
+            )}
           </ScrollView>
         )}
       </AdminModal>
@@ -205,6 +379,9 @@ const AdminAsksScreen: React.FC<Props> = () => {
 export default AdminAsksScreen;
 
 const styles = StyleSheet.create({
+  topBar: {
+    marginBottom: ADMIN_LAYOUT.sectionGap,
+  },
   subtitle: {
     ...typography.body,
     color: colors.textSecondary,
@@ -215,7 +392,56 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
   },
   detailScroll: {
-    maxHeight: 400,
+    maxHeight: 450,
+  },
+  modalApprovalBanner: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: borderRadius.md,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  modalApprovalText: {
+    ...typography.bodySmall,
+    color: '#92400E',
+    marginBottom: spacing.sm,
+  },
+  modalApprovalButtons: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  modalApproveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.success,
+    borderRadius: borderRadius.sm,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  modalApproveBtnText: {
+    ...typography.captionMedium,
+    color: colors.textInverse,
+    fontWeight: '700',
+  },
+  modalRejectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.error,
+    borderRadius: borderRadius.sm,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  modalRejectBtnText: {
+    ...typography.captionMedium,
+    color: colors.error,
+    fontWeight: '700',
   },
   detailSection: {
     marginBottom: spacing.md,
@@ -272,5 +498,13 @@ const styles = StyleSheet.create({
   deleteButtonText: {
     ...typography.bodySmall,
     color: colors.error,
+  },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  actionIconBtn: {
+    padding: 2,
   },
 });

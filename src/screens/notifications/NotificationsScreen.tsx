@@ -11,9 +11,11 @@ import { NotificationItem } from '../../components/notifications/NotificationIte
 import { BirthdayCard } from '../../components/notifications/BirthdayCard';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
-import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useRealtimeCollection, useUserNotifications } from '../../hooks/useRealtimeData';
+import { httpsCallable } from 'firebase/functions';
+import { functions } from '../../../firebase.config';
 import { colors, typography, spacing, borderRadius } from '../../theme';
-import { openWhatsApp } from '../../utils/helpers';
+import { openWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import type { NotificationsStackParamList, AppNotification, User } from '../../types';
 
 type Props = StackScreenProps<NotificationsStackParamList, 'Notifications'>;
@@ -23,28 +25,34 @@ type TabFilter = 'all' | 'birthdays' | 'events' | 'meetings';
 const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
   const { t } = useTranslation();
   const currentUser = useAuthStore((s) => s.user);
-  const { items: allNotifications } = useRealtimeCollection<AppNotification>('notifications');
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
+  const { items: allNotifications } = useUserNotifications(currentUser?.uid);
+  const [birthdayUsers, setBirthdayUsers] = useState<User[]>([]);
   const [activeTab, setActiveTab] = useState<TabFilter>('all');
 
   const notifications = useMemo(
     () =>
-      allNotifications
-        .filter((item) => item.userId === currentUser?.uid)
-        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
-    [allNotifications, currentUser?.uid],
+      [...allNotifications].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+    [allNotifications],
   );
 
-  const birthdayUsers = useMemo(
-    () =>
-      users.filter((user) => {
-        if (!user.dateOfBirth) return false;
-        const dob = new Date(user.dateOfBirth);
-        const now = new Date();
-        return dob.getDate() === now.getDate() && dob.getMonth() === now.getMonth();
-      }),
-    [users],
-  );
+  React.useEffect(() => {
+    let mounted = true;
+    const fetchBirthdays = async () => {
+      try {
+        const getBirthdays = httpsCallable<void, User[]>(functions, 'getTodaysBirthdays');
+        const result = await getBirthdays();
+        if (mounted && result.data) {
+          setBirthdayUsers(result.data);
+        }
+      } catch (error) {
+        console.error('Error fetching birthdays:', error);
+      }
+    };
+    fetchBirthdays();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const filteredNotifications = useMemo(
     () =>
@@ -112,20 +120,13 @@ const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
   const findBirthdayUser = (notification: AppNotification): User | undefined => {
     const birthdayUserId = notification.data?.birthdayUserId;
     if (!birthdayUserId) return undefined;
-    return users.find((u) => u.uid === birthdayUserId);
+    return birthdayUsers.find((u) => u.uid === birthdayUserId);
   };
 
   const handleSendBirthdayWish = async (user: User) => {
-    const phone = user.socialLinks.whatsapp || user.phone;
+    const phone = user.socialLinks?.whatsapp || user.phone;
     if (!phone) return;
-    const cleanedPhone = phone.replace(/\D/g, '');
-    const message = encodeURIComponent(`Happy Birthday ${user.name}! Wishing you a fantastic year ahead.`);
-    const whatsappUrl = `${openWhatsApp(cleanedPhone)}?text=${message}`;
-    try {
-      await Linking.openURL(whatsappUrl);
-    } catch {
-      Alert.alert(t('common.error', 'Error'), t('notifications.whatsappOpenFailed', 'Unable to open WhatsApp'));
-    }
+    await openWhatsAppShare(phone, `Happy Birthday ${user.name}! Wishing you a fantastic year ahead.`);
   };
 
   const tabs: { key: TabFilter; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
@@ -137,7 +138,7 @@ const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
 
   return (
     <ScreenWrapper scrollable={false} padded={false}>
-      <Header title={t('notifications.title')} />
+      <Header title={t('notifications.title')} onBack={() => (navigation as any).navigate('More')} />
 
       <View style={styles.headerRow}>
         <Text style={styles.unreadLabel}>{unreadCount} {t('notifications.unread', 'Unread')}</Text>

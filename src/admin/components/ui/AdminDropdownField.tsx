@@ -33,13 +33,19 @@ const AdminDropdownField: React.FC<Props> = ({
   useEffect(() => {
     if (!open) return;
 
-    const handleClickOutside = () => {
+    const handleClickOutside = (e: any) => {
+      if (wrapperRef.current && (wrapperRef.current as any).contains?.(e.target)) {
+        return;
+      }
       setOpen(false);
     };
 
-    document.addEventListener('click', handleClickOutside);
+    const timer = setTimeout(() => {
+      document.addEventListener('click', handleClickOutside);
+    }, 50);
 
     return () => {
+      clearTimeout(timer);
       document.removeEventListener('click', handleClickOutside);
     };
   }, [open]);
@@ -48,7 +54,7 @@ const AdminDropdownField: React.FC<Props> = ({
     options.find((o) => o.key === value)?.label || 'Select';
 
   return (
-    <View style={styles.wrapper} ref={wrapperRef}>
+    <View style={[styles.wrapper, open && { zIndex: 100 }]} ref={wrapperRef}>
       {label && <Text style={styles.label}>{label}</Text>}
 
       <TouchableOpacity
@@ -63,10 +69,11 @@ const AdminDropdownField: React.FC<Props> = ({
       </TouchableOpacity>
 
       {open && (
-        <Pressable
-          style={styles.overlay}
-          onPress={() => setOpen(false)}
-        >
+        <>
+          <Pressable
+            style={styles.overlay}
+            onPress={() => setOpen(false)}
+          />
           <View
             style={styles.dropdown}
             onStartShouldSetResponder={() => true}
@@ -86,7 +93,7 @@ const AdminDropdownField: React.FC<Props> = ({
               ))}
             </ScrollView>
           </View>
-        </Pressable>
+        </>
       )}
     </View>
   );
@@ -129,15 +136,17 @@ const styles = StyleSheet.create({
 
   dropdown: {
     position: 'absolute',
-    top: 60,
+    top: '100%',
     left: 0,
     right: 0,
+    marginTop: 4,
     backgroundColor: '#fff',
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#ddd',
     maxHeight: 250,
     elevation: 5,
+    zIndex: 1000,
   },
 
   option: {

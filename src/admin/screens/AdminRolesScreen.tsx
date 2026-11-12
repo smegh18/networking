@@ -230,6 +230,7 @@ const AdminRolesScreen: React.FC<Props> = () => {
         keyExtractor={(item) => item.user.uid}
         loading={loading}
         emptyMessage="No members found"
+        paginate={false}
         actions={(item) => (
           <TouchableOpacity onPress={() => openEditModal(item.user)} activeOpacity={0.7}>
             <Ionicons name="create-outline" size={18} color={colors.primary} />

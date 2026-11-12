@@ -60,3 +60,11 @@ export async function resolveUserProfileForFirebaseUser(firebaseUser: FirebaseUs
   }
   return null;
 }
+
+export async function getUser(uid: string): Promise<User | null> {
+  const snap = await get(ref(rtdb, `users/${uid}`));
+  if (snap.exists()) {
+    return toUser(uid, snap.val() as UserRecord);
+  }
+  return null;
+}

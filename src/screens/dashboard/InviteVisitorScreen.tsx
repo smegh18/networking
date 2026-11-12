@@ -12,7 +12,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useDropdownMaxHeight } from '../../hooks/useKeyboardHeight';
 import { createCollectionItem } from '../../services/firebase/realtimeDb';
-import { openWhatsAppWithMessage, getEventShareLink } from '../../utils/helpers';
+import { openWhatsAppWithMessage, openWhatsAppShare, getEventShareLink } from '../../utils/helpers';
 import { isEventVisibleToChapter } from '../../utils/eventAudience';
 import { spacing, layout, colors, typography, borderRadius } from '../../theme';
 import type { DashboardStackParamList, Event } from '../../types';
@@ -110,12 +110,7 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
         inviterName: user?.name || 'A member',
         eventLink,
       });
-      const whatsappUrl = openWhatsAppWithMessage(contactNumber, message);
-      try {
-        await Linking.openURL(whatsappUrl);
-      } catch {
-        // ignore if WhatsApp not available
-      }
+      await openWhatsAppShare(contactNumber, message);
       Alert.alert(
         t('inviteVisitor.successTitle', 'Invite Sent'),
         t('inviteVisitor.successMessage', 'Visitor invite has been sent. Opening WhatsApp to share the event.'),

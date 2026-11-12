@@ -353,28 +353,44 @@ const AdminEventFormScreen: React.FC<Props> = ({ navigation, route }) => {
 
       if (isEdit && eventId) {
         await updateEventAdmin(eventId, eventData);
-        Alert.alert('Success', 'Event updated.', [
-          {
-            text: 'OK',
-            onPress: () =>
-              navigation.reset({
-                index: 0,
-                routes: [{ name: 'AdminEvents' as any }],
-              }),
-          },
-        ]);
+        if (isWeb) {
+          window.alert('Event updated.');
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'AdminEvents' as any }],
+          });
+        } else {
+          Alert.alert('Success', 'Event updated.', [
+            {
+              text: 'OK',
+              onPress: () =>
+                navigation.reset({
+                  index: 0,
+                  routes: [{ name: 'AdminEvents' as any }],
+                }),
+            },
+          ]);
+        }
       } else {
         await createEventAdmin(eventData);
-        Alert.alert('Success', 'Event created.', [
-          {
-            text: 'OK',
-            onPress: () =>
-              navigation.reset({
-                index: 0,
-                routes: [{ name: 'AdminEvents' as any }],
-              }),
-          },
-        ]);
+        if (isWeb) {
+          window.alert('Event created.');
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'AdminEvents' as any }],
+          });
+        } else {
+          Alert.alert('Success', 'Event created.', [
+            {
+              text: 'OK',
+              onPress: () =>
+                navigation.reset({
+                  index: 0,
+                  routes: [{ name: 'AdminEvents' as any }],
+                }),
+            },
+          ]);
+        }
       }
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to save event.');

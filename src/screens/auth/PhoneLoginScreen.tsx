@@ -208,7 +208,7 @@ const PhoneLoginScreen: React.FC<Props> = ({ navigation, route }) => {
         setNewUser(false);
         navigation.reset({
           index: 0,
-          routes: [{ name: 'BiometricSetup' }],
+          routes: [{ name: 'LanguageSelect' }],
         });
         return;
       }
@@ -229,7 +229,7 @@ const PhoneLoginScreen: React.FC<Props> = ({ navigation, route }) => {
     if (matchedProfile) {
       navigation.reset({
         index: 0,
-        routes: [{ name: 'BiometricSetup' }],
+        routes: [{ name: 'LanguageSelect' }],
       });
       return;
     }
@@ -312,22 +312,24 @@ const PhoneLoginScreen: React.FC<Props> = ({ navigation, route }) => {
       if (!isRegisterMode && !registeredUser) {
         otpRequestInFlightRef.current = false;
         setIsSendingOtp(false);
-        Alert.alert(
-          t('login.title', 'Login'),
-          t(
-            'login.phoneNotRegistered',
-            'This mobile number is not registered. Please create an account first.',
-          ),
-          [
-            { text: t('common.cancel', 'Cancel'), style: 'cancel' },
-            {
-              text: t('auth.register', 'Create Account'),
-              onPress: () => {
-                navigation.navigate('PhoneLogin', { mode: 'register' });
+        const errorMsg = t('login.phoneNotRegistered', 'This mobile number is not registered. Please create an account first.');
+        if (Platform.OS === 'web') {
+          setPhoneError(errorMsg);
+        } else {
+          Alert.alert(
+            t('login.title', 'Login'),
+            errorMsg,
+            [
+              { text: t('common.cancel', 'Cancel'), style: 'cancel' },
+              {
+                text: t('auth.register', 'Create Account'),
+                onPress: () => {
+                  navigation.navigate('PhoneLogin', { mode: 'register' });
+                },
               },
-            },
-          ],
-        );
+            ],
+          );
+        }
         return;
       }
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, CommonActions, createNavigationContainerRef } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import * as Linking from 'expo-linking';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -9,6 +9,7 @@ import { MainDrawer } from './MainDrawer';
 import { AdminNavigator } from '../admin/navigation/AdminNavigator';
 import { EventInvitationPopup } from '../components/events/EventInvitationPopup';
 import { ApprovalPendingModal } from '../components/auth/ApprovalPendingModal';
+import { CompleteProfileModal } from '../components/auth/CompleteProfileModal';
 import { useAuthStore } from '../stores/authStore';
 import { usePendingRegistrationCleanup } from '../hooks/usePendingRegistrationCleanup';
 import { useCurrentUserRealtime } from '../hooks/useRealtimeData';
@@ -188,10 +189,13 @@ export const AppNavigator: React.FC = () => {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
   const clearAuth = useAuthStore((s) => s.clearAuth);
+  const adminSession = useAuthStore((s) => s.adminSession);
   const isChapterAdmin = user?.leadershipRole === 'president';
   const isGlobalAdmin = user?.role === 'superadmin' || (user?.role === 'admin' && !isChapterAdmin);
-  const isAdmin = isGlobalAdmin || isChapterAdmin;
+  /** Presidents only enter admin when they explicitly used the Admin Login screen. */
+  const isAdmin = isGlobalAdmin || (isChapterAdmin && adminSession);
   const isApproved = user?.isActive !== false;
+  const [hasPromptedProfile, setHasPromptedProfile] = useState(false);
   useCurrentUserRealtime();
   useNotificationNavigation();
 
@@ -217,6 +221,27 @@ export const AppNavigator: React.FC = () => {
           } finally {
             clearAuth();
           }
+        }}
+      />
+      <CompleteProfileModal
+        visible={!!(isAuthenticated && user && !isAdmin && isApproved && !user.businessCategory && !hasPromptedProfile)}
+        onContinue={() => {
+          setHasPromptedProfile(true);
+          // Navigate through the full nested route: Main → MainTabs → ProfileTab → EditProfile
+          setTimeout(() => {
+            navRef.dispatch(
+              CommonActions.navigate({
+                name: 'Main',
+                params: {
+                  screen: 'MainTabs',
+                  params: {
+                    screen: 'ProfileTab',
+                    params: { screen: 'EditProfile' },
+                  },
+                },
+              }),
+            );
+          }, 100);
         }}
       />
       {DEV_AUTH_ENABLED && Platform.OS === 'web' ? <DevModeSwitcher /> : null}

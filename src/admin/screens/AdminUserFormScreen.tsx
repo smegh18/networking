@@ -8,6 +8,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { StackScreenProps } from "@react-navigation/stack";
+import { Ionicons } from "@expo/vector-icons";
 
 import { AdminLayout } from "../components/layout/AdminLayout";
 import {
@@ -26,8 +27,16 @@ import {
   updateUserAdmin,
   setPresidentCredentials,
 } from "../services/adminFirestore";
+import { checkIdentifiersAvailability } from "../../services/firebase/auth";
+import {
+  createAdminRecaptchaVerifier,
+  sendAdminPhoneOtp,
+  confirmAdminPhoneOtpAndCleanup,
+} from "../utils/adminPhoneVerify";
+import { AdminPhoneOtpModal } from "../components/ui/AdminPhoneOtpModal";
+import { assignMembersToTeam, removeMemberFromTeam } from "../../services/firebase/game";
 
-import type { AccessRole, Chapter } from "../../types";
+import type { AccessRole, Chapter, GameTeam } from "../../types";
 import type { AdminStackParamList } from "../types/admin";
 
 type Props = StackScreenProps<AdminStackParamList, "AdminUserForm">;
@@ -41,10 +50,16 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [originalPhone, setOriginalPhone] = useState("");
 
   const [businessName, setBusinessName] = useState("");
   const [businessDescription, setBusinessDescription] = useState("");
   const [businessCategory, setBusinessCategory] = useState("");
+  const [selectedServices, setSelectedServices] = useState<string[]>([]);
+  const [newServiceText, setNewServiceText] = useState("");
+  const [sponsoredBy, setSponsoredBy] = useState("");
+  const [sponsoredByName, setSponsoredByName] = useState("");
+  const [sponsoredByUid, setSponsoredByUid] = useState("");
 
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [city, setCity] = useState("");
@@ -53,11 +68,19 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const [role, setRole] = useState<AccessRole>("member");
   const [leadershipRole, setLeadershipRole] = useState("member");
+  const [gameTeamId, setGameTeamId] = useState("");
+  const [initialGameTeamId, setInitialGameTeamId] = useState("");
   const [password, setPassword] = useState("");
   const [saving, setSaving] = useState(false);
+  
+  const [otpModalVisible, setOtpModalVisible] = useState(false);
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [confirmationResult, setConfirmationResult] = useState<any>(null);
 
   const { config: businessConfig } = useBusinessConfig();
   const { items: chapters } = useRealtimeCollection<Chapter>("chapters");
+  const { items: gameTeams } = useRealtimeCollection<GameTeam>("gameTeams");
 
   useEffect(() => {
     if (isEdit && userId) loadUser(userId);
@@ -70,15 +93,22 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
         setName(user.name);
         setEmail(user.email);
         setPhone(user.phone);
+        setOriginalPhone(user.phone || "");
         setBusinessName(user.businessName);
         setBusinessDescription(user.businessDescription);
         setBusinessCategory(user.businessCategory);
+        setSelectedServices(user.services && user.services.length > 0 ? [user.services[0]] : []);
+        setSponsoredBy(user.sponsoredBy || user.sponsoredByName || "");
+        setSponsoredByName(user.sponsoredByName || user.sponsoredBy || "");
+        setSponsoredByUid(user.sponsoredByUid || "");
         setSelectedTags(user.businessTags || []);
         setCity(user.location?.city || "");
         setState(user.location?.state || "");
         setChapterId(getUserChapterId(user.chapterId));
         setRole((user.role as AccessRole) || "member");
         setLeadershipRole(user.leadershipRole || "member");
+        setGameTeamId(user.gameTeamId || "");
+        setInitialGameTeamId(user.gameTeamId || "");
       }
     } catch {
       Alert.alert("Error", "Failed to load user data.");
@@ -112,8 +142,15 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const leadershipRoleOptions = useMemo(
     () => [
       { key: "member", label: "Regular Member" },
+      { key: "title_sponsor", label: "Title Sponsor (3.0X BBL)" },
+      { key: "team_sponsor", label: "Team Sponsor (2.0X BBL)" },
+      { key: "commissioner", label: "Commissioner (1.5X BBL)" },
       { key: "president", label: "President" },
       { key: "vice_president", label: "Vice President" },
+      { key: "secretary_treasurer", label: "Secretary Treasurer" },
+      { key: "lead_visitor_host", label: "Lead Visitor Host" },
+      { key: "coordinator", label: "Coordinator" },
+      { key: "mentor_coordinator", label: "Mentor Coordinator" },
     ],
     []
   );
@@ -136,6 +173,23 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
     [chapters],
   );
 
+  const availableSubCategories = useMemo(() => {
+    if (!businessCategory) return [];
+    return businessConfig.servicesByCategory?.[businessCategory] || [];
+  }, [businessConfig, businessCategory]);
+
+  const toggleService = (service: string) => {
+    // Single category selection only
+    setSelectedServices((prev) => (prev.includes(service) ? [] : [service]));
+  };
+
+  const handleAddCustomService = () => {
+    const trimmed = newServiceText.trim();
+    if (!trimmed) return;
+    setSelectedServices([trimmed]);
+    setNewServiceText("");
+  };
+
   const availableTags = useMemo(
     () =>
       businessConfig.tagsByCategory?.[businessCategory] ??
@@ -144,12 +198,7 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
     [businessConfig, businessCategory]
   );
 
-  const handleSave = async () => {
-    if (!name.trim() || !email.trim()) {
-      Alert.alert("Error", "Name and Email are required.");
-      return;
-    }
-
+  const performSave = async () => {
     try {
       setSaving(true);
 
@@ -161,12 +210,32 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
           businessName,
           businessDescription,
           businessCategory,
+          services: selectedServices.slice(0, 1),
+          category: selectedServices[0] || "",
+          sponsoredBy: sponsoredBy.trim(),
+          sponsoredByName: sponsoredByName.trim() || sponsoredBy.trim(),
+          sponsoredByUid: sponsoredByUid.trim(),
           businessTags: selectedTags,
           location: { city, state },
           chapterId: getUserChapterId(chapterId),
           role,
           leadershipRole: leadershipRole as any,
+          gameRole: leadershipRole === 'title_sponsor' ? 'title_sponsor' : leadershipRole === 'team_sponsor' ? 'team_sponsor' : leadershipRole === 'commissioner' ? 'commissioner' : undefined,
+          gameTeamId: gameTeamId || undefined,
         });
+
+        // Update Tournament Team membership if changed
+        if (gameTeamId !== initialGameTeamId) {
+          if (gameTeamId) {
+            const targetTeam = gameTeams.find((t) => t.id === gameTeamId);
+            const currentUids = Array.isArray(targetTeam?.memberUids) ? targetTeam.memberUids : [];
+            if (!currentUids.includes(userId)) {
+              await assignMembersToTeam(gameTeamId, [...currentUids, userId]);
+            }
+          } else if (initialGameTeamId) {
+            await removeMemberFromTeam(initialGameTeamId, userId);
+          }
+        }
         
         if (leadershipRole === 'president' && password) {
           await setPresidentCredentials(userId, password);
@@ -183,6 +252,11 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
           businessName,
           businessDescription,
           businessCategory,
+          services: selectedServices.slice(0, 1),
+          category: selectedServices[0] || "",
+          sponsoredBy: sponsoredBy.trim(),
+          sponsoredByName: sponsoredByName.trim() || sponsoredBy.trim(),
+          sponsoredByUid: sponsoredByUid.trim(),
           businessTags: selectedTags,
           businessPhotos: [],
           socialLinks: {
@@ -198,10 +272,18 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
           biometricEnabled: false,
           role,
           leadershipRole: leadershipRole as any,
+          gameRole: leadershipRole === 'title_sponsor' ? 'title_sponsor' : leadershipRole === 'team_sponsor' ? 'team_sponsor' : leadershipRole === 'commissioner' ? 'commissioner' : undefined,
           leadershipRolePoints: 0,
           leadershipRoleCity: '',
+          gameTeamId: gameTeamId || undefined,
           isActive: true,
         });
+
+        if (gameTeamId) {
+          const targetTeam = gameTeams.find((t) => t.id === gameTeamId);
+          const currentUids = Array.isArray(targetTeam?.memberUids) ? targetTeam.memberUids : [];
+          await assignMembersToTeam(gameTeamId, [...currentUids, uid]);
+        }
         
         if (leadershipRole === 'president' && password) {
           await setPresidentCredentials(uid, password);
@@ -213,6 +295,55 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
       Alert.alert("Error", "Failed to save user.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!name.trim() || !email.trim()) {
+      Alert.alert("Error", "Name and Email are required.");
+      return;
+    }
+
+    if (isEdit && phone !== originalPhone) {
+      setSaving(true);
+      try {
+        const { phoneInUse } = await checkIdentifiersAvailability({ phone, excludeUid: userId });
+        if (phoneInUse) {
+          Alert.alert("Error", "This phone number is already registered to another user.");
+          setSaving(false);
+          return;
+        }
+
+        const normalizedPhone = phone.replace(/\D/g, '');
+        const phoneE164 = normalizedPhone.length === 10 ? `+91${normalizedPhone}` : phone;
+        const verifier = createAdminRecaptchaVerifier('admin-recaptcha-container');
+        const confirm = await sendAdminPhoneOtp(phoneE164, verifier);
+        
+        setConfirmationResult(confirm);
+        setOtpModalVisible(true);
+      } catch (err: any) {
+        Alert.alert("OTP Error", err.message || "Failed to send OTP.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    await performSave();
+  };
+
+  const handleOtpConfirm = async (otp: string) => {
+    if (!confirmationResult) return;
+    setOtpLoading(true);
+    setOtpError(null);
+    try {
+      await confirmAdminPhoneOtpAndCleanup(confirmationResult, otp);
+      setOtpModalVisible(false);
+      await performSave();
+    } catch (err: any) {
+      setOtpError("Invalid or expired OTP. Please try again.");
+    } finally {
+      setOtpLoading(false);
     }
   };
 
@@ -244,23 +375,155 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
           </View>
           <View style={styles.fieldColumn}>
             <AdminFormField
-              label="Business Name"
-              value={businessName}
-              onChangeText={setBusinessName}
+              label="Sponsored By (Inducted by Member)"
+              value={sponsoredByName || sponsoredBy}
+              onChangeText={(val) => {
+                setSponsoredBy(val);
+                setSponsoredByName(val);
+              }}
+              placeholder="Name of sponsoring member"
+              icon="ribbon-outline"
             />
           </View>
         </View>
 
         <View style={[styles.row, isCompact && styles.rowCompact]}>
           <View style={styles.fieldColumn}>
+            <AdminFormField
+              label="Business Name"
+              value={businessName}
+              onChangeText={setBusinessName}
+            />
+          </View>
+          <View style={styles.fieldColumn}>
             <AdminDropdownField
-              label="Business Category"
+              label="Business Cluster"
               value={businessCategory}
               options={categoryOptions}
               onSelect={setBusinessCategory}
+              placeholder="Select business cluster"
             />
           </View>
+        </View>
 
+        {/* Category Selection */}
+        <View style={{ marginBottom: spacing.lg, backgroundColor: '#F8FAFC', padding: spacing.md, borderRadius: borderRadius.md, borderWidth: 1, borderColor: '#E2E8F0' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.xs }}>
+            <Text style={{ ...typography.bodySmallMedium, color: colors.text, fontWeight: '700' }}>
+              Category {businessCategory ? `(${businessCategory})` : ''}
+            </Text>
+            <Text style={{ ...typography.captionSmall, color: colors.textSecondary }}>
+              {selectedServices.length > 0 ? selectedServices[0] : 'None selected'}
+            </Text>
+          </View>
+          <Text style={{ ...typography.caption, color: colors.textSecondary, marginBottom: spacing.sm }}>
+            Select from predefined categories or type a custom category below (single selection):
+          </Text>
+
+          {/* Predefined categories chips */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: spacing.md }}>
+            {availableSubCategories.length > 0 ? (
+              availableSubCategories.map((subCat) => {
+                const isSelected = selectedServices.includes(subCat);
+                return (
+                  <TouchableOpacity
+                    key={subCat}
+                    onPress={() => toggleService(subCat)}
+                    style={{
+                      backgroundColor: isSelected ? colors.primary : '#FFFFFF',
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: borderRadius.full,
+                      borderWidth: 1,
+                      borderColor: isSelected ? colors.primary : '#CBD5E1',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <Ionicons
+                      name={isSelected ? "checkmark-circle" : "add-circle-outline"}
+                      size={14}
+                      color={isSelected ? '#FFFFFF' : colors.textSecondary}
+                    />
+                    <Text
+                      style={{
+                        ...typography.captionMedium,
+                        color: isSelected ? '#FFFFFF' : colors.text,
+                        fontWeight: isSelected ? '600' : '400',
+                      }}
+                    >
+                      {subCat}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })
+            ) : (
+              <Text style={{ ...typography.caption, color: colors.textTertiary, fontStyle: 'italic' }}>
+                {businessCategory ? 'No standard categories configured for this cluster.' : 'Select a business cluster above to see available categories.'}
+              </Text>
+            )}
+          </View>
+
+          {/* Add custom service input */}
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <View style={{ flex: 1 }}>
+              <AdminFormField
+                label="Custom Category"
+                value={newServiceText}
+                onChangeText={setNewServiceText}
+                placeholder="e.g. GST Filing, Root Canal, Corporate Gifting"
+              />
+            </View>
+            <TouchableOpacity
+              onPress={handleAddCustomService}
+              style={{
+                backgroundColor: colors.primary,
+                paddingHorizontal: 16,
+                paddingVertical: 12,
+                borderRadius: borderRadius.md,
+                marginTop: 18,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Ionicons name="add" size={16} color="#FFFFFF" />
+              <Text style={{ ...typography.captionMedium, color: '#FFFFFF', fontWeight: 'bold' }}>Set</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Show all selected custom services if any */}
+          {selectedServices.some((s) => !availableSubCategories.includes(s)) && (
+            <View style={{ marginTop: spacing.sm }}>
+              <Text style={{ ...typography.captionSmall, color: colors.textSecondary, marginBottom: 4 }}>Custom Category Selected:</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {selectedServices
+                  .filter((s) => !availableSubCategories.includes(s))
+                  .map((custom) => (
+                    <TouchableOpacity
+                      key={custom}
+                      onPress={() => toggleService(custom)}
+                      style={{
+                        backgroundColor: colors.accent,
+                        paddingHorizontal: 10,
+                        paddingVertical: 4,
+                        borderRadius: borderRadius.full,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Text style={{ ...typography.captionMedium, color: '#FFFFFF' }}>{custom}</Text>
+                      <Ionicons name="close-circle" size={14} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  ))}
+              </View>
+            </View>
+          )}
+        </View>
+
+        <View style={[styles.row, isCompact && styles.rowCompact]}>
           <View style={styles.fieldColumn}>
             <AdminDropdownField
               label="Access Role"
@@ -269,12 +532,35 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
               onSelect={(key) => setRole(key as AccessRole)}
             />
           </View>
+
+          <View style={styles.fieldColumn}>
+            <AdminDropdownField
+              label="Leadership Role"
+              value={leadershipRole}
+              options={leadershipRoleOptions}
+              onSelect={setLeadershipRole}
+            />
+          </View>
         </View>
 
         <View style={[styles.row, isCompact && styles.rowCompact]}>
           <View style={styles.fieldColumn}>
             <AdminDropdownField
-              label="Chapter"
+              label="Tournament Game Team"
+              value={gameTeamId}
+              options={[
+                { key: '', label: 'None (Unassigned)' },
+                ...gameTeams.map((t) => ({ key: t.id, label: `${t.name} (${t.memberUids?.length || 0} members)` })),
+              ]}
+              onSelect={setGameTeamId}
+            />
+          </View>
+        </View>
+
+        <View style={[styles.row, isCompact && styles.rowCompact]}>
+          <View style={styles.fieldColumn}>
+            <AdminDropdownField
+              label="Chapter *"
               value={chapterId}
               options={chapterOptions}
               onSelect={setChapterId}
@@ -284,12 +570,7 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
             />
           </View>
           <View style={styles.fieldColumn}>
-            <AdminDropdownField
-              label="Leadership Role"
-              value={leadershipRole}
-              options={leadershipRoleOptions}
-              onSelect={setLeadershipRole}
-            />
+            <AdminFormField label="City" value={city} onChangeText={setCity} />
           </View>
         </View>
 
@@ -323,6 +604,7 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
           </View>
         </View>
 
+{/*
         <Text style={styles.label}>Business Tags</Text>
 
         <View style={styles.tagGrid}>
@@ -347,6 +629,7 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
             );
           })}
         </View>
+*/}
 
         <TouchableOpacity
           style={styles.saveButton}
@@ -359,6 +642,15 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
           </Text>
         </TouchableOpacity>
       </View>
+
+      <AdminPhoneOtpModal
+        visible={otpModalVisible}
+        phone={phone}
+        loading={otpLoading}
+        error={otpError}
+        onConfirm={handleOtpConfirm}
+        onCancel={() => setOtpModalVisible(false)}
+      />
     </AdminLayout>
   );
 };

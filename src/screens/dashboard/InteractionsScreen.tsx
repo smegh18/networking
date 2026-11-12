@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, Platform, useWindowDimensions, ActivityIndicator, Alert, Linking } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, Platform, useWindowDimensions, ActivityIndicator, Alert, Linking, Modal, ScrollView } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,7 +14,7 @@ import { colors, typography, spacing, borderRadius, layout, breakpoints, shadows
 import type { DashboardStackParamList, Meeting, Chapter } from '../../types';
 import { updateRecord, fetchCollection } from '../../services/firebase/realtimeDb';
 import { getChapterName } from '../../utils/chapter';
-import { openWhatsAppWithMessage, shareToWhatsApp } from '../../utils/helpers';
+import { openWhatsAppWithMessage, shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 
 type Props = StackScreenProps<DashboardStackParamList, 'Interactions'>;
 
@@ -25,7 +25,113 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: keyof 
   completed: { label: 'Completed', color: '#10B981', icon: 'checkmark-done-outline' },
 };
 
+interface B2BTemplate {
+  id: string;
+  title: string;
+  description: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  getMessage: (item: Meeting, currentUser: any, chapterName: string) => string;
+}
+
+const B2B_TEMPLATES: B2BTemplate[] = [
+  {
+    id: 'b2b_invitation',
+    title: 'B2B Meeting Invitation',
+    description: 'Formal 1-on-1 meeting invite with agenda and details',
+    icon: 'calendar-outline',
+    getMessage: (item, currentUser, chapterName) => {
+      const otherPerson = item.requesterId === currentUser?.uid ? item.requesteeName : item.requesterName;
+      return (
+        `*Brahmin Business Connect - 1-to-1 B2B Interaction*\n\n` +
+        `Dear *${otherPerson}*,\n\n` +
+        `I would like to connect for a 1-to-1 B2B meeting to learn more about your business and explore potential synergies.\n\n` +
+        `📅 *Date:* ${item.scheduledDate || 'Mutually agreed date'}\n` +
+        `⏰ *Time:* ${item.scheduledTime || 'TBD'}\n` +
+        (item.notes ? `📝 *Topic / Notes:* ${item.notes}\n` : '') +
+        `🏢 *Chapter:* ${chapterName || 'BBCN'}\n\n` +
+        `Looking forward to meeting with you!\n\n` +
+        `Warm regards,\n*${currentUser?.name || 'BBCN Member'}*\n${currentUser?.businessName || ''}`
+      );
+    },
+  },
+  {
+    id: 'b2b_reminder',
+    title: 'Meeting Reminder',
+    description: 'Friendly reminder ahead of scheduled interaction',
+    icon: 'alarm-outline',
+    getMessage: (item, currentUser, chapterName) => {
+      const otherPerson = item.requesterId === currentUser?.uid ? item.requesteeName : item.requesterName;
+      return (
+        `*Brahmin Business Connect - B2B Meeting Reminder*\n\n` +
+        `Dear *${otherPerson}*,\n\n` +
+        `A friendly reminder about our upcoming 1-to-1 B2B meeting:\n` +
+        `📅 *Date:* ${item.scheduledDate || 'Today'}\n` +
+        `⏰ *Time:* ${item.scheduledTime || 'Scheduled Time'}\n` +
+        (item.notes ? `📝 *Notes:* ${item.notes}\n` : '') +
+        `\nLooking forward to a fruitful discussion! 🙏\n\n` +
+        `Best regards,\n*${currentUser?.name || 'BBCN Member'}*`
+      );
+    },
+  },
+  {
+    id: 'b2b_followup',
+    title: 'Post-Meeting Follow Up',
+    description: 'Thank you message and referral exchange follow-up',
+    icon: 'checkmark-circle-outline',
+    getMessage: (item, currentUser, chapterName) => {
+      const otherPerson = item.requesterId === currentUser?.uid ? item.requesteeName : item.requesterName;
+      return (
+        `*Brahmin Business Connect - B2B Meeting Follow-Up*\n\n` +
+        `Dear *${otherPerson}*,\n\n` +
+        `It was wonderful meeting you for our 1-to-1 B2B discussion!\n\n` +
+        `I have a much clearer understanding of your business, and will actively look for quality referrals for you in my network.\n\n` +
+        `Let's stay connected and grow together through BBCN.\n\n` +
+        `Warm regards,\n*${currentUser?.name || 'BBCN Member'}*\n${currentUser?.businessName || ''}`
+      );
+    },
+  },
+];
+
 type TabFilter = 'sent' | 'received' | 'completed';
+
+// ── Helpers ────────────────────────────────────────────────────────────────────
+const isMeetingInPast = (m: Meeting) => {
+  if (!m.scheduledDate) return false;
+  const now = new Date();
+  
+  const dateStr = m.scheduledDate.includes('T') ? m.scheduledDate.split('T')[0] : m.scheduledDate;
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return false;
+  
+  const [y, month, d] = parts.map(Number);
+  const dateObj = new Date(y, month - 1, d);
+  
+  if (m.scheduledTime) {
+    const match = m.scheduledTime.match(/(\d+):(\d+)\s*(AM|PM)?/i);
+    if (match) {
+      let hours = parseInt(match[1], 10);
+      const mins = parseInt(match[2], 10);
+      const ampm = match[3] ? match[3].toUpperCase() : null;
+      if (ampm === 'PM' && hours < 12) hours += 12;
+      if (ampm === 'AM' && hours === 12) hours = 0;
+      dateObj.setHours(hours, mins, 0, 0);
+    }
+  } else {
+    dateObj.setHours(23, 59, 59, 999);
+  }
+  
+  return dateObj.getTime() < now.getTime();
+};
+
+const getMeetingCategory = (m: Meeting, currentUserId: string): TabFilter | null => {
+  if (m.status === 'completed' || m.status === 'rejected') return 'completed';
+  if (m.status === 'accepted' && isMeetingInPast(m)) return 'completed';
+
+  if (m.requesterId === currentUserId) return 'sent';
+  if (m.requesteeId === currentUserId) return 'received';
+  
+  return null;
+};
 
 // ── Screen ─────────────────────────────────────────────────────────────────────
 
@@ -41,6 +147,8 @@ const InteractionsScreen: React.FC<Props> = ({ navigation, route }) => {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [chaptersLoading, setChaptersLoading] = useState(true);
   const [localStatuses, setLocalStatuses] = useState<Record<string, Meeting['status']>>({});
+  const [selectedMeetingForShare, setSelectedMeetingForShare] = useState<Meeting | null>(null);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('b2b_invitation');
 
   // Compute user's meetings first so subsequent effects can reference them
   const meetings = useMemo(
@@ -52,36 +160,9 @@ const InteractionsScreen: React.FC<Props> = ({ navigation, route }) => {
   );
 
   const filteredMeetings = meetings.filter((m) => {
-    if (activeTab === 'sent') return m.requesterId === currentUser?.uid;
-    if (activeTab === 'received') return m.requesteeId === currentUser?.uid;
-    if (activeTab === 'completed') return m.status === 'completed';
-    return true;
+    const cat = getMeetingCategory(m, currentUser?.uid || '');
+    return activeTab === cat;
   });
-
-  // Auto-update status from pending/accepted to completed when time has passed
-  useEffect(() => {
-    const now = new Date();
-    const updates: Promise<void>[] = [];
-
-    allMeetings.forEach((meeting) => {
-      // Skip if already completed or rejected
-      if (meeting.status === 'completed' || meeting.status === 'rejected') return;
-
-      // Check if scheduled time has passed
-      const meetingDateTime = new Date(`${meeting.scheduledDate}T${meeting.scheduledTime}`);
-      if (meetingDateTime <= now && (meeting.status === 'pending' || meeting.status === 'accepted')) {
-        // Update status to completed
-        updates.push(updateRecord(`meetings/${meeting.id}`, { status: 'completed' }));
-      }
-    });
-
-    // Execute all updates (non-blocking)
-    if (updates.length > 0) {
-      Promise.allSettled(updates).then(() => {
-        // Status updates triggered - will reflect in UI on next render
-      });
-    }
-  }, [allMeetings]);
 
   // Mark all user meetings as viewed when they visit the screen
   useEffect(() => {
@@ -115,8 +196,8 @@ const InteractionsScreen: React.FC<Props> = ({ navigation, route }) => {
   const numColumns = isWideWeb && width > breakpoints.xl ? 3 : isWideWeb ? 2 : 1;
 
   const renderMeeting = ({ item }: { item: Meeting }) => {
-    const effectiveStatus = localStatuses[item.id] ?? item.status;
-    const config = STATUS_CONFIG[effectiveStatus];
+    const effectiveStatus = localStatuses[item.id] ?? item.status ?? 'pending';
+    const config = STATUS_CONFIG[effectiveStatus] || { label: effectiveStatus || 'Pending', color: '#F59E0B', icon: 'hourglass-outline' as const };
     const isOutgoing = item.requesterId === currentUser?.uid;
     const otherPerson = isOutgoing ? item.requesteeName : item.requesterName;
     const interactionType = isOutgoing ? 'sent' : 'received';
@@ -168,13 +249,7 @@ const InteractionsScreen: React.FC<Props> = ({ navigation, route }) => {
         ].filter(Boolean).join('\n');
       }
 
-      try {
-        const shareUrl = shareToWhatsApp(shareMessage);
-        await Linking.openURL(shareUrl);
-      } catch (shareErr) {
-        console.error('Failed to open WhatsApp for interaction share', shareErr);
-        Alert.alert(t('common.error', 'Error'), t('interactions.whatsappOpenFailed', 'Unable to open WhatsApp right now.'));
-      }
+      await openWhatsAppShare(shareMessage);
     };
 
     return (
@@ -257,12 +332,31 @@ const InteractionsScreen: React.FC<Props> = ({ navigation, route }) => {
                 </View>
               )}
 
-              <TouchableOpacity style={[styles.actionButton, styles.shareButton]} onPress={handleShare}>
+              <TouchableOpacity
+                style={[styles.actionButton, styles.shareButton]}
+                onPress={() => {
+                  setSelectedMeetingForShare(item);
+                  setSelectedTemplateId(effectiveStatus === 'completed' ? 'b2b_followup' : 'b2b_invitation');
+                }}
+              >
                 <Ionicons name="logo-whatsapp" size={18} color="#25D366" />
                 <Text style={[styles.actionButtonText, { color: '#25D366', fontWeight: '600' }]}>Share on WhatsApp</Text>
               </TouchableOpacity>
             </View>
-          ) : null}
+          ) : (
+            <View style={{ marginTop: spacing.md }}>
+              <TouchableOpacity
+                style={[styles.actionButton, styles.shareButton]}
+                onPress={() => {
+                  setSelectedMeetingForShare(item);
+                  setSelectedTemplateId('b2b_followup');
+                }}
+              >
+                <Ionicons name="logo-whatsapp" size={18} color="#25D366" />
+                <Text style={[styles.actionButtonText, { color: '#25D366', fontWeight: '600' }]}>Share on WhatsApp</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </Card>
       </View>
     );
@@ -310,6 +404,98 @@ const InteractionsScreen: React.FC<Props> = ({ navigation, route }) => {
           }
         />
       )}
+
+      {/* WhatsApp Pre-Templates Modal (Item 23) */}
+      <Modal
+        visible={!!selectedMeetingForShare}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedMeetingForShare(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="logo-whatsapp" size={24} color="#25D366" />
+                <Text style={styles.modalTitle}>Share B2B Pre-Template</Text>
+              </View>
+              <TouchableOpacity onPress={() => setSelectedMeetingForShare(null)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Ionicons name="close" size={24} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 450 }}>
+              <Text style={styles.templateSelectLabel}>Select Pre-formatted WhatsApp Template:</Text>
+
+              <View style={styles.templatesContainer}>
+                {B2B_TEMPLATES.map((tmpl) => {
+                  const isSelected = selectedTemplateId === tmpl.id;
+                  return (
+                    <TouchableOpacity
+                      key={tmpl.id}
+                      style={[styles.templateCard, isSelected && styles.templateCardActive]}
+                      onPress={() => setSelectedTemplateId(tmpl.id)}
+                      activeOpacity={0.8}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Ionicons
+                          name={tmpl.icon}
+                          size={18}
+                          color={isSelected ? colors.primary : colors.textSecondary}
+                        />
+                        <Text style={[styles.templateCardTitle, isSelected && styles.templateCardTitleActive]}>
+                          {tmpl.title}
+                        </Text>
+                      </View>
+                      <Text style={styles.templateCardDesc}>{tmpl.description}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Live Preview */}
+              {selectedMeetingForShare && (
+                <View style={styles.previewBox}>
+                  <Text style={styles.previewLabel}>Message Preview:</Text>
+                  <Text style={styles.previewText}>
+                    {B2B_TEMPLATES.find((t) => t.id === selectedTemplateId)?.getMessage(
+                      selectedMeetingForShare,
+                      currentUser,
+                      getChapterName(currentUser?.chapterId ?? null, chapters),
+                    )}
+                  </Text>
+                </View>
+              )}
+            </ScrollView>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setSelectedMeetingForShare(null)}
+              >
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalShareBtn}
+                onPress={async () => {
+                  if (!selectedMeetingForShare) return;
+                  const tmpl = B2B_TEMPLATES.find((t) => t.id === selectedTemplateId) || B2B_TEMPLATES[0];
+                  const msg = tmpl.getMessage(
+                    selectedMeetingForShare,
+                    currentUser,
+                    getChapterName(currentUser?.chapterId ?? null, chapters),
+                  );
+                  setSelectedMeetingForShare(null);
+                  await openWhatsAppShare(msg);
+                }}
+              >
+                <Ionicons name="logo-whatsapp" size={18} color="#FFFFFF" />
+                <Text style={styles.modalShareText}>Share on WhatsApp</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScreenWrapper>
   );
 };
@@ -496,5 +682,121 @@ const styles = StyleSheet.create({
     paddingTop: spacing.sm,
     borderTopWidth: 1,
     borderTopColor: colors.borderLight,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.lg,
+  },
+  modalContent: {
+    backgroundColor: colors.surface,
+    borderRadius: borderRadius.xl,
+    padding: spacing.xl,
+    width: '100%',
+    maxWidth: 520,
+    ...shadows.lg,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderLight,
+    paddingBottom: spacing.sm,
+  },
+  modalTitle: {
+    ...typography.h3,
+    color: colors.text,
+  },
+  templateSelectLabel: {
+    ...typography.captionMedium,
+    color: colors.textSecondary,
+    marginBottom: spacing.sm,
+  },
+  templatesContainer: {
+    gap: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  templateCard: {
+    padding: spacing.md,
+    borderRadius: borderRadius.md,
+    borderWidth: 1.5,
+    borderColor: colors.borderLight,
+    backgroundColor: '#F8FAFC',
+  },
+  templateCardActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryFaded,
+  },
+  templateCardTitle: {
+    ...typography.bodySmallMedium,
+    color: colors.text,
+  },
+  templateCardTitleActive: {
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  templateCardDesc: {
+    ...typography.caption,
+    color: colors.textTertiary,
+    marginTop: 2,
+    marginLeft: 26,
+  },
+  previewBox: {
+    backgroundColor: '#DCF8C6' + '40',
+    borderWidth: 1,
+    borderColor: '#25D366' + '40',
+    borderRadius: borderRadius.md,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  previewLabel: {
+    ...typography.captionSmall,
+    color: '#128C7E',
+    fontWeight: '700',
+    marginBottom: spacing.xs,
+    textTransform: 'uppercase',
+  },
+  previewText: {
+    ...typography.caption,
+    color: colors.text,
+    lineHeight: 18,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: spacing.md,
+    marginTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+    paddingTop: spacing.md,
+  },
+  modalCancelBtn: {
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    borderRadius: borderRadius.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalCancelText: {
+    ...typography.bodySmallMedium,
+    color: colors.textSecondary,
+  },
+  modalShareBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    backgroundColor: '#25D366',
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.xl,
+    borderRadius: borderRadius.md,
+  },
+  modalShareText: {
+    ...typography.bodySmallMedium,
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
 });

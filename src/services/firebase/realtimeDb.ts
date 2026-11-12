@@ -1,4 +1,4 @@
-import { get, onValue, push, ref, set, update } from 'firebase/database';
+import { get, onValue, push, ref, set, update, query, orderByChild, equalTo, limitToLast } from 'firebase/database';
 import { rtdb } from '../../../firebase.config';
 import type { BusinessConfig } from '../../types';
 
@@ -114,6 +114,14 @@ export async function setRecord(path: string, value: unknown): Promise<void> {
   await set(ref(rtdb, path), value);
 }
 
+export async function createRecord(path: string, value: unknown): Promise<void> {
+  await set(ref(rtdb, path), value);
+}
+
+export async function removeRecord(path: string): Promise<void> {
+  await set(ref(rtdb, path), null);
+}
+
 export async function updateRecord(path: string, value: UnknownRecord): Promise<void> {
   await update(ref(rtdb, path), value);
 }
@@ -122,4 +130,76 @@ export async function createCollectionItem(path: string, value: UnknownRecord): 
   const itemRef = push(ref(rtdb, path));
   await set(itemRef, value);
   return itemRef.key ?? '';
+}
+
+export async function closeAskAndReferrals(askId: string): Promise<void> {
+  // 1. Close the ask
+  await update(ref(rtdb, `asks/${askId}`), { status: 'closed' });
+
+  // 2. Fetch pending referrals for this ask and close/lose them
+  const snap = await get(query(ref(rtdb, 'referrals'), orderByChild('askId'), equalTo(askId)));
+  const referralsObj = snap.val();
+
+  if (referralsObj) {
+    const updates: Record<string, any> = {};
+    Object.keys(referralsObj).forEach((refId) => {
+      const r = referralsObj[refId];
+      // Only close referrals that are pending or contacted. Completed/Lost remain as is.
+      if (r && (r.status === 'pending' || r.status === 'contacted')) {
+        updates[`referrals/${refId}/status`] = 'lost';
+      }
+    });
+    
+    if (Object.keys(updates).length > 0) {
+      await update(ref(rtdb), updates);
+    }
+  }
+}
+
+/**
+ * Subscribe to a collection filtered by a child field value.
+ * Uses RTDB server-side query (orderByChild + equalTo) so only
+ * matching records are downloaded.
+ */
+export function subscribeToQueryByChild<T>(
+  path: string,
+  childKey: string,
+  childValue: string,
+  onData: (items: T[]) => void,
+  idKey: string = 'id',
+  limit: number = 0,
+): () => void {
+  let q = query(ref(rtdb, path), orderByChild(childKey), equalTo(childValue));
+  if (limit > 0) {
+    q = query(ref(rtdb, path), orderByChild(childKey), equalTo(childValue), limitToLast(limit));
+  }
+  return onValue(
+    q,
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData([]);
+        return;
+      }
+      onData(mapSnapshotToArray<T>(snapshot.val(), idKey));
+    },
+    (error) => {
+      console.error(`subscribeToQueryByChild error for ${path}:`, error);
+      onData([]);
+    },
+  );
+}
+
+/**
+ * One-time fetch of a collection filtered by a child field value.
+ */
+export async function fetchQueryByChild<T>(
+  path: string,
+  childKey: string,
+  childValue: string,
+  idKey: string = 'id',
+): Promise<T[]> {
+  const q = query(ref(rtdb, path), orderByChild(childKey), equalTo(childValue));
+  const snapshot = await get(q);
+  if (!snapshot.exists()) return [];
+  return mapSnapshotToArray<T>(snapshot.val(), idKey);
 }

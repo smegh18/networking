@@ -29,7 +29,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useDropdownMaxHeight } from '../../hooks/useKeyboardHeight';
 import { colors, typography, spacing, borderRadius, layout, breakpoints, shadows } from '../../theme';
 import type { DashboardStackParamList, User, Chapter } from '../../types';
-import { normalizeText, normalizeTextLower, openWhatsAppWithMessage, shareToWhatsApp } from '../../utils/helpers';
+import { normalizeText, normalizeTextLower, openWhatsAppWithMessage, shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import { fetchCollection } from '../../services/firebase/realtimeDb';
 import { getChapterName } from '../../utils/chapter';
 import { createAppNotification } from '../../utils/notifications';
@@ -204,8 +204,8 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
             .map(([key, data]) => ({ ...(data as any), uid: key } as User))
             .filter((u) => (
               u.uid !== currentUser?.uid
-              && u.role !== 'admin'
-              && u.role !== 'superadmin'
+              && u.isActive !== false
+              && u.profileComplete !== false
               && normalizeText(u.name).length > 0
             ));
           setMembers(list);
@@ -251,7 +251,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
     );
   }, [members, memberSearch]);
 
-  const todayStr = new Date().toISOString().split('T')[0];
+
 
   const handleSelectMember = (member: User) => {
     setSelectedMember(member);
@@ -381,23 +381,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
         });
 
         // Open WhatsApp automatically with the prepared message.
-        try {
-          const shareUrl = recipientPhone
-            ? openWhatsAppWithMessage(recipientPhone, shareMessage)
-            : shareToWhatsApp(shareMessage);
-
-          if (Platform.OS === 'web') {
-            window.open(shareUrl, '_blank', 'noopener,noreferrer');
-          } else {
-            await Linking.openURL(shareUrl);
-          }
-        } catch (shareErr) {
-          console.error('Failed to open WhatsApp for meeting invite', shareErr);
-          Alert.alert(
-            t('common.error', 'Error'),
-            t('interactions.whatsappOpenFailed', 'Unable to open WhatsApp right now.'),
-          );
-        }
+        await openWhatsAppShare(recipientPhone || '', shareMessage);
 
         setSuccessMemberName(selectedMember!.name);
         setShowSuccess(true);
@@ -511,7 +495,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
             <View style={styles.webDateTimeRow}>
               <View style={styles.webDateTimeCol}>
                 <Section title={t('meetings.date')}>
-                  <DatePickerField value={selectedDate} onChange={(v) => { setSelectedDate(v); if (errors.date) setErrors((p) => ({ ...p, date: undefined })); }} min={todayStr} hasError={!!errors.date} />
+                  <DatePickerField value={selectedDate} onChange={(v) => { setSelectedDate(v); if (errors.date) setErrors((p) => ({ ...p, date: undefined })); }} hasError={!!errors.date} />
                   {errors.date ? <Text style={styles.errorText}>{errors.date}</Text> : null}
                 </Section>
               </View>
@@ -525,7 +509,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
           ) : (
             <>
               <Section title={t('meetings.date')}>
-                <DatePickerField value={selectedDate} onChange={(v) => { setSelectedDate(v); if (errors.date) setErrors((p) => ({ ...p, date: undefined })); }} min={todayStr} hasError={!!errors.date} />
+                <DatePickerField value={selectedDate} onChange={(v) => { setSelectedDate(v); if (errors.date) setErrors((p) => ({ ...p, date: undefined })); }} hasError={!!errors.date} />
                 {errors.date ? <Text style={styles.errorText}>{errors.date}</Text> : null}
               </Section>
               <Section title={t('meetings.time')}>
@@ -574,7 +558,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
           if (isGiveReferralMode) {
             navigation.replace('ReferralStatus');
           } else {
-            navigation.replace('Interactions');
+            navigation.replace('Interactions', {});
           }
         }}
       />

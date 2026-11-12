@@ -23,7 +23,9 @@
     "error": "કંઈક ખોટું થયું",
     "success": "સફળ",
     "viewAll": "બધા જુઓ",
-    "seeMore": "વધુ જુઓ"
+    "seeMore": "વધુ જુઓ",
+    "showMore": "વધુ જુઓ",
+    "showLess": "ઓછું જુઓ"
   },
   "auth": {
     "welcome": "Brahmin Connect માં આપનું સ્વાગત છે",
@@ -201,7 +203,10 @@
     "manage": "વ્યવસ્થાપિત કરો",
     "servicesOffered": "પ્રદાન કરેલી સેવાઓ",
     "businessAddress": "વ્યવસાયનું સરનામું",
-    "openInMaps": "ગૂગલ મેપ્સમાં ખોલો"
+    "openInMaps": "ગૂગલ મેપ્સમાં ખોલો",
+    "business": "વ્યવસાય",
+    "businessGiven": "આપેલ વ્યવસાય",
+    "businessReceived": "પ્રાપ્ત વ્યવસાય"
   },
   "editProfile": {
     "title": "પ્રોફાઇલ સંપાદિત કરો",
@@ -259,7 +264,22 @@
     "preferences": "પસંદગીઓ",
     "logout": "લૉગઆઉટ",
     "logoutTitle": "લૉગઆઉટ",
-    "logoutMessage": "શું તમે ખરેખર લૉગઆઉટ કરવા માંગો છો?"
+    "logoutMessage": "શું તમે ખરેખર લૉગઆઉટ કરવા માંગો છો?",
+    "updates": "એપ અપડેટ્સ",
+    "checkForUpdates": "અપડેટ તપાસો",
+    "checkingForUpdates": "અપડેટ તપાસી રહ્યું છે...",
+    "downloadingUpdate": "અપડેટ ડાઉનલોડ થઈ રહ્યું છે...",
+    "updateAvailable": "અપડેટ ઇન્સ્ટોલ માટે તૈયાર છે",
+    "updateAvailableMessage": "નવું અપડેટ ડાઉનલોડ થઈ ગયું છે. નવી સુવિધાઓ લાગુ કરવા માટે એપને હમણાં રીસ્ટાર્ટ કરો.",
+    "upToDate": "એપ અપ-ટૂ-ડેટ છે",
+    "upToDateMessage": "તમે પહેલેથી જ બ્રાહ્મણ કનેક્ટનું નવીનતમ સંસ્કરણ વાપરી રહ્યા છો.",
+    "updateError": "આ સમયે અપડેટ તપાસવામાં અસમર્થ. કૃપા કરીને થોડીવાર પછી ફરી પ્રયાસ કરો.",
+    "restartNow": "હમણાં રીસ્ટાર્ટ કરો",
+    "later": "પછીથી (આગલા પ્રારંભ પર)",
+    "devModeTitle": "ડેવલપમેન્ટ મોડ",
+    "devModeMessage": "ઓવર-ધ-એર (OTA) અપડેટ્સ પ્રોડક્શન બિલ્ડ્સમાં સક્રિય છે. ડેવલપમેન્ટ મોડમાં ફેરફારો મેટ્રો દ્વારા લાઇવ-રીલોડ થાય છે.",
+    "webNotSupported": "ઓવર-ધ-એર અપડેટ્સ માત્ર મોબાઇલ એપ પર લાગુ થાય છે.",
+    "channel": "ચેનલ"
   },
   "events": {
     "title": "કાર્યક્રમો",
@@ -354,6 +374,13 @@
     "given": "આપેલ",
     "received": "મળેલ",
     "giveReferral": "રેફરલ આપો",
+    "giveDirectReferral": "ડાયરેક્ટ રેફરલ આપો",
+    "referenceName": "રેફરન્સ નામ",
+    "referenceNamePlaceholder": "રેફરન્સ નામ દાખલ કરો",
+    "referenceMobileNumber": "રેફરન્સ મોબાઈલ નંબર",
+    "referenceMobilePlaceholder": "રેફરન્સ મોબાઈલ નંબર દાખલ કરો",
+    "memberBeingReferred": "રેફર કરવામાં આવતા સભ્ય",
+    "searchMemberToRefer": "સભ્ય શોધો...",
     "businessDesc": "વ્યવસાય વર્ણન",
     "contactName": "સંપર્ક નામ",
     "contactPhone": "સંપર્ક ફોન",

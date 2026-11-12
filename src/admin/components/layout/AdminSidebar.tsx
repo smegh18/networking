@@ -40,8 +40,9 @@ const NAV_SECTIONS: NavSection[] = [
       { key: 'AdminReferrals', label: 'Referrals', icon: 'git-network-outline', iconActive: 'git-network' },
       { key: 'AdminTransactions', label: 'Business Transactions', icon: 'cash-outline', iconActive: 'cash' },
       { key: 'AdminAds', label: 'Ads / Banners', icon: 'megaphone-outline', iconActive: 'megaphone' },
+      { key: 'AdminGame', label: 'Tournament Game', icon: 'trophy-outline', iconActive: 'trophy' },
       { key: 'AdminAsks', label: 'Ask Board', icon: 'help-circle-outline', iconActive: 'help-circle' },
-      { key: 'AdminBusinessConfig', label: 'Business Config', icon: 'options-outline', iconActive: 'options' },
+      { key: 'AdminBusinessConfig', label: 'Business Categories', icon: 'options-outline', iconActive: 'options' },
       { key: 'AdminCategoryRequests', label: 'Category Requests', icon: 'list-outline', iconActive: 'list' },
     ],
   },
@@ -49,6 +50,12 @@ const NAV_SECTIONS: NavSection[] = [
     title: 'COMMUNICATION',
     items: [
       { key: 'AdminNotifications', label: 'Notifications', icon: 'notifications-outline', iconActive: 'notifications' },
+    ],
+  },
+  {
+    title: 'MEDIA',
+    items: [
+      { key: 'AdminCreateMedia', label: 'Create Media', icon: 'image-outline', iconActive: 'image' },
     ],
   },
 ];

@@ -26,7 +26,9 @@ export const AdminUserBusinessActivity: React.FC<Props> = ({
   const [endDate, setEndDate] = useState("");
 
   const filteredEntries = useMemo(() => {
-    let result = businessEntries;
+    let result = businessEntries.filter(
+      (b) => b.givenById === user.uid || b.givenToId === user.uid
+    );
 
     // Filter by date range
     if (startDate) {

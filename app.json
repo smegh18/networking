@@ -2,12 +2,21 @@
   "expo": {
     "name": "Brahmin Connect",
     "slug": "NetConnect",
-    "version": "0.9",
+    "version": "0.16",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "scheme": "bbcn",
+    "updates": {
+      "url": "https://u.expo.dev/0ff668e1-dc70-4bd0-8945-afa982a1fd08",
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "splash": {
       "image": "./assets/logo.png",
       "resizeMode": "contain",
@@ -25,7 +34,7 @@
       }
     },
     "android": {
-      "versionCode": 13,
+      "versionCode": 21,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
@@ -62,7 +71,9 @@
           },
           "android": {
             "softwareKeyboardLayoutMode": "resize",
-            "enablePngCrunchInReleaseMode": false
+            "enablePngCrunchInReleaseMode": false,
+            "enableProguardInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true
           }
         }
       ],
@@ -101,14 +112,16 @@
         }
       ],
       "@react-native-community/datetimepicker",
-      "./plugins/withAdiRegistration"
+      "./plugins/withAdiRegistration",
+      "expo-font",
+      "expo-updates"
     ],
     "extra": {
       "googlePlacesApiKey": "AIzaSyBW17GibxjFB5Vv9OyvX69suaDtF2X67ic",
       "eas": {
-        "projectId": "fb43b211-a69e-4c62-ab93-f2406b71c6db"
+        "projectId": "0ff668e1-dc70-4bd0-8945-afa982a1fd08"
       }
     },
-    "owner": "sdrt"
+    "owner": "foxfirecharm"
   }
 }

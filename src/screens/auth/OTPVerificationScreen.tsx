@@ -138,12 +138,12 @@ const OTPVerificationScreen: React.FC<OTPVerificationScreenProps> = ({
 
     try {
       const normalizedEmail = email.trim().toLowerCase();
-      await verifyEmailOtpAndSignIn(normalizedEmail, otpString);
+      const authUser = await verifyEmailOtpAndSignIn(normalizedEmail, otpString);
 
       // Check if user exists in RTDB (profile created during registration)
       let isExisting = false;
       try {
-        const uid = getCurrentUser()?.uid;
+        const uid = authUser?.uid || getCurrentUser()?.uid;
         if (uid) {
           const snap = await get(ref(rtdb, `users/${uid}`));
           if (snap.exists()) {
@@ -182,7 +182,7 @@ const OTPVerificationScreen: React.FC<OTPVerificationScreenProps> = ({
         setNewUser(false);
         navigation.reset({
           index: 0,
-          routes: [{ name: 'BiometricSetup' }],
+          routes: [{ name: 'LanguageSelect' }],
         });
       }
     } catch {

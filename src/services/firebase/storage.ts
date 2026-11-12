@@ -139,6 +139,24 @@ export async function uploadBusinessPhoto(
 }
 
 /**
+ * Upload a business document (e.g. GST Certificate) for a user.
+ *
+ * Storage path: `profiles/{userId}/document_{index}.jpg`
+ *
+ * @param index  The document index (0-based)
+ * @returns      The publicly accessible download URL.
+ */
+export async function uploadBusinessDocument(
+  userId: string,
+  uri: string,
+  index: number,
+  extension: string = 'jpg'
+): Promise<string> {
+  const path = `profiles/${userId}/document_${index}.${extension}`;
+  return uploadFile(path, uri);
+}
+
+/**
  * Upload an image for an event.
  *
  * Storage path: `events/{eventId}/cover.jpg`

@@ -21,12 +21,18 @@ const verifyEmailOtpAndAttachCallable = httpsCallable<{ email: string; code: str
 );
 const checkIdentifiersCallable = httpsCallable<
   { email?: string; phone?: string; excludeUid?: string },
-  { emailInUse: boolean; phoneInUse: boolean; emailUid?: string; phoneUid?: string }
+  { emailInUse: boolean; phoneInUse: boolean; emailUid?: string; phoneUid?: string; hasPinSetup?: boolean }
 >(functions, 'checkIdentifiers');
 const syncMyAccountCallable = httpsCallable<void, { ok: boolean; createdProfile?: boolean; updatedAuth?: boolean }>(
   functions,
   'syncMyAccount',
 );
+const deleteIncompleteRegistrationCallable = httpsCallable<void, { success: boolean }>(
+  functions,
+  'deleteIncompleteRegistration'
+);
+const setPinCallable = httpsCallable<{ pin: string }, { success: boolean }>(functions, 'setPin');
+const loginWithPinCallable = httpsCallable<{ phone: string; pin: string }, { customToken: string }>(functions, 'loginWithPin');
 
 /**
  * Send a 6-digit OTP to the user's email (via Cloud Function).
@@ -79,8 +85,8 @@ export async function verifyEmailOtpAndAttach(email: string, code: string): Prom
   }
 
   try {
-    const { data } = await verifyEmailOtpAndAttachCallable({ email: normalized, code: codeDigits, idToken });
-    return (data as { email: string }).email;
+    await verifyEmailOtpAndAttachCallable({ email: normalized, code: codeDigits, idToken });
+    return normalized;
   } catch (err: unknown) {
     const rawCode = err && typeof (err as { code?: string }).code === 'string' ? (err as { code: string }).code : '';
     const message = err && typeof (err as { message?: string }).message === 'string'
@@ -101,10 +107,10 @@ export async function checkIdentifiersAvailability(args: {
   email?: string;
   phone?: string;
   excludeUid?: string;
-}): Promise<{ emailInUse: boolean; phoneInUse: boolean; emailUid?: string; phoneUid?: string }> {
+}): Promise<{ emailInUse: boolean; phoneInUse: boolean; emailUid?: string; phoneUid?: string; hasPinSetup?: boolean }> {
   try {
     const { data } = await checkIdentifiersCallable(args);
-    return data as { emailInUse: boolean; phoneInUse: boolean; emailUid?: string; phoneUid?: string };
+    return data as { emailInUse: boolean; phoneInUse: boolean; emailUid?: string; phoneUid?: string; hasPinSetup?: boolean };
   } catch (err: unknown) {
     const code = err && typeof (err as { code?: string }).code === 'string' ? (err as { code: string }).code : '';
     const msg = err && typeof (err as { message?: string }).message === 'string' ? (err as { message: string }).message : 'Request failed';
@@ -119,6 +125,39 @@ export async function syncMyAccount(): Promise<void> {
     // Non-fatal; auth/profile sync can be retried later.
   }
 }
+
+export async function setPin(pin: string): Promise<boolean> {
+  const result = await setPinCallable({ pin });
+  return result.data.success;
+}
+
+export async function loginWithPin(phone: string, pin: string): Promise<void> {
+  const normalizedPhone = phone.replace(/\D/g, '');
+  const phoneE164 = normalizedPhone.length === 10 ? `+91${normalizedPhone}` : normalizedPhone;
+  
+  const result = await loginWithPinCallable({ phone: phoneE164, pin });
+  const { customToken } = result.data;
+  if (!customToken) {
+    throw new Error('Failed to generate authentication token.');
+  }
+  await signInWithCustomToken(auth, customToken);
+}
+
+/**
+ * Restart registration: Deletes incomplete user record from RTDB/Auth and signs out.
+ */
+export async function restartRegistration(): Promise<void> {
+  try {
+    await deleteIncompleteRegistrationCallable();
+    await signOut();
+  } catch (err: unknown) {
+    const msg = err && typeof (err as { message?: string }).message === 'string' 
+      ? (err as { message: string }).message 
+      : 'Failed to restart registration';
+    throw new Error(msg);
+  }
+}
+
 
 /**
  * Retrieve the email that was stored when sendOTPEmail was called.

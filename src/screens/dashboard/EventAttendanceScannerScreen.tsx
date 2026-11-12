@@ -196,7 +196,7 @@ const EventAttendanceScannerScreen: React.FC<Props> = ({ navigation, route }) =>
       <View style={styles.container}>
         <View style={styles.cameraFrame}>
           <CameraView
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
             facing="back"
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
             onBarcodeScanned={scanState === 'idle' ? handleBarcodeScanned : undefined}
@@ -262,7 +262,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.text,
   },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(15, 23, 42, 0.28)',

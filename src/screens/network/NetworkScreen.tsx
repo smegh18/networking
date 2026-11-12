@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import React, { useMemo, useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableWithoutFeedback, Keyboard, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { ScreenWrapper } from '../../components/layout/ScreenWrapper';
@@ -13,8 +13,12 @@ import { colors, typography, spacing, layout } from '../../theme';
 import type { NetworkStackParamList, User, Chapter } from '../../types';
 import { getUserChapterId } from '../../utils/chapter';
 import { normalizeStringArray, normalizeText, normalizeTextLower } from '../../utils/helpers';
+import { fetchPinCodeInfo } from '../../services/googlePlaces';
 
 type Props = StackScreenProps<NetworkStackParamList, 'Network'>;
+
+// Module-level cache to prevent refetching across re-renders/remounts
+const pincodeAreasCache: Record<string, string[]> = {};
 
 const NetworkScreen: React.FC<Props> = ({ navigation }) => {
   const { t } = useTranslation();
@@ -28,10 +32,48 @@ const NetworkScreen: React.FC<Props> = ({ navigation }) => {
   const [selectedLocation, setSelectedLocation] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
 
-  const locations = useMemo(
-    () => Array.from(new Set(users.map((user) => normalizeText(user.location?.city)).filter(Boolean))),
-    [users],
-  );
+  const [resolvedAreas, setResolvedAreas] = useState<string[]>([]);
+  const [areaToPincode, setAreaToPincode] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let isMounted = true;
+    const fetchAreas = async () => {
+      const uniquePincodes = Array.from(new Set(users.map((user) => user.location?.pinCode).filter(Boolean))) as string[];
+      if (uniquePincodes.length === 0) return;
+
+      const newAreas = new Set<string>();
+      const newMap: Record<string, string> = {};
+
+      await Promise.all(
+        uniquePincodes.map(async (pin) => {
+          if (!pincodeAreasCache[pin]) {
+            const info = await fetchPinCodeInfo(pin);
+            if (info && info.areas) {
+              pincodeAreasCache[pin] = info.areas.map(a => `${a}, ${info.city}`);
+            } else {
+              pincodeAreasCache[pin] = []; // cache empty to avoid refetching failures endlessly
+            }
+          }
+          const areas = pincodeAreasCache[pin];
+          areas.forEach((area) => {
+            const normArea = normalizeText(area);
+            if (normArea) {
+              newAreas.add(normArea);
+              newMap[normArea] = pin;
+            }
+          });
+        })
+      );
+
+      if (isMounted) {
+        setResolvedAreas(Array.from(newAreas).sort());
+        setAreaToPincode(newMap);
+      }
+    };
+
+    fetchAreas();
+    return () => { isMounted = false; };
+  }, [users]);
 
   const filteredMembers = useMemo(() => {
     const q = normalizeTextLower(searchQuery);
@@ -48,64 +90,88 @@ const NetworkScreen: React.FC<Props> = ({ navigation }) => {
         );
       })
       .filter((user) => (!selectedChapter || getUserChapterId(user.chapterId) === selectedChapter))
-      .filter((user) => (!selectedLocation || normalizeText(user.location?.city) === selectedLocation))
+      .filter((user) => {
+        if (!selectedLocation) return true;
+        const mappedPin = areaToPincode[selectedLocation];
+        if (mappedPin) {
+          return user.location?.pinCode === mappedPin;
+        }
+        return normalizeText(user.location?.city) === selectedLocation || normalizeText(user.location?.area) === selectedLocation;
+      })
       .filter((user) => (!selectedCategory || normalizeText(user.businessCategory) === selectedCategory));
-  }, [currentUser?.uid, searchQuery, selectedCategory, selectedChapter, selectedLocation, users]);
+  }, [currentUser?.uid, searchQuery, selectedCategory, selectedChapter, selectedLocation, users, areaToPincode]);
+
+  const handleBackgroundPress = (e?: any) => {
+    if (Platform.OS === 'web') {
+        const target = e?.nativeEvent?.target || e?.target;
+        if (target && typeof target.tagName === 'string') {
+            const tag = target.tagName.toUpperCase();
+            if (tag === 'INPUT' || tag === 'TEXTAREA') {
+                return;
+            }
+        }
+    }
+    Keyboard.dismiss();
+  };
 
   return (
-    <ScreenWrapper scrollable={false} padded={false}>
-      <View style={styles.searchContainer}>
-        <SearchBar
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          placeholder={t('network.searchPlaceholder')}
-          showFilter
-          onFilterPress={() => navigation.navigate('Filter')}
-        />
-      </View>
+    <TouchableWithoutFeedback onPress={handleBackgroundPress} accessible={false}>
+      <View style={{ flex: 1 }}>
+        <ScreenWrapper scrollable={false} padded={false}>
+          <View style={styles.searchContainer}>
+            <SearchBar
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder={t('network.searchPlaceholder')}
+              showFilter
+              onFilterPress={() => navigation.navigate('Filter')}
+            />
+          </View>
 
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View style={styles.filterBarWrap}>
-          <FilterBar
-            chapters={chapters
-              .map((ch) => ({ id: ch.id, name: normalizeText(ch.name) }))
-              .filter((ch) => !!ch.id && !!ch.name)}
-            selectedChapter={selectedChapter}
-            onChapterSelect={setSelectedChapter}
-            locations={locations}
-            selectedLocation={selectedLocation}
-            onLocationSelect={setSelectedLocation}
-            categories={normalizeStringArray(businessConfig.businessCategories)}
-            selectedCategory={selectedCategory}
-            onCategorySelect={setSelectedCategory}
-          />
-        </View>
-        <Text style={styles.resultText}>
-          {filteredMembers.length} {t('network.members', 'Members')}
-        </Text>
-        {filteredMembers.length === 0 ? (
-          <EmptyState
-            icon="people-outline"
-            title={t('network.noMembers')}
-            message={t('network.noMembersMessage')}
-          />
-        ) : (
-          filteredMembers.map((member) => (
-            <View key={member.uid} style={styles.cardContainer}>
-              <BusinessCard
-                user={member}
-                onPress={() => navigation.navigate('BusinessProfile', { userId: member.uid })}
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.filterBarWrap}>
+              <FilterBar
+                chapters={chapters
+                  .map((ch) => ({ id: ch.id, name: normalizeText(ch.name) }))
+                  .filter((ch) => !!ch.id && !!ch.name)}
+                selectedChapter={selectedChapter}
+                onChapterSelect={setSelectedChapter}
+                locations={resolvedAreas}
+                selectedLocation={selectedLocation}
+                onLocationSelect={setSelectedLocation}
+                categories={normalizeStringArray(businessConfig.businessCategories)}
+                selectedCategory={selectedCategory}
+                onCategorySelect={setSelectedCategory}
               />
             </View>
-          ))
-        )}
-      </ScrollView>
-    </ScreenWrapper>
+            <Text style={styles.resultText}>
+              {filteredMembers.length} {t('network.members', 'Members')}
+            </Text>
+            {filteredMembers.length === 0 ? (
+              <EmptyState
+                icon="people-outline"
+                title={t('network.noMembers')}
+                message={t('network.noMembersMessage')}
+              />
+            ) : (
+              filteredMembers.map((member) => (
+                <View key={member.uid} style={styles.cardContainer}>
+                  <BusinessCard
+                    user={member}
+                    onPress={() => navigation.navigate('BusinessProfile', { userId: member.uid })}
+                  />
+                </View>
+              ))
+            )}
+          </ScrollView>
+        </ScreenWrapper>
+      </View>
+    </TouchableWithoutFeedback>
   );
 };
 

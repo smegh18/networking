@@ -76,8 +76,8 @@ export async function saveToContacts(user: User): Promise<string | null> {
   const lastName = nameParts.slice(1).join(' ') || '';
 
   // Build the contact object
-  const contact: Contacts.Contact = {
-    contactType: Contacts.ContactTypes.Person,
+  const contact: any = {
+    contactType: Contacts.ContactTypes?.Person ?? 'person',
     firstName,
     lastName,
     name: user.name,
@@ -104,7 +104,7 @@ export async function saveToContacts(user: User): Promise<string | null> {
   };
 
   try {
-    const contactId = await Contacts.addContactAsync(contact);
+    const contactId = await Contacts.addContactAsync(contact as any);
     return contactId;
   } catch (error) {
     console.error('Failed to save contact:', error);

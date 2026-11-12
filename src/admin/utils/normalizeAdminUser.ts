@@ -28,9 +28,10 @@ export function normalizeAdminUserProfile(
     businessName: source?.businessName ?? '',
     businessDescription: source?.businessDescription ?? '',
     businessCategory: source?.businessCategory ?? '',
+    category: source?.category ?? (Array.isArray(source?.services) && source.services.length > 0 ? source.services[0] : ''),
     businessTags: Array.isArray(source?.businessTags) ? source.businessTags : [],
     businessPhotos: Array.isArray(source?.businessPhotos) ? source.businessPhotos : [],
-    services: Array.isArray(source?.services) ? source.services : [],
+    services: Array.isArray(source?.services) && source.services.length > 0 ? [source.services[0]] : [],
     businessAddress: source?.businessAddress ?? '',
     businessArea: source?.businessArea ?? '',
     socialLinks: {

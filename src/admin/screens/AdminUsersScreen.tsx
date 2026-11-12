@@ -9,11 +9,13 @@ import {
 } from "react-native";
 import { StackScreenProps } from "@react-navigation/stack";
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
 
 import { AdminLayout } from "../components/layout/AdminLayout";
 import { AdminDataTable } from "../components/ui/AdminDataTable";
 import { AdminTabFilter } from "../components/ui/AdminTabFilter";
 import { AdminStatusBadge } from "../components/ui/AdminStatusBadge";
+import { AdminKPICard } from "../components/ui/AdminKPICard";
 import { AdminModal } from "../components/ui/AdminModal";
 import { AdminBreadcrumb } from "../components/ui/AdminBreadcrumb";
 import { SearchBar } from "../../components/ui/SearchBar";
@@ -43,9 +45,10 @@ import { normalizeTextLower } from "../../utils/helpers";
 import { normalizeAdminUserProfile } from "../utils/normalizeAdminUser";
 import { getChapterName } from "../../utils/chapter";
 import { useAdminAuth } from "../hooks/useAdminAuth";
-import { filterUsersByAdminScope } from "../utils/adminRBAC";
+import { filterUsersByAdminScope, canAdminDelete } from "../utils/adminRBAC";
 import { AdminUserBusinessActivity } from "../components/ui/AdminUserBusinessActivity";
 import { AdminUserMemberActivity } from "../components/ui/AdminUserMemberActivity";
+import AdminDropdownField from "../components/ui/AdminDropdownField";
 
 type Props = StackScreenProps<AdminStackParamList, "AdminUsers">;
 
@@ -63,6 +66,9 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
   const { user: adminUser, isGlobalAdmin } = useAdminAuth();
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("all");
+  const [selectedCategory, setSelectedCategory] = useState("");
+  const [selectedCity, setSelectedCity] = useState("");
+  const [selectedChapter, setSelectedChapter] = useState("");
   const [deleteModal, setDeleteModal] = useState<User | null>(null);
 
   const [detailTab, setDetailTab] = useState<"profile" | "business" | "activity">("profile");
@@ -82,8 +88,13 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
   const users = useMemo(
     () =>
       filterUsersByAdminScope(liveUsers, adminUser, isGlobalAdmin)
+        .filter((user) => (user as any).profileComplete === true)
         .map((user) => normalizeAdminUserProfile(user.uid, user))
-        .sort((a, b) => (a.name || "").localeCompare(b.name || "")),
+        .sort((a, b) => {
+          const timeA = new Date(a.createdAt || 0).getTime();
+          const timeB = new Date(b.createdAt || 0).getTime();
+          return timeB - timeA;
+        }),
     [liveUsers, adminUser, isGlobalAdmin],
   );
   const loading = usersLoading || chaptersLoading || businessLoading || referralsLoading;
@@ -190,11 +201,57 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
     return totals;
   }, [tableReferrals]);
 
+  const availableCategories = useMemo(() => {
+    const cats = new Set<string>();
+    users.forEach((u) => {
+      if (u.businessCategory) cats.add(u.businessCategory);
+    });
+    return Array.from(cats).sort().map((c) => ({ key: c, label: c }));
+  }, [users]);
+
+  const availableCities = useMemo(() => {
+    const cities = new Set<string>();
+    chapters.forEach((c) => {
+      if (c.location?.city) cities.add(c.location.city);
+    });
+    return Array.from(cities).sort().map((c) => ({ key: c, label: c }));
+  }, [chapters]);
+
+  const availableChapters = useMemo(() => {
+    const valid = chapters.filter((c) => {
+      if (selectedCity && c.location?.city !== selectedCity) return false;
+      return true;
+    });
+    return valid
+      .sort((a, b) => (a.name || "").localeCompare(b.name || ""))
+      .map((c) => ({ key: c.id, label: c.name || "Unnamed Chapter" }));
+  }, [chapters, selectedCity]);
+
   const filteredUsers = useMemo(() => {
-    let result = users;
+    let result = users.map((u) => ({
+      ...u,
+      referralGiven: referralTotalsByUser[u.uid]?.given || 0,
+      referralReceived: referralTotalsByUser[u.uid]?.received || 0,
+      businessGiven: businessTotalsByUser[u.uid]?.given || 0,
+      businessReceived: businessTotalsByUser[u.uid]?.received || 0,
+    }));
 
     if (activeTab === "active") result = result.filter((u) => u.isActive !== false);
     if (activeTab === "inactive") result = result.filter((u) => u.isActive === false);
+
+    if (selectedCategory) {
+      result = result.filter((u) => u.businessCategory === selectedCategory);
+    }
+
+    if (selectedChapter) {
+      result = result.filter((u) => u.chapterId === selectedChapter);
+    } else if (selectedCity) {
+      const cityChapterIds = new Set<string>();
+      chapters.forEach((c) => {
+        if (c.location?.city === selectedCity) cityChapterIds.add(c.id);
+      });
+      result = result.filter((u) => cityChapterIds.has(u.chapterId));
+    }
 
     if (search.trim()) {
       const q = normalizeTextLower(search);
@@ -210,7 +267,23 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
     }
 
     return result;
-  }, [users, activeTab, search, chapters]);
+  }, [users, activeTab, search, chapters, referralTotalsByUser, businessTotalsByUser, selectedCategory, selectedCity, selectedChapter]);
+
+  const filteredStats = useMemo(() => {
+    let totalBusinessGiven = 0;
+    let totalBusinessReceived = 0;
+    let totalReferralGiven = 0;
+    let totalReferralReceived = 0;
+
+    filteredUsers.forEach((u) => {
+      totalBusinessGiven += u.businessGiven;
+      totalBusinessReceived += u.businessReceived;
+      totalReferralGiven += u.referralGiven;
+      totalReferralReceived += u.referralReceived;
+    });
+
+    return { totalBusinessGiven, totalBusinessReceived, totalReferralGiven, totalReferralReceived };
+  }, [filteredUsers]);
 
   const tabs = useMemo(
     () => [
@@ -237,7 +310,7 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
         width: 240,
         render: (item: User) => (
           <View style={styles.nameCell}>
-            <Text style={styles.name}>{item.name}</Text>
+            <Text style={styles.name} selectable={true}>{item.name}</Text>
             <AdminStatusBadge
               label={item.isActive === false ? "Inactive" : "Active"}
               color={item.isActive === false ? colors.error : colors.success}
@@ -250,19 +323,40 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
         label: "Mobile number",
         width: 170,
         render: (item: User) => (
-          <Text style={styles.cellText} numberOfLines={1}>
-            {item.phone || "—"}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={styles.cellText} numberOfLines={1} selectable={true}>
+              {item.phone || "—"}
+            </Text>
+            {item.phone ? (
+              <TouchableOpacity
+                onPress={(e) => {
+                  e.stopPropagation();
+                  Clipboard.setStringAsync(item.phone);
+                }}
+                style={{ padding: 4 }}
+                activeOpacity={0.6}
+              >
+                <Ionicons name="copy-outline" size={14} color={colors.primary} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
         ),
       },
       {
         key: "businessCategory",
-        label: "Category",
-        width: 190,
+        label: "Business Cluster",
+        width: 210,
         render: (item: User) => (
-          <Text style={styles.cellText} numberOfLines={1}>
-            {item.businessCategory || "—"}
-          </Text>
+          <View>
+            <Text style={styles.cellText} numberOfLines={1}>
+              {item.businessCategory || "—"}
+            </Text>
+            {(item.services?.[0] || item.category) ? (
+              <Text style={{ ...typography.captionSmall, color: colors.textSecondary }} numberOfLines={1}>
+                {item.services?.[0] || item.category}
+              </Text>
+            ) : null}
+          </View>
         ),
       },
       {
@@ -289,9 +383,10 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
         key: "referralGiven",
         label: "Referral given",
         width: 150,
-        render: (item: User) => (
+        sortable: true,
+        render: (item: any) => (
           <Text style={styles.amountText}>
-            {referralTotalsByUser[item.uid]?.given || 0}
+            {item.referralGiven}
           </Text>
         ),
       },
@@ -299,9 +394,10 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
         key: "referralReceived",
         label: "Referral received",
         width: 170,
-        render: (item: User) => (
+        sortable: true,
+        render: (item: any) => (
           <Text style={styles.amountText}>
-            {referralTotalsByUser[item.uid]?.received || 0}
+            {item.referralReceived}
           </Text>
         ),
       },
@@ -309,9 +405,10 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
         key: "businessGiven",
         label: "Business given",
         width: 170,
-        render: (item: User) => (
+        sortable: true,
+        render: (item: any) => (
           <Text style={styles.amountText}>
-            {formatCurrency(businessTotalsByUser[item.uid]?.given || 0)}
+            {formatCurrency(item.businessGiven)}
           </Text>
         ),
       },
@@ -319,9 +416,10 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
         key: "businessReceived",
         label: "Business Received",
         width: 190,
-        render: (item: User) => (
+        sortable: true,
+        render: (item: any) => (
           <Text style={styles.amountText}>
-            {formatCurrency(businessTotalsByUser[item.uid]?.received || 0)}
+            {formatCurrency(item.businessReceived)}
           </Text>
         ),
       },
@@ -354,18 +452,24 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
                 color={item.isActive === false ? colors.success : colors.warning}
               />
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => setDeleteModal(item)}>
-              <Ionicons name="trash-outline" size={18} color={colors.error} />
-            </TouchableOpacity>
+            {canAdminDelete(adminUser, isGlobalAdmin) && (
+              <TouchableOpacity onPress={() => setDeleteModal(item)}>
+                <Ionicons name="trash-outline" size={18} color={colors.error} />
+              </TouchableOpacity>
+            )}
           </View>
         ),
       },
     ],
-    [businessTotalsByUser, referralTotalsByUser, chapters, navigation],
+    [businessTotalsByUser, referralTotalsByUser, chapters, navigation, adminUser, isGlobalAdmin],
   );
 
   const handleDelete = async () => {
     if (!deleteModal) return;
+    if (!canAdminDelete(adminUser, isGlobalAdmin)) {
+      setDeleteModal(null);
+      return;
+    }
     await deleteUserDoc(deleteModal.uid);
     setDeleteModal(null);
     if (selectedUserId === deleteModal.uid) {
@@ -419,13 +523,15 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
           >
             <Ionicons name="create-outline" size={20} color={colors.primary} />
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.adminIconButton, styles.adminIconButtonDanger]}
-            onPress={() => setDeleteModal(selectedUser)}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="trash-outline" size={20} color={colors.error} />
-          </TouchableOpacity>
+          {canAdminDelete(adminUser, isGlobalAdmin) && (
+            <TouchableOpacity
+              style={[styles.adminIconButton, styles.adminIconButtonDanger]}
+              onPress={() => setDeleteModal(selectedUser)}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="trash-outline" size={20} color={colors.error} />
+            </TouchableOpacity>
+          )}
         </View>
       </View>
     );
@@ -559,22 +665,81 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
     >
       {!selectedUserId ? (
         <>
-          <View style={[styles.topBar, isCompact && styles.topBarCompact]}>
-            <View style={styles.searchWrap}>
-              <SearchBar
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search users..."
-              />
+          <View style={styles.kpiRow}>
+            <AdminKPICard
+              title="Business Given"
+              value={formatCurrency(filteredStats.totalBusinessGiven)}
+              icon="arrow-up-circle"
+              iconColor={colors.success}
+              iconBg={colors.success + "15"}
+            />
+            <AdminKPICard
+              title="Business Received"
+              value={formatCurrency(filteredStats.totalBusinessReceived)}
+              icon="arrow-down-circle"
+              iconColor={colors.primary}
+              iconBg={colors.primaryFaded}
+            />
+            <AdminKPICard
+              title="Referrals Given"
+              value={filteredStats.totalReferralGiven}
+              icon="paper-plane"
+              iconColor="#8B5CF6"
+              iconBg="#8B5CF615"
+            />
+            <AdminKPICard
+              title="Referrals Received"
+              value={filteredStats.totalReferralReceived}
+              icon="download"
+              iconColor={colors.accent}
+              iconBg={colors.accent + "15"}
+            />
+          </View>
+
+          <View style={[styles.topBar, isCompact && styles.topBarCompact, { flexDirection: "column", alignItems: "stretch", zIndex: 20 }]}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: ADMIN_LAYOUT.elementGap, flexWrap: "wrap" }}>
+              <View style={styles.searchWrap}>
+                <SearchBar
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search users..."
+                />
+              </View>
+              <TouchableOpacity
+                style={styles.addButton}
+                onPress={() => navigation.navigate("AdminUserForm", {})}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="add" size={20} color="#fff" />
+                <Text style={styles.addText}>Add User</Text>
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              style={styles.addButton}
-              onPress={() => navigation.navigate("AdminUserForm", {})}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="add" size={20} color="#fff" />
-              <Text style={styles.addText}>Add User</Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: "row", gap: spacing.md, marginTop: spacing.md, flexWrap: "wrap", zIndex: 10 }}>
+              <View style={{ flex: 1, minWidth: 150 }}>
+                <AdminDropdownField
+                  value={selectedCategory}
+                  options={[{ key: "", label: "All Business Clusters" }, ...availableCategories]}
+                  onSelect={setSelectedCategory}
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 150 }}>
+                <AdminDropdownField
+                  value={selectedCity}
+                  options={[{ key: "", label: "All Cities" }, ...availableCities]}
+                  onSelect={(val) => {
+                    setSelectedCity(val);
+                    setSelectedChapter("");
+                  }}
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 150 }}>
+                <AdminDropdownField
+                  value={selectedChapter}
+                  options={[{ key: "", label: "All Chapters" }, ...availableChapters]}
+                  onSelect={setSelectedChapter}
+                />
+              </View>
+            </View>
           </View>
 
           <AdminTabFilter tabs={tabs} activeKey={activeTab} onSelect={setActiveTab} />
@@ -607,6 +772,12 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
+  kpiRow: {
+    flexDirection: "row",
+    gap: ADMIN_LAYOUT.elementGap,
+    marginBottom: ADMIN_LAYOUT.sectionGap,
+    flexWrap: "wrap",
+  },
   topBar: {
     flexDirection: "row",
     alignItems: "center",

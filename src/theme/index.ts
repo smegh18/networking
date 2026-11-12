@@ -114,6 +114,11 @@ export const typography = {
     fontWeight: '500' as const,
     lineHeight: 16,
   },
+  captionSmall: {
+    fontSize: 10,
+    fontWeight: '400' as const,
+    lineHeight: 14,
+  },
   button: {
     fontSize: 16,
     fontWeight: '600' as const,

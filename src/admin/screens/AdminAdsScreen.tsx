@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, Image } from 'react-native';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,15 +9,22 @@ import { AdminModal } from '../components/ui/AdminModal';
 import { ADMIN_LAYOUT } from '../constants/layout';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import { getAllAds, deleteAd, toggleAdActive } from '../services/adminFirestore';
+import { useAdminAuth } from '../hooks/useAdminAuth';
+import { canAdminDelete } from '../utils/adminRBAC';
+import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { getAdAudienceLabel, isUniversalAd } from '../../utils/adAudience';
 import type { AdminStackParamList } from '../types/admin';
-import type { Ad } from '../../types';
+import type { Ad, Chapter } from '../../types';
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminAds'>;
 
 const AdminAdsScreen: React.FC<Props> = ({ navigation }) => {
+  const { user: adminUser, isGlobalAdmin } = useAdminAuth();
   const [ads, setAds] = useState<Ad[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleteModal, setDeleteModal] = useState<Ad | null>(null);
+
+  const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
 
   useEffect(() => {
     loadAds();
@@ -46,6 +53,11 @@ const AdminAdsScreen: React.FC<Props> = ({ navigation }) => {
 
   const handleDelete = async () => {
     if (!deleteModal) return;
+    if (!canAdminDelete(adminUser, isGlobalAdmin)) {
+      setDeleteModal(null);
+      Alert.alert('Unauthorized', 'Only super administrators can delete ads.');
+      return;
+    }
     try {
       await deleteAd(deleteModal.id);
       setDeleteModal(null);
@@ -69,12 +81,83 @@ const AdminAdsScreen: React.FC<Props> = ({ navigation }) => {
           </View>
         ),
     },
-    { key: 'title', label: 'Title', sortable: true, width: 300 },
-    { key: 'businessName', label: 'Business', sortable: true, width: 260 },
+    { key: 'title', label: 'Title', sortable: true, width: 220 },
+    { key: 'businessName', label: 'Business', sortable: true, width: 200 },
+    {
+      key: 'targetAudience',
+      label: 'Audience / Chapters',
+      width: 220,
+      render: (item: Ad) => {
+        const isAll = isUniversalAd(item);
+        return (
+          <View style={styles.audienceCell}>
+            <Ionicons
+              name={isAll ? 'globe-outline' : 'business-outline'}
+              size={15}
+              color={isAll ? colors.info : colors.primary}
+            />
+            <Text style={styles.audienceText} numberOfLines={1}>
+              {getAdAudienceLabel(item, chapters)}
+            </Text>
+          </View>
+        );
+      },
+    },
+    {
+      key: 'redirectUrl',
+      label: 'Redirect / Target',
+      width: 200,
+      render: (item: Ad) => {
+        const url = (item.redirectUrl || item.targetUrl || '').trim();
+        if (url) {
+          return (
+            <View style={styles.linkCell}>
+              <Ionicons name="link-outline" size={15} color={colors.primary} />
+              <Text style={styles.linkText} numberOfLines={1}>
+                {url.replace(/^https?:\/\//, '')}
+              </Text>
+            </View>
+          );
+        }
+        if (item.targetType === 'event') {
+          return (
+            <View style={styles.linkCell}>
+              <Ionicons name="calendar-outline" size={15} color={colors.textSecondary} />
+              <Text style={styles.targetText}>Event</Text>
+            </View>
+          );
+        }
+        return (
+          <View style={styles.linkCell}>
+            <Ionicons name="person-outline" size={15} color={colors.textSecondary} />
+            <Text style={styles.targetText}>User Profile</Text>
+          </View>
+        );
+      },
+    },
+    {
+      key: 'placement',
+      label: 'Placement & Type',
+      width: 170,
+      render: (item: Ad) => (
+        <View style={{ gap: 4 }}>
+          <AdminStatusBadge
+            label={item.placement ? item.placement.replace('_', ' ').toUpperCase() : 'HOME CAROUSEL'}
+            color={colors.info}
+          />
+          {item.sponsorType && item.sponsorType !== 'regular' && (
+            <AdminStatusBadge
+              label={item.sponsorType.replace('_', ' ').toUpperCase()}
+              color={colors.warning}
+            />
+          )}
+        </View>
+      ),
+    },
     {
       key: 'active',
       label: 'Status',
-      width: 140,
+      width: 130,
       render: (item: Ad) => (
         <AdminStatusBadge
           label={item.active ? 'Active' : 'Inactive'}
@@ -134,9 +217,11 @@ const AdminAdsScreen: React.FC<Props> = ({ navigation }) => {
             >
               <Ionicons name="create-outline" size={18} color={colors.primary} />
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => setDeleteModal(item)} activeOpacity={0.7}>
-              <Ionicons name="trash-outline" size={18} color={colors.error} />
-            </TouchableOpacity>
+            {canAdminDelete(adminUser, isGlobalAdmin) && (
+              <TouchableOpacity onPress={() => setDeleteModal(item)} activeOpacity={0.7}>
+                <Ionicons name="trash-outline" size={18} color={colors.error} />
+              </TouchableOpacity>
+            )}
           </View>
         )}
       />
@@ -196,6 +281,31 @@ const styles = StyleSheet.create({
   },
   dateText: {
     ...typography.caption,
+    color: colors.textSecondary,
+  },
+  audienceCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  audienceText: {
+    ...typography.bodySmall,
+    color: colors.text,
+    flex: 1,
+  },
+  linkCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  linkText: {
+    ...typography.bodySmall,
+    color: colors.primary,
+    flex: 1,
+    textDecorationLine: 'underline',
+  },
+  targetText: {
+    ...typography.bodySmall,
     color: colors.textSecondary,
   },
   actionRow: {

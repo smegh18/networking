@@ -1,5 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Platform, Alert } from 'react-native';
+import {
+    View,
+    Text,
+    StyleSheet,
+    FlatList,
+    TouchableOpacity,
+    TextInput,
+    Platform,
+    Alert,
+    Modal,
+    ScrollView,
+} from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,12 +20,67 @@ import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
-import { updateRecord } from '../../services/firebase/realtimeDb';
+import { updateRecord, closeAskAndReferrals } from '../../services/firebase/realtimeDb';
 import { colors, typography, spacing, borderRadius, layout, shadows } from '../../theme';
-import type { DashboardStackParamList, Business } from '../../types';
+import { shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
+import type { DashboardStackParamList, Business, User } from '../../types';
 
 type Props = StackScreenProps<DashboardStackParamList, 'BusinessGiven'>;
 type TabKey = 'given' | 'received' | 'pending';
+
+interface WhatsAppTemplate {
+    id: string;
+    title: string;
+    description: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    getMessage: (item: Business, senderName: string) => string;
+}
+
+const BUSINESS_TEMPLATES: WhatsAppTemplate[] = [
+    {
+        id: 'tyfcb',
+        title: 'Thank You Slip (TYFCB)',
+        description: 'Express gratitude for closed business received',
+        icon: 'heart-outline',
+        getMessage: (item, senderName) =>
+            `*Brahmin Business Connect - Thank You For Closed Business (TYFCB)*\n\n` +
+            `Dear *${item.givenByName}*,\n\n` +
+            `Thank you so much for the business of *₹${(item.amount || 0).toLocaleString('en-IN')}*!\n` +
+            `• Chapter: ${item.chapterName || 'BBCN'}\n` +
+            `• Category: ${item.name || 'Business Transaction'}\n` +
+            (item.message ? `• Note: ${item.message}\n` : '') +
+            `• Date: ${formatDate(item.date)}\n\n` +
+            `Really appreciate your trust and look forward to growing our businesses together in BBCN! 🙏\n\n` +
+            `Warm regards,\n*${senderName}*`,
+    },
+    {
+        id: 'given_slip',
+        title: 'Business Given Confirmation',
+        description: 'Official confirmation slip for business passed',
+        icon: 'receipt-outline',
+        getMessage: (item, senderName) =>
+            `*Brahmin Business Connect - Business Slip*\n\n` +
+            `Dear *${item.givenToName}*,\n\n` +
+            `I have recorded a business transaction with you on BBCN of *₹${(item.amount || 0).toLocaleString('en-IN')}*.\n` +
+            `• Chapter: ${item.chapterName || 'BBCN'}\n` +
+            `• Details: ${item.name || 'Business Transaction'}\n` +
+            (item.message ? `• Note: ${item.message}\n` : '') +
+            `• Date: ${formatDate(item.date)}\n\n` +
+            `Thank you for providing top-notch quality and service!\n\n` +
+            `Best regards,\n*${senderName}*`,
+    },
+    {
+        id: 'celebration',
+        title: 'Milestone Celebration Note',
+        description: 'Celebrate successful deal closing with team',
+        icon: 'trophy-outline',
+        getMessage: (item, senderName) =>
+            `🎉 *BBCN Business Success!* 🎉\n\n` +
+            `Celebration of closed business worth *₹${(item.amount || 0).toLocaleString('en-IN')}* between *${item.givenByName}* and *${item.givenToName}* (${item.chapterName || 'BBCN'}).\n\n` +
+            `Together We Grow! 🚀\n` +
+            `- *${senderName}*`,
+    },
+];
 
 function formatDate(dateStr: string): string {
     if (!dateStr) return '-';
@@ -39,6 +105,7 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
     const { t } = useTranslation();
     const currentUser = useAuthStore((s) => s.user);
     const { items: allBusiness, loading } = useRealtimeCollection<Business>('business');
+    const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
 
     const [searchQuery, setSearchQuery] = useState('');
     const [dateFrom, setDateFrom] = useState('');
@@ -46,19 +113,23 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
     const [showFilters, setShowFilters] = useState(false);
     const [activeTab, setActiveTab] = useState<TabKey>('received');
 
+    // WhatsApp share modal state (Requirement 23)
+    const [whatsAppItem, setWhatsAppItem] = useState<Business | null>(null);
+    const [selectedTemplateId, setSelectedTemplateId] = useState<string>('tyfcb');
+
     // Show business entries involving the current user, filtered by tab
     const userBusiness = useMemo(() => {
         if (!currentUser?.uid) return [];
         return allBusiness.filter((b) => {
             if (activeTab === 'given') {
-                return b.givenById === currentUser.uid && (b.status === 'approved' || !b.status);
+                return (b.givenById === currentUser.uid || (b.type === 'referral' && b.referredById === currentUser.uid)) && (b.status === 'approved' || !b.status);
             }
             if (activeTab === 'received') {
                 return b.givenToId === currentUser.uid && b.status !== 'rejected';
             }
             if (activeTab === 'pending') {
-                // Pending approvals are shown to the giver (business received-from person).
-                return b.givenById === currentUser.uid && b.status === 'pending';
+                // Pending approvals are shown to the giver (business received-from person) or referrer.
+                return (b.givenById === currentUser.uid || (b.type === 'referral' && b.referredById === currentUser.uid)) && b.status === 'pending';
             }
             return false;
         });
@@ -76,7 +147,8 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
                     (b.name || '').toLowerCase().includes(q) ||
                     (b.chapterName || '').toLowerCase().includes(q) ||
                     (b.givenToName || '').toLowerCase().includes(q) ||
-                    (b.givenByName || '').toLowerCase().includes(q),
+                    (b.givenByName || '').toLowerCase().includes(q) ||
+                    (b.referredByName || '').toLowerCase().includes(q),
             );
         }
 
@@ -103,12 +175,16 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
             </View>
 
             <View style={styles.actionsRow}>
-                <Button
-                    title="Add Business"
-                    onPress={() => navigation.navigate('AddBusiness')}
-                    icon="add-circle-outline"
-                    size="sm"
-                />
+                {activeTab === 'received' ? (
+                    <Button
+                        title="Add Business"
+                        onPress={() => navigation.navigate('AddBusiness')}
+                        icon="add-circle-outline"
+                        size="sm"
+                    />
+                ) : (
+                    <View />
+                )}
                 <TouchableOpacity
                     style={styles.filterToggle}
                     onPress={() => setShowFilters(!showFilters)}
@@ -175,7 +251,7 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
             <View style={styles.tabContainer}>
                 {(['received', 'given', 'pending'] as TabKey[]).map((tab) => {
                     const count = tab === 'pending'
-                        ? allBusiness.filter((b) => b.givenById === currentUser?.uid && b.status === 'pending').length
+                        ? allBusiness.filter((b) => (b.givenById === currentUser?.uid || (b.type === 'referral' && b.referredById === currentUser?.uid)) && b.status === 'pending').length
                         : 0;
                     return (
                         <TouchableOpacity
@@ -198,12 +274,51 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
         </View>
     );
 
-    const handleAction = async (id: string, newStatus: 'approved' | 'rejected') => {
+    const handleAction = async (item: Business, newStatus: 'approved' | 'rejected') => {
         try {
-            await updateRecord(`business/${id}`, { status: newStatus });
+            await updateRecord(`business/${item.id}`, { status: newStatus });
+            
+            if (newStatus === 'approved') {
+                if (item.type === 'ask_board' && item.askId) {
+                    // close the ask and clean up its referrals
+                    await closeAskAndReferrals(item.askId);
+                }
+                // When referral-related business is accepted/approved, mark referral as completed
+                if (item.type === 'referral' && item.referralId) {
+                    await updateRecord(`referrals/${item.referralId}`, {
+                        status: 'completed',
+                        amount: Number(item.amount) || 0,
+                    });
+                }
+            } else if (newStatus === 'rejected') {
+                if (item.type === 'referral' && item.referralId) {
+                    await updateRecord(`referrals/${item.referralId}`, {
+                        status: 'pending',
+                    });
+                }
+            }
         } catch (error) {
             Alert.alert('Error', 'Failed to update status');
         }
+    };
+
+    const handleOpenWhatsApp = (item: Business) => {
+        // Default to TYFCB for received, given_slip for given
+        setSelectedTemplateId(activeTab === 'received' ? 'tyfcb' : 'given_slip');
+        setWhatsAppItem(item);
+    };
+
+    const handleSendWhatsAppMessage = async (item: Business, templateId: string) => {
+        const tmpl = BUSINESS_TEMPLATES.find((t) => t.id === templateId) || BUSINESS_TEMPLATES[0];
+        const message = tmpl.getMessage(item, currentUser?.name || 'BBCN Member');
+
+        // Target contact phone: if activeTab is received, contact giver; if given, contact receiver
+        const targetUid = activeTab === 'received' ? item.givenById : item.givenToId;
+        const targetUser = allUsers.find((u) => u.uid === targetUid);
+        const targetPhone = targetUser?.socialLinks?.whatsapp || targetUser?.phone || '';
+
+        setWhatsAppItem(null);
+        await openWhatsAppShare(targetPhone, message);
     };
 
     const renderBusinessItem = ({ item }: { item: Business }) => {
@@ -287,13 +402,31 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
                     ) : null}
                 </View>
 
+                {item.message ? (
+                    <View style={styles.messageBox}>
+                        <Ionicons name="chatbubble-ellipses-outline" size={13} color={colors.textTertiary} />
+                        <Text style={styles.messageText} numberOfLines={2}>{item.message}</Text>
+                    </View>
+                ) : null}
+
                 <View style={[styles.rowBottom, isPending && styles.rowBottomPending]}>
-                    {isPending && (
-                        <View style={styles.pendingBadge}>
-                            <Ionicons name="hourglass-outline" size={14} color={colors.warning} />
-                            <Text style={styles.pendingBadgeText}>Pending</Text>
-                        </View>
-                    )}
+                    <View style={styles.rowBottomLeft}>
+                        {isPending && (
+                            <View style={styles.pendingBadge}>
+                                <Ionicons name="hourglass-outline" size={14} color={colors.warning} />
+                                <Text style={styles.pendingBadgeText}>Pending</Text>
+                            </View>
+                        )}
+                        {/* Requirement 23: In business received/given, add whatsapp button with pre-templates */}
+                        <TouchableOpacity
+                            style={styles.whatsAppShareBtn}
+                            onPress={() => handleOpenWhatsApp(item)}
+                            activeOpacity={0.7}
+                        >
+                            <Ionicons name="logo-whatsapp" size={15} color="#FFFFFF" />
+                            <Text style={styles.whatsAppBtnText}>Share Slip</Text>
+                        </TouchableOpacity>
+                    </View>
                     <Text style={styles.rowAmount}>{formatCurrency(item.amount)}</Text>
                 </View>
 
@@ -301,13 +434,13 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
                     <View style={styles.actionButtonsRow}>
                         <Button
                             title="Accept"
-                            onPress={() => handleAction(item.id, 'approved')}
+                            onPress={() => handleAction(item, 'approved')}
                             size="sm"
                             style={styles.actionBtn}
                         />
                         <Button
                             title="Reject"
-                            onPress={() => handleAction(item.id, 'rejected')}
+                            onPress={() => handleAction(item, 'rejected')}
                             variant="outline"
                             size="sm"
                             style={styles.actionBtn}
@@ -331,11 +464,107 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
                         <EmptyState
                             icon="briefcase-outline"
                             title="No Business Entries"
-                            message="Your business transactions will appear here. Tap 'Add Business' to record your first entry."
+                            message={
+                                activeTab === 'received'
+                                    ? "Your business transactions will appear here. Tap 'Add Business' to record your first entry."
+                                    : "No business entries found for this tab."
+                            }
                         />
                     ) : null
                 }
             />
+
+            {/* WhatsApp Pre-Templates Modal (Requirement 23) */}
+            <Modal
+                visible={!!whatsAppItem}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setWhatsAppItem(null)}
+            >
+                <View style={styles.modalOverlay}>
+                    <View style={styles.modalContent}>
+                        <View style={styles.modalHeader}>
+                            <View style={styles.modalHeaderLeft}>
+                                <Ionicons name="logo-whatsapp" size={24} color="#25D366" />
+                                <Text style={styles.modalTitle}>Share Business Slip</Text>
+                            </View>
+                            <TouchableOpacity
+                                onPress={() => setWhatsAppItem(null)}
+                                style={styles.modalCloseBtn}
+                            >
+                                <Ionicons name="close" size={20} color={colors.textSecondary} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <Text style={styles.modalSubtitle}>
+                            Select a pre-formatted template to share via WhatsApp:
+                        </Text>
+
+                        <ScrollView style={styles.templateList} showsVerticalScrollIndicator={false}>
+                            {BUSINESS_TEMPLATES.map((tmpl) => {
+                                const isSelected = selectedTemplateId === tmpl.id;
+                                return (
+                                    <TouchableOpacity
+                                        key={tmpl.id}
+                                        style={[styles.templateCard, isSelected && styles.templateCardSelected]}
+                                        onPress={() => setSelectedTemplateId(tmpl.id)}
+                                        activeOpacity={0.7}
+                                    >
+                                        <View style={styles.templateTopRow}>
+                                            <View style={styles.templateIconWrap}>
+                                                <Ionicons
+                                                    name={tmpl.icon}
+                                                    size={18}
+                                                    color={isSelected ? colors.primary : colors.textSecondary}
+                                                />
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={[styles.templateTitle, isSelected && styles.templateTitleSelected]}>
+                                                    {tmpl.title}
+                                                </Text>
+                                                <Text style={styles.templateDesc}>{tmpl.description}</Text>
+                                            </View>
+                                            <Ionicons
+                                                name={isSelected ? 'radio-button-on' : 'radio-button-off'}
+                                                size={20}
+                                                color={isSelected ? colors.primary : colors.textTertiary}
+                                            />
+                                        </View>
+
+                                        {/* Live Preview snippet */}
+                                        {isSelected && whatsAppItem && (
+                                            <View style={styles.previewBox}>
+                                                <Text style={styles.previewText} numberOfLines={6}>
+                                                    {tmpl.getMessage(whatsAppItem, currentUser?.name || 'BBCN Member')}
+                                                </Text>
+                                            </View>
+                                        )}
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </ScrollView>
+
+                        <View style={styles.modalActions}>
+                            <Button
+                                title="Cancel"
+                                variant="outline"
+                                onPress={() => setWhatsAppItem(null)}
+                                style={{ flex: 1 }}
+                            />
+                            <Button
+                                title="Send on WhatsApp"
+                                icon="logo-whatsapp"
+                                onPress={() => {
+                                    if (whatsAppItem) {
+                                        handleSendWhatsAppMessage(whatsAppItem, selectedTemplateId);
+                                    }
+                                }}
+                                style={{ flex: 2, backgroundColor: '#25D366' }}
+                            />
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </ScreenWrapper>
     );
 };
@@ -578,5 +807,139 @@ const styles = StyleSheet.create({
     pendingBadgeText: {
         ...typography.captionMedium,
         color: colors.warning,
+    },
+    rowBottomLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.sm,
+    },
+    whatsAppShareBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        backgroundColor: '#25D366',
+        paddingHorizontal: spacing.sm + 2,
+        paddingVertical: 5,
+        borderRadius: borderRadius.full,
+    },
+    whatsAppBtnText: {
+        ...typography.caption,
+        color: '#FFFFFF',
+        fontWeight: '700',
+    },
+    modalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.5)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: spacing.lg,
+    },
+    modalContent: {
+        width: '100%',
+        maxWidth: 520,
+        backgroundColor: colors.surface,
+        borderRadius: borderRadius.xl,
+        padding: spacing.xl,
+        maxHeight: '90%',
+        ...shadows.lg,
+    },
+    modalHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: spacing.xs,
+    },
+    modalHeaderLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.sm,
+    },
+    modalTitle: {
+        ...typography.h3,
+        color: colors.text,
+    },
+    modalCloseBtn: {
+        padding: spacing.xs,
+    },
+    modalSubtitle: {
+        ...typography.caption,
+        color: colors.textSecondary,
+        marginBottom: spacing.md,
+    },
+    templateList: {
+        maxHeight: 340,
+        marginBottom: spacing.lg,
+    },
+    templateCard: {
+        backgroundColor: colors.surfaceVariant,
+        borderWidth: 1.5,
+        borderColor: colors.borderLight,
+        borderRadius: borderRadius.md,
+        padding: spacing.md,
+        marginBottom: spacing.sm,
+    },
+    templateCardSelected: {
+        borderColor: colors.primary,
+        backgroundColor: colors.primaryFaded + '20',
+    },
+    templateTopRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.sm,
+    },
+    templateIconWrap: {
+        width: 32,
+        height: 32,
+        borderRadius: borderRadius.sm,
+        backgroundColor: colors.surface,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    templateTitle: {
+        ...typography.bodySmallMedium,
+        fontWeight: '700',
+        color: colors.text,
+    },
+    templateTitleSelected: {
+        color: colors.primary,
+    },
+    templateDesc: {
+        ...typography.caption,
+        color: colors.textSecondary,
+        marginTop: 2,
+    },
+    previewBox: {
+        marginTop: spacing.sm,
+        padding: spacing.sm,
+        backgroundColor: colors.surface,
+        borderRadius: borderRadius.sm,
+        borderLeftWidth: 3,
+        borderLeftColor: '#25D366',
+    },
+    previewText: {
+        ...typography.caption,
+        color: colors.textSecondary,
+        fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+        lineHeight: 16,
+    },
+    modalActions: {
+        flexDirection: 'row',
+        gap: spacing.md,
+    },
+    messageBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: colors.surfaceVariant,
+        borderRadius: borderRadius.sm,
+        paddingHorizontal: spacing.sm,
+        paddingVertical: 4,
+        marginBottom: spacing.xs,
+    },
+    messageText: {
+        ...typography.caption,
+        color: colors.textSecondary,
+        flex: 1,
+        fontStyle: 'italic',
     },
 });
