@@ -18,7 +18,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { sendPhoneOtp, getRecaptchaContainerId, resetWebRecaptchaVerifier } from '../../services/firebase/phoneAuth';
 import type { PhoneOtpResult } from '../../services/firebase/phoneAuth';
-import { getCurrentUser, onAuthStateChanged, signOut as appSignOut } from '../../services/firebase/auth';
+import { checkIdentifiersAvailability, getCurrentUser, onAuthStateChanged, signOut as appSignOut } from '../../services/firebase/auth';
 import { findUserProfileByPhone, resolveUserProfileForFirebaseUser } from '../../services/firebase/userProfile';
 import { setPendingRegistration } from '../../services/onboarding/pendingRegistration';
 import { useAuthStore } from '../../stores/authStore';
@@ -308,7 +308,10 @@ const PhoneLoginScreen: React.FC<Props> = ({ navigation, route }) => {
     logPhoneAuth('PHONE', { sessionId: session.id, phoneNumber: phoneE164, mode: session.mode });
     try {
       // Before sending OTP, ensure this phone is already registered in RTDB.
-      const registeredUser = isRegisterMode ? null : await findUserProfileByPhone(normalizedPhone);
+      // Server-side check: the user isn't signed in yet, and DB rules require sign-in to read users.
+      const registeredUser = isRegisterMode
+        ? null
+        : (await checkIdentifiersAvailability({ phone: phoneE164 })).phoneInUse;
       if (!isRegisterMode && !registeredUser) {
         otpRequestInFlightRef.current = false;
         setIsSendingOtp(false);

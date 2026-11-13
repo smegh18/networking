@@ -87,30 +87,8 @@ async function resolveUser(language: string): Promise<User> {
     const normalizedStoredEmail = normalizeEmail(storedEmail ?? '');
     const effectiveEmail = normalizeEmail(authUser?.email ?? normalizedStoredEmail);
 
-    // Check if admin email
-    if (effectiveEmail === 'admin@netconnect.app') {
-      const now = new Date().toISOString();
-      const adminUser = {
-        ...buildFallbackUser(effectiveEmail, language),
-        uid: 'admin001',
-        role: 'admin' as const,
-        leadershipRole: 'member' as const,
-        leadershipRolePoints: 0,
-        leadershipRoleCity: '',
-        profileComplete: true,
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
-      };
-      // Write admin user to RTDB if it doesn't exist
-      try {
-        const snap = await get(ref(rtdb, `users/${adminUser.uid}`));
-        if (!snap.exists()) {
-          await set(ref(rtdb, `users/${adminUser.uid}`), adminUser);
-        }
-      } catch {}
-      return adminUser;
-    }
+    // Admin status comes only from an authenticated account's DB record (AdminLoginScreen).
+    // A hardcoded admin email here granted admin from an unauthenticated stored value.
 
     // Primary: resolve by authenticated UID to avoid Auth/RTDB drift.
     if (authUser?.uid) {
@@ -127,25 +105,7 @@ async function resolveUser(language: string): Promise<User> {
       } catch {}
     }
 
-    // Fallback: legacy lookup by stored email (only when no auth user is available).
-    if (!authUser?.uid && effectiveEmail) {
-      try {
-        const snap = await get(ref(rtdb, 'users'));
-        if (snap.exists()) {
-          const users = snap.val() as Record<string, Record<string, unknown>>;
-          const match = Object.entries(users).find(([, user]) => userMatchesEmail(user, effectiveEmail));
-          if (match) {
-            const [uid, userData] = match;
-            await update(ref(rtdb, `users/${uid}`), {
-              language,
-              updatedAt: new Date().toISOString(),
-            });
-            return { ...(userData as unknown as User), uid, language: language as any };
-          }
-        }
-      } catch {}
-    }
-
+    // No unauthenticated lookup by stored email: it handed out any member's profile.
     return buildFallbackUser(effectiveEmail, language);
   } catch {
     return buildFallbackUser('', language);

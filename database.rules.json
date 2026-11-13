@@ -1,9 +1,40 @@
 {
   "rules": {
-    ".read": true,
-    ".write": true,
+    ".read": "auth != null",
+
+    "users": {
+      "$uid": {
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin' || (data.exists() && newData.exists() && newData.child('role').val() === data.child('role').val() && newData.child('leadershipRole').val() === data.child('leadershipRole').val() && newData.child('isActive').val() === data.child('isActive').val() && newData.child('gameRole').val() === data.child('gameRole').val()) || (!data.exists() && auth.uid === $uid && (!newData.child('role').exists() || newData.child('role').val() === 'member') && (!newData.child('leadershipRole').exists() || newData.child('leadershipRole').val() === 'member') && newData.child('isActive').val() !== true && !newData.child('gameRole').exists()))",
+        "pinHash": { ".validate": false }
+      }
+    },
+
+    "gameTournaments": {
+      "$tid": {
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin' || (data.exists() && newData.exists() && newData.child('titleSponsorUid').val() === data.child('titleSponsorUid').val() && newData.child('status').val() === data.child('status').val()))"
+      }
+    },
+
+    "gameMiscPoints": {
+      ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
+    },
+    "gameTwists": {
+      ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
+    },
+    "chapters": {
+      ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
+    },
+    "ads": {
+      ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
+    },
+
     "notifications": {
-      ".indexOn": ["userId"]
+      ".indexOn": ["userId"],
+      ".write": "auth != null"
+    },
+
+    "$other": {
+      ".write": "auth != null"
     }
   }
 }
