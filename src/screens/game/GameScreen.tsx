@@ -21,7 +21,6 @@ import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { colors, typography, spacing, borderRadius, shadows } from '../../theme';
 import {
   getActiveGameTournament,
-  checkAndProcessEliminationIfDue,
   JAY_THAKAR_EMAIL,
   JAY_THAKAR_NAME,
 } from '../../services/firebase/game';
@@ -85,25 +84,11 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
   useEffect(() => {
     if (!tournament?.weeklyEliminationDeadline) return;
 
-    // Check if elimination deadline has already passed
-    checkAndProcessEliminationIfDue()
-      .then((res) => {
-        if (res.processed) recalculateTournamentScores().catch(() => {});
-      })
-      .catch(() => {});
-
+    // Eliminations run on the server (tournamentCycle); this screen only counts down.
     const interval = setInterval(() => {
       const now = Date.now();
       const target = new Date(tournament.weeklyEliminationDeadline).getTime();
       const diff = Math.max(0, target - now);
-
-      if (diff === 0 && now >= target) {
-        checkAndProcessEliminationIfDue()
-          .then((res) => {
-            if (res.processed) recalculateTournamentScores().catch(() => {});
-          })
-          .catch(() => {});
-      }
 
       const d = Math.floor(diff / (24 * 60 * 60 * 1000));
       const h = Math.floor((diff % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));

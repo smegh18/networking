@@ -90,6 +90,7 @@ const EventAttendanceScannerScreen: React.FC<Props> = ({ navigation, route }) =>
           recordedAt: nowIso,
           updatedAt: nowIso,
           source: 'scanner',
+          checkinToken: scanned.token, // DB rules accept a self check-in only with the live QR token
           updatedBy: currentUser.uid,
           userName: currentUser.name,
           userPhone: currentUser.phone,

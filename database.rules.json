@@ -4,28 +4,51 @@
 
     "users": {
       "$uid": {
-        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin' || (data.exists() && newData.exists() && newData.child('role').val() === data.child('role').val() && newData.child('leadershipRole').val() === data.child('leadershipRole').val() && newData.child('isActive').val() === data.child('isActive').val() && newData.child('gameRole').val() === data.child('gameRole').val()) || (!data.exists() && auth.uid === $uid && (!newData.child('role').exists() || newData.child('role').val() === 'member') && (!newData.child('leadershipRole').exists() || newData.child('leadershipRole').val() === 'member') && newData.child('isActive').val() !== true && !newData.child('gameRole').exists()))",
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin' || (data.exists() && newData.exists() && newData.child('role').val() === data.child('role').val() && newData.child('leadershipRole').val() === data.child('leadershipRole').val() && newData.child('isActive').val() === data.child('isActive').val() && newData.child('gameRole').val() === data.child('gameRole').val() && newData.child('gamePoints').val() === data.child('gamePoints').val() && newData.child('gameTeamId').val() === data.child('gameTeamId').val() && newData.child('gameJoinedAt').val() === data.child('gameJoinedAt').val()) || (!data.exists() && auth.uid === $uid && (!newData.child('role').exists() || newData.child('role').val() === 'member') && (!newData.child('leadershipRole').exists() || newData.child('leadershipRole').val() === 'member') && newData.child('isActive').val() !== true && !newData.child('gameRole').exists() && !newData.child('gamePoints').exists() && !newData.child('gameTeamId').exists()))",
         "pinHash": { ".validate": false }
       }
     },
 
-    "gameTournaments": {
-      "$tid": {
-        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin' || (data.exists() && newData.exists() && newData.child('titleSponsorUid').val() === data.child('titleSponsorUid').val() && newData.child('status').val() === data.child('status').val()))"
-      }
+    "gameTeams": {
+      ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
     },
-
+    "gameTournaments": {
+      ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
+    },
     "gameMiscPoints": {
       ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
     },
     "gameTwists": {
       ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
     },
+    "gameTwistEntries": {
+      "$entryId": {
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin' || (newData.exists() && (newData.child('status').val() === 'draft' || newData.child('status').val() === 'pending') && !newData.child('pointsAwarded').exists() && !newData.child('reviewedBy').exists() && (!data.exists() || data.child('status').val() === 'draft' || data.child('status').val() === 'pending')))"
+      }
+    },
+
     "chapters": {
       ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
     },
     "ads": {
       ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
+    },
+
+    "events": {
+      "$eventId": {
+        ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin' || (!data.exists() && newData.child('status').val() === 'pending'))",
+        "attendees": { ".write": "auth != null" },
+        "attendanceDetails": { ".write": "auth != null" },
+        "checkedInUsers": { ".write": "auth != null" },
+        "viewedBy": { ".write": "auth != null" },
+        "remindersSent": { ".write": "auth != null" },
+        "updatedAt": { ".write": "auth != null" },
+        "attendanceRecords": {
+          "$uid": {
+            ".write": "auth != null && newData.exists() && (newData.child('checkinToken').val() === root.child('events').child($eventId).child('checkinTokens').child('current').val() || newData.child('checkinToken').val() === root.child('events').child($eventId).child('checkinTokens').child('previous').val()) && newData.child('checkinToken').isString()"
+          }
+        }
+      }
     },
 
     "notifications": {

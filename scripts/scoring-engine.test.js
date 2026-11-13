@@ -1,0 +1,39 @@
+// Checks the compiled scoring engine that Cloud Functions use. Run: npm run build:engine && node scripts/scoring-engine.test.js
+const assert = require('assert');
+const { computeTournamentScores } = require('../functions/engine/scoringEngine');
+
+const now = Date.parse('2026-11-13T12:00:00Z');
+const joined = '2026-10-30T00:00:00Z'; // two full weeks before `now`
+const user = (name) => ({ name, gameJoinedAt: joined, chapterId: 'c1', city: 'X' });
+
+const raw = {
+  teams: {
+    t1: { name: 'A', memberUids: ['u1', 'u2'], createdAt: joined, points: 0 },
+    t2: { name: 'B', memberUids: ['u3'], createdAt: joined, points: 0, eliminationBonus: 500 },
+  },
+  users: { u1: user('Ann'), u2: user('Bo'), u3: user('Cy') },
+  meetings: {
+    m1: { requesterId: 'u1', requesteeId: 'u2', status: 'accepted', createdAt: '2026-10-31T00:00:00Z' },
+    m2: { requesterId: 'u1', requesteeId: 'u3', status: 'pending', createdAt: '2026-10-31T00:00:00Z' },
+  },
+  business1: {}, business2: {}, referrals: {},
+  visitors: {
+    v1: { inviterUid: 'u3', status: 'attended', createdAt: '2026-11-01T00:00:00Z' },
+    v2: { inviterUid: 'u3', status: 'pending', createdAt: '2026-11-01T00:00:00Z' },
+  },
+  events: {}, twists: {}, misc: {},
+  tourney: { t: { status: 'active', titleSponsorUid: 'u3' } },
+};
+
+const result = computeTournamentScores(raw, now);
+const m = Object.fromEntries(result.members.map((x) => [x.uid, x]));
+
+assert.strictEqual(m.u1.r2rCount, 1, 'pending meeting must not score');
+assert.strictEqual(m.u1.r2rPoints, 100);
+assert.strictEqual(m.u3.role, 'title_sponsor', 'tournament titleSponsorUid decides 3X');
+assert.strictEqual(m.u3.visitorsPoints, 6000, 'only attended visitors, 2000 x 3X');
+assert.strictEqual(m.u1.zeroB2BPenaltyWeeks, 1, 'active in week 1 only, penalised for week 2');
+const t2 = result.teams.find((t) => t.teamId === 't2');
+assert.strictEqual(t2.totalPoints, m.u3.totalPoints + 500, 'elimination bonus is kept');
+assert.strictEqual(result.updates['gameTeams/t2/points'], t2.totalPoints);
+console.log('scoring engine: 7 checks pass');

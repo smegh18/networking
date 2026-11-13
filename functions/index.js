@@ -1047,3 +1047,152 @@ exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun
   }
 });
 
+
+// ── Tournament scoring & elimination (server is the only writer of points) ──────────────────
+// The scoring rules live in src/services/firebase/scoringEngine.ts; functions/engine is its
+// compiled copy (npm run build:engine). Clients only compute scores for display.
+const { computeTournamentScores } = require('./engine/scoringEngine');
+
+const SCORE_PATHS = {
+  teams: 'gameTeams', users: 'users', meetings: 'meetings', business1: 'business',
+  business2: 'businesses', referrals: 'referrals', visitors: 'visitorInvites', events: 'events',
+  twists: 'gameTwistEntries', misc: 'gameMiscPoints', tourney: 'gameTournaments',
+};
+
+async function recalculateAndWriteScores() {
+  const keys = Object.keys(SCORE_PATHS);
+  const snaps = await Promise.all(keys.map((k) => RTDB.ref(SCORE_PATHS[k]).once('value')));
+  const raw = {};
+  keys.forEach((k, i) => { raw[k] = snaps[i].val() || {}; });
+  const { updates } = computeTournamentScores(raw, Date.now());
+  if (Object.keys(updates).length > 0) await RTDB.ref().update(updates);
+  return Object.keys(updates).length;
+}
+
+async function requireAdmin(context) {
+  const uid = context.auth && context.auth.uid;
+  if (!uid) throw new functions.https.HttpsError('unauthenticated', 'Sign in required.');
+  const role = (await RTDB.ref(`users/${uid}/role`).once('value')).val();
+  if (role !== 'admin' && role !== 'superadmin') {
+    throw new functions.https.HttpsError('permission-denied', 'Only admins can perform this action.');
+  }
+  return uid;
+}
+
+/** Moves members of `team` round-robin into `survivors` and splits its points evenly as eliminationBonus. */
+function redistributeTeam(team, survivors, updates, now) {
+  const pointsPerTeam = survivors.length ? Math.floor(Math.max(0, team.points || 0) / survivors.length) : 0;
+  const members = Array.from(new Set(team.memberUids || []));
+  const distributed = [];
+  survivors.forEach((t, index) => {
+    updates[`gameTeams/${t.id}/points`] = (t.points || 0) + pointsPerTeam;
+    updates[`gameTeams/${t.id}/eliminationBonus`] = (t.eliminationBonus || 0) + pointsPerTeam;
+    const roster = [...(t.memberUids || [])];
+    members.forEach((uid, i) => {
+      if (i % survivors.length !== index) return;
+      if (!roster.includes(uid)) roster.push(uid);
+      distributed.push({ memberUid: uid, targetTeamId: t.id, targetTeamName: t.name });
+      updates[`users/${uid}/gameTeamId`] = t.id;
+      // Fresh join date: the old team's points were split evenly, members must not carry them too.
+      updates[`users/${uid}/gameJoinedAt`] = now;
+      updates[`gameTeams/${t.id}/memberJoinedAt/${uid}`] = now;
+    });
+    updates[`gameTeams/${t.id}/memberUids`] = roster;
+  });
+  if (!survivors.length) members.forEach((uid) => { updates[`users/${uid}/gameTeamId`] = null; });
+  return { pointsPerTeam, distributed };
+}
+
+async function loadTeams() {
+  const val = (await RTDB.ref('gameTeams').once('value')).val() || {};
+  return Object.keys(val).map((id) => ({ ...val[id], id }));
+}
+
+/** Eliminates the lowest active team if the tournament deadline has passed. Lock is atomic. */
+async function processEliminationIfDue(tournamentId) {
+  const tRef = RTDB.ref(`gameTournaments/${tournamentId}`);
+  const tourney = (await tRef.once('value')).val();
+  if (!tourney || !tourney.weeklyEliminationDeadline) return null;
+  if (Date.now() < new Date(tourney.weeklyEliminationDeadline).getTime()) return null;
+
+  const lock = await tRef.child('eliminationLock').transaction((cur) => (cur ? undefined : true));
+  if (!lock.committed) return null;
+  try {
+    const fresh = (await tRef.child('weeklyEliminationDeadline').once('value')).val();
+    if (Date.now() < new Date(fresh).getTime()) return null;
+
+    await recalculateAndWriteScores(); // eliminate on current totals
+    const active = (await loadTeams()).filter((t) => !t.isEliminated);
+    if (active.length <= 1) return null;
+    active.sort((a, b) => (a.points || 0) - (b.points || 0));
+    const [eliminated, ...survivors] = active;
+
+    const now = new Date().toISOString();
+    const updates = {
+      [`gameTeams/${eliminated.id}/isEliminated`]: true,
+      [`gameTeams/${eliminated.id}/eliminatedAt`]: now,
+      [`gameTeams/${eliminated.id}/memberUids`]: [],
+      [`gameTournaments/${tournamentId}/weeklyEliminationDeadline`]:
+        new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      [`gameTournaments/${tournamentId}/lastEliminatedTeamName`]: eliminated.name,
+      [`gameTournaments/${tournamentId}/lastEliminatedAt`]: now,
+    };
+    redistributeTeam(eliminated, survivors, updates, now);
+    await RTDB.ref().update(updates);
+    return eliminated.name;
+  } finally {
+    await tRef.child('eliminationLock').remove();
+  }
+}
+
+async function runTournamentCycle() {
+  const tourneys = (await RTDB.ref('gameTournaments').once('value')).val() || {};
+  const eliminated = [];
+  for (const [id, t] of Object.entries(tourneys)) {
+    if (t && t.status === 'active') {
+      const name = await processEliminationIfDue(id);
+      if (name) eliminated.push(name);
+    }
+  }
+  const changed = await recalculateAndWriteScores();
+  return { eliminated, changed };
+}
+
+exports.tournamentCycle = functions.pubsub.schedule('every 5 minutes').onRun(async () => {
+  try {
+    const res = await runTournamentCycle();
+    if (res.eliminated.length || res.changed) console.log('[tournamentCycle]', JSON.stringify(res));
+  } catch (err) {
+    console.error('[tournamentCycle] Error:', err);
+  }
+  return null;
+});
+
+/** Admin "sync now": runs a due elimination and rewrites scores immediately. */
+exports.recalculateScores = functions.region('us-central1').https.onCall(async (_data, context) => {
+  await requireAdmin(context);
+  return runTournamentCycle();
+});
+
+/** Admin: delete a team and redistribute its members and points across active teams. */
+exports.deleteTeamAndRedistribute = functions.region('us-central1').https.onCall(async (data, context) => {
+  await requireAdmin(context);
+  const teamId = data && data.teamId ? String(data.teamId) : '';
+  const teams = await loadTeams();
+  const team = teams.find((t) => t.id === teamId);
+  if (!team) throw new functions.https.HttpsError('not-found', 'Team not found.');
+  const survivors = teams.filter((t) => t.id !== teamId && !t.isEliminated);
+  const updates = { [`gameTeams/${teamId}`]: null };
+  if (team.sponsorUid && !(team.memberUids || []).includes(team.sponsorUid)) {
+    updates[`users/${team.sponsorUid}/gameTeamId`] = null;
+  }
+  const { pointsPerTeam, distributed } = redistributeTeam(team, survivors, updates, new Date().toISOString());
+  await RTDB.ref().update(updates);
+  await recalculateAndWriteScores();
+  return {
+    deletedTeam: { id: team.id, name: team.name },
+    survivingTeams: survivors.map((t) => ({ id: t.id, name: t.name })),
+    distributedMembers: distributed,
+    pointsPerTeam,
+  };
+});

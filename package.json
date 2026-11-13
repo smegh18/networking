@@ -10,7 +10,8 @@
     "postinstall": "patch-package",
     "build:web": "expo export --platform web",
     "deploy": "firebase deploy --only hosting --project bbcn-networking",
-    "deploy:web": "expo export --platform web && firebase deploy --only hosting --project bbcn-networking"
+    "deploy:web": "expo export --platform web && firebase deploy --only hosting --project bbcn-networking",
+    "build:engine": "node scripts/build-engine.js"
   },
   "engines": {
     "node": ">=20.19.4"

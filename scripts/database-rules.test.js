@@ -39,7 +39,9 @@ const ok = async (name, p, expect) => {
     },
     gameTournaments: { t1: { status: 'active', titleSponsorUid: 'admin1', eliminationLock: null } },
     chapters: { c1: { name: 'C1' } },
-    events: { e1: { title: 'Meet' } },
+    events: { e1: { title: 'Meet', checkinTokens: { current: 'tokNow', previous: 'tokOld' } } },
+    gameTeams: { team1: { name: 'A', points: 10, memberUids: ['alice'] } },
+    gameTwistEntries: { tw1: { memberUid: 'alice', status: 'pending' } },
   }, 'owner');
 
   // Unauthenticated
@@ -49,7 +51,9 @@ const ok = async (name, p, expect) => {
   // Members: ordinary fields, other users' scoring fields (client recalc), but no privilege fields
   await ok('member reads users', req('GET', 'users', undefined, 'alice'), true);
   await ok('member edits own name', req('PATCH', 'users/alice', { name: 'A2' }, 'alice'), true);
-  await ok('member writes others gamePoints (recalc)', req('PATCH', 'users/pending', { gamePoints: 50 }, 'alice'), true);
+  await ok('member writes others gamePoints', req('PATCH', 'users/pending', { gamePoints: 50 }, 'alice'), false);
+  await ok('member writes own gamePoints', req('PATCH', 'users/alice', { gamePoints: 99999 }, 'alice'), false);
+  await ok('member moves self to another team', req('PATCH', 'users/alice', { gameTeamId: 'team2' }, 'alice'), false);
   await ok('member makes self admin', req('PATCH', 'users/alice', { role: 'admin' }, 'alice'), false);
   await ok('member sets own role via child path', req('PUT', 'users/alice/role', 'superadmin', 'alice'), false);
   await ok('member sets own gameRole title_sponsor', req('PATCH', 'users/alice', { gameRole: 'title_sponsor' }, 'alice'), false);
@@ -77,14 +81,29 @@ const ok = async (name, p, expect) => {
   await ok('member creates ad', req('POST', 'ads', { title: 'spam' }, 'pending'), false);
 
   // Tournament: clients run elimination lock/deadline, but can't change sponsor/status
-  await ok('member takes elimination lock', req('PUT', 'gameTournaments/t1/eliminationLock', true, 'pending'), true);
+  await ok('member takes elimination lock', req('PUT', 'gameTournaments/t1/eliminationLock', true, 'pending'), false);
   await ok('member changes title sponsor', req('PATCH', 'gameTournaments/t1', { titleSponsorUid: 'pending' }, 'pending'), false);
   await ok('member ends tournament', req('PATCH', 'gameTournaments/t1', { status: 'completed' }, 'pending'), false);
 
   // General collections stay member-writable (RSVP, attendance, notifications, scoring)
-  await ok('member writes event RSVP', req('PATCH', 'events/e1', { attendees: ['pending'] }, 'pending'), true);
+  await ok('member writes event RSVP', req('PATCH', 'events/e1', { attendees: ['pending'], updatedAt: 'x' }, 'pending'), true);
+  await ok('member renames event', req('PATCH', 'events/e1', { title: 'hacked' }, 'pending'), false);
+  await ok('member proposes pending event', req('PUT', 'events/e2', { title: 'Mine', status: 'pending' }, 'pending'), true);
+  await ok('member creates published event', req('PUT', 'events/e3', { title: 'Mine', status: 'published' }, 'pending'), false);
+  await ok('check-in with live token', req('PATCH', 'events/e1', { 'attendanceRecords/alice': { status: 'present', checkinToken: 'tokNow' }, checkedInUsers: ['alice'] }, 'pending'), true);
+  await ok('check-in with previous token', req('PUT', 'events/e1/attendanceRecords/bob', { status: 'present', checkinToken: 'tokOld' }, 'pending'), true);
+  await ok('check-in without token', req('PUT', 'events/e1/attendanceRecords/carl', { status: 'present' }, 'pending'), false);
+  await ok('check-in with stale token', req('PUT', 'events/e1/attendanceRecords/carl', { status: 'present', checkinToken: 'guess' }, 'pending'), false);
+  await ok('member rotates QR token', req('PATCH', 'events/e1/checkinTokens', { current: 'mine' }, 'pending'), false);
+  await ok('admin edits attendance', req('PUT', 'events/e1/attendanceRecords/carl', { status: 'late' }, 'admin1'), true);
+  await ok('member submits twist entry', req('PUT', 'gameTwistEntries/tw2', { memberUid: 'alice', status: 'pending', proofText: 'p' }, 'pending'), true);
+  await ok('member self-approves twist', req('PATCH', 'gameTwistEntries/tw1', { status: 'approved' }, 'pending'), false);
+  await ok('member submits pre-approved twist', req('PUT', 'gameTwistEntries/tw3', { memberUid: 'alice', status: 'pending', pointsAwarded: 9999 }, 'pending'), false);
+  await ok('admin approves twist', req('PATCH', 'gameTwistEntries/tw1', { status: 'approved', pointsAwarded: 50 }, 'admin1'), true);
   await ok('member writes notification', req('POST', 'notifications', { userId: 'alice' }, 'pending'), true);
-  await ok('member writes team points', req('PATCH', 'gameTeams/x', { points: 10 }, 'pending'), true);
+  await ok('member writes team points', req('PATCH', 'gameTeams/team1', { points: 99999 }, 'pending'), false);
+  await ok('member edits team roster', req('PUT', 'gameTeams/team1/memberUids', ['pending'], 'pending'), false);
+  await ok('admin edits team roster', req('PUT', 'gameTeams/team1/memberUids', ['alice', 'pending'], 'admin1'), true);
 
   console.log('\nALL RULE CHECKS PASSED');
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

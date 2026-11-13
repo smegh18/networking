@@ -1,5 +1,6 @@
 import { get, ref, push, update, remove, runTransaction } from 'firebase/database';
-import { rtdb } from '../../../firebase.config';
+import { httpsCallable } from 'firebase/functions';
+import { functions, rtdb } from '../../../firebase.config';
 import type {
   GameTournament,
   GameTeam,
@@ -257,242 +258,41 @@ export async function reviewGameTwistEntry(params: {
   await update(ref(rtdb), updates);
 }
 
-/**
- * Weekly Elimination Engine (Item 40):
- * - Identifies active team with lowest points
- * - Marks eliminated
- * - Distributes its members across surviving teams
- * - Divides eliminated team's points evenly among surviving teams
- */
-export async function processWeeklyElimination(tournamentId: string): Promise<{
-  eliminatedTeam: GameTeam;
-  survivingTeams: GameTeam[];
-  distributedMembers: Array<{ memberUid: string; targetTeamId: string; targetTeamName: string }>;
-  pointsPerTeam: number;
-}> {
-  if (!rtdb) throw new Error('Realtime Database not initialized');
-
-  const teamsSnap = await get(ref(rtdb, 'gameTeams'));
-  if (!teamsSnap.exists()) throw new Error('No teams found');
-
-  const val = teamsSnap.val();
-  const allTeams: GameTeam[] = Object.keys(val).map((k) => ({ ...val[k], id: k }));
-
-  const activeTeams = allTeams.filter((t) => !t.isEliminated);
-  if (activeTeams.length <= 1) {
-    throw new Error('At least 2 active teams are required to perform an elimination.');
+// Elimination and team deletion run in Cloud Functions (tournamentCycle every 5 min, plus these
+// admin-only callables). Clients can no longer write team rosters or points directly.
+const recalculateScoresCallable = httpsCallable<void, { eliminated: string[]; changed: number }>(
+  functions,
+  'recalculateScores',
+);
+const deleteTeamCallable = httpsCallable<
+  { teamId: string },
+  {
+    deletedTeam: { id: string; name: string };
+    survivingTeams: Array<{ id: string; name: string }>;
+    distributedMembers: Array<{ memberUid: string; targetTeamId: string; targetTeamName: string }>;
+    pointsPerTeam: number;
   }
+>(functions, 'deleteTeamAndRedistribute');
 
-  // Sort ascending by points to find lowest
-  activeTeams.sort((a, b) => (a.points || 0) - (b.points || 0));
-  const eliminatedTeam = activeTeams[0];
-  const survivingTeams = activeTeams.slice(1);
-
-  const pointsToDivide = Math.max(0, eliminatedTeam.points || 0);
-  const pointsPerTeam = Math.floor(pointsToDivide / survivingTeams.length);
-
-  const distributedMembers: Array<{ memberUid: string; targetTeamId: string; targetTeamName: string }> = [];
-  const membersToReassign = [...(eliminatedTeam.memberUids || [])];
-
-  const updates: Record<string, any> = {};
-  const now = new Date().toISOString();
-
-  // Mark eliminated
-  updates[`gameTeams/${eliminatedTeam.id}/isEliminated`] = true;
-  updates[`gameTeams/${eliminatedTeam.id}/eliminatedAt`] = now;
-  updates[`gameTeams/${eliminatedTeam.id}/memberUids`] = [];
-
-  // Spin the wheel / Round-robin distribution
-  survivingTeams.forEach((team, index) => {
-    const updatedTeamPoints = (team.points || 0) + pointsPerTeam;
-    updates[`gameTeams/${team.id}/points`] = updatedTeamPoints;
-    updates[`gameTeams/${team.id}/eliminationBonus`] = (team.eliminationBonus || 0) + pointsPerTeam;
-
-    const currentRoster = [...(team.memberUids || [])];
-    const assignedThisTeam: string[] = [];
-
-    membersToReassign.forEach((mUid, mIdx) => {
-      if (mIdx % survivingTeams.length === index) {
-        currentRoster.push(mUid);
-        assignedThisTeam.push(mUid);
-        distributedMembers.push({
-          memberUid: mUid,
-          targetTeamId: team.id,
-          targetTeamName: team.name,
-        });
-        updates[`users/${mUid}/gameTeamId`] = team.id;
-        // Fresh join date: the old team's points were split evenly, members must not carry them too.
-        updates[`users/${mUid}/gameJoinedAt`] = now;
-        updates[`gameTeams/${team.id}/memberJoinedAt/${mUid}`] = now;
-      }
-    });
-
-    updates[`gameTeams/${team.id}/memberUids`] = currentRoster;
-  });
-
-  // Advance tournament elimination deadline by 7 days
-  const newDeadline = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-  updates[`gameTournaments/${tournamentId}/weeklyEliminationDeadline`] = newDeadline;
-
-  await update(ref(rtdb), updates);
-
-  return {
-    eliminatedTeam,
-    survivingTeams,
-    distributedMembers,
-    pointsPerTeam,
-  };
+/** Admin only: deletes a team and redistributes its members and points on the server. */
+export async function deleteAndRedistributeTeam(teamId: string) {
+  const { data } = await deleteTeamCallable({ teamId });
+  return data;
 }
 
-/**
- * Deletes a tournament team and redistributes its members and points across surviving active teams,
- * matching the spin-the-wheel / round-robin mechanism used during team elimination.
- */
-export async function deleteAndRedistributeTeam(teamId: string): Promise<{
-  deletedTeam: GameTeam;
-  survivingTeams: GameTeam[];
-  distributedMembers: Array<{ memberUid: string; targetTeamId: string; targetTeamName: string }>;
-  pointsPerTeam: number;
-}> {
-  if (!rtdb) throw new Error('Realtime Database not initialized');
-
-  const teamsSnap = await get(ref(rtdb, 'gameTeams'));
-  if (!teamsSnap.exists()) throw new Error('No teams found');
-
-  const val = teamsSnap.val();
-  const allTeams: GameTeam[] = Object.keys(val).map((k) => ({ ...val[k], id: k }));
-  const teamToDelete = allTeams.find((t) => t.id === teamId);
-  if (!teamToDelete) throw new Error('Team not found');
-
-  // Other active teams
-  const survivingTeams = allTeams.filter((t) => t.id !== teamId && !t.isEliminated);
-
-  const pointsToDivide = Math.max(0, teamToDelete.points || 0);
-  const pointsPerTeam = survivingTeams.length > 0 ? Math.floor(pointsToDivide / survivingTeams.length) : 0;
-
-  const distributedMembers: Array<{ memberUid: string; targetTeamId: string; targetTeamName: string }> = [];
-  const membersToReassign = Array.from(new Set([...(teamToDelete.memberUids || [])]));
-
-  const updates: Record<string, any> = {};
-  const now = new Date().toISOString();
-
-  if (survivingTeams.length > 0) {
-    survivingTeams.forEach((team, index) => {
-      const updatedTeamPoints = (team.points || 0) + pointsPerTeam;
-      updates[`gameTeams/${team.id}/points`] = updatedTeamPoints;
-      updates[`gameTeams/${team.id}/eliminationBonus`] = (team.eliminationBonus || 0) + pointsPerTeam;
-
-      const currentRoster = [...(team.memberUids || [])];
-      membersToReassign.forEach((mUid, mIdx) => {
-        if (mIdx % survivingTeams.length === index) {
-          if (!currentRoster.includes(mUid)) {
-            currentRoster.push(mUid);
-          }
-          distributedMembers.push({
-            memberUid: mUid,
-            targetTeamId: team.id,
-            targetTeamName: team.name,
-          });
-          updates[`users/${mUid}/gameTeamId`] = team.id;
-          updates[`users/${mUid}/gameJoinedAt`] = now;
-          updates[`gameTeams/${team.id}/memberJoinedAt/${mUid}`] = now;
-        }
-      });
-
-      updates[`gameTeams/${team.id}/memberUids`] = currentRoster;
-    });
-
-    if (teamToDelete.sponsorUid && !membersToReassign.includes(teamToDelete.sponsorUid)) {
-      updates[`users/${teamToDelete.sponsorUid}/gameTeamId`] = null;
-    }
-  } else {
-    // No other teams to reassign to, unassign members
-    membersToReassign.forEach((mUid) => {
-      updates[`users/${mUid}/gameTeamId`] = null;
-    });
-    if (teamToDelete.sponsorUid) {
-      updates[`users/${teamToDelete.sponsorUid}/gameTeamId`] = null;
-    }
-  }
-
-  // Delete team record completely from RTDB
-  updates[`gameTeams/${teamToDelete.id}`] = null;
-
-  await update(ref(rtdb), updates);
-
-  return {
-    deletedTeam: teamToDelete,
-    survivingTeams,
-    distributedMembers,
-    pointsPerTeam,
-  };
-}
-
-/**
- * Automatically checks if weeklyEliminationDeadline has passed, and executes processWeeklyElimination.
- * Uses atomic lock to ensure single execution across all connected clients.
- */
-export async function checkAndProcessEliminationIfDue(tournamentId: string = 'bbcn_cup_2026'): Promise<{
+/** Admin only: asks the server to run a due elimination and rewrite scores now. */
+export async function checkAndProcessEliminationIfDue(): Promise<{
   processed: boolean;
   eliminatedTeamName?: string;
   reason?: string;
 }> {
-  if (!rtdb) return { processed: false, reason: 'RTDB not ready' };
-
-  const tourneySnap = await get(ref(rtdb, `gameTournaments/${tournamentId}`));
-  if (!tourneySnap.exists()) return { processed: false, reason: 'Tournament not found' };
-
-  const tourney = tourneySnap.val();
-  if (!tourney.weeklyEliminationDeadline) {
-    return { processed: false, reason: 'No deadline configured' };
-  }
-
-  const deadlineMs = new Date(tourney.weeklyEliminationDeadline).getTime();
-  if (Number.isNaN(deadlineMs)) {
-    return { processed: false, reason: 'Invalid deadline format' };
-  }
-
-  const nowMs = Date.now();
-  if (nowMs < deadlineMs) {
-    return { processed: false, reason: 'Deadline has not passed yet' };
-  }
-
-  // Atomic lock: a read-then-write let two clients both pass and eliminate two teams.
-  const lock = await runTransaction(
-    ref(rtdb, `gameTournaments/${tournamentId}/eliminationLock`),
-    (current) => (current ? undefined : true)
-  );
-  if (!lock.committed) {
-    return { processed: false, reason: 'Elimination already in progress' };
-  }
-
-  // Re-check after acquiring: another client may have just finished and moved the deadline.
-  const fresh = (await get(ref(rtdb, `gameTournaments/${tournamentId}/weeklyEliminationDeadline`))).val();
-  if (Date.now() < new Date(fresh).getTime()) {
-    await update(ref(rtdb), { [`gameTournaments/${tournamentId}/eliminationLock`]: null });
-    return { processed: false, reason: 'Deadline has not passed yet' };
-  }
-
   try {
-    const result = await processWeeklyElimination(tournamentId);
-    await update(ref(rtdb), {
-      [`gameTournaments/${tournamentId}/eliminationLock`]: null,
-      [`gameTournaments/${tournamentId}/lastEliminatedTeamName`]: result.eliminatedTeam.name,
-      [`gameTournaments/${tournamentId}/lastEliminatedAt`]: new Date().toISOString(),
-    });
-
-    return {
-      processed: true,
-      eliminatedTeamName: result.eliminatedTeam.name,
-    };
+    const { data } = await recalculateScoresCallable();
+    return data.eliminated.length
+      ? { processed: true, eliminatedTeamName: data.eliminated.join(', ') }
+      : { processed: false, reason: 'No elimination due' };
   } catch (err: any) {
-    await update(ref(rtdb), {
-      [`gameTournaments/${tournamentId}/eliminationLock`]: null,
-    });
-    return {
-      processed: false,
-      reason: err?.message || 'Failed to process elimination',
-    };
+    return { processed: false, reason: err?.message || 'Failed to sync with server' };
   }
 }
 
