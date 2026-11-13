@@ -1,6 +1,8 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { Alert, Platform, StyleSheet, Text, TouchableOpacity, View, Image, TextInput, Modal, TouchableWithoutFeedback } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { ref, update } from 'firebase/database';
+import { rtdb } from '../../../firebase.config';
 import { StackScreenProps } from '@react-navigation/stack';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { AdminLayout } from '../components/layout/AdminLayout';
@@ -430,6 +432,10 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
     const candidateIds = new Set<string>([
       ...(event.attendees || []),
       ...Object.keys(event.attendanceRecords || {}),
+      // Members who sent a substitute leave `attendees`; keep them listed so the +500 can be awarded.
+      ...Object.entries(event.attendanceDetails || {})
+        .filter(([, d]) => d?.status === 'substituted')
+        .map(([uid]) => uid),
     ]);
 
     return Array.from(candidateIds)
@@ -450,7 +456,9 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
           chapterName: matchedChapter?.name || 'Unknown Chapter',
           hasBadge: record?.hasBadge !== false,
           hasDressCode: record?.hasDressCode !== false,
-          isSubstitute: record?.isSubstitute === true,
+          isSubstitute:
+            record?.isSubstitute === true ||
+            (!record && event.attendanceDetails?.[uid]?.status === 'substituted'),
         };
       })
       .sort((a, b) => {
@@ -479,7 +487,23 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
   }, [event]);
 
   const presentCount = event?.checkedInUsers?.length || 0;
-  const eventQrValue = `netconnect:event-checkin:${eventId}`;
+  // Rotating check-in token: a static QR (just the event id) could be rebuilt at home.
+  const [checkinToken, setCheckinToken] = useState('');
+  useEffect(() => {
+    if (!rtdb || !eventId) return;
+    let previous = '';
+    const rotate = () => {
+      const current = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      update(ref(rtdb, `events/${eventId}/checkinTokens`), { current, previous: previous || null })
+        .then(() => setCheckinToken(current))
+        .catch(() => {});
+      previous = current;
+    };
+    rotate();
+    const timer = setInterval(rotate, 60 * 1000);
+    return () => clearInterval(timer);
+  }, [eventId]);
+  const eventQrValue = checkinToken ? `netconnect:event-checkin:${eventId}:${checkinToken}` : '';
 
   const openEditModal = (row: AttendanceRow) => {
     setEditingRow(row);
@@ -688,13 +712,17 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
           <View style={styles.qrTextWrap}>
             <Text style={styles.sectionTitle}>Event Attendance QR</Text>
             <Text style={styles.sectionHint}>
-              Show this event QR to attendees. They will scan it from their own event details screen to mark attendance.
+              Show this live QR to attendees. It changes every minute, so screenshots stop working. Keep this screen open during check-in.
             </Text>
           </View>
           <Ionicons name="qr-code-outline" size={22} color={colors.primary} />
         </View>
         <View style={styles.qrCodeWrap}>
-          <QrCode value={eventQrValue} size={220} />
+          {eventQrValue ? (
+            <QrCode value={eventQrValue} size={220} />
+          ) : (
+            <Text style={styles.sectionHint}>Generating live QR…</Text>
+          )}
         </View>
         <Text style={styles.qrMeta}>{event.title}</Text>
         <Text style={styles.qrMetaSub}>{eventId}</Text>

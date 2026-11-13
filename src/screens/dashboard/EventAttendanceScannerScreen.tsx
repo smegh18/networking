@@ -16,15 +16,10 @@ import type { DashboardStackParamList, Event } from '../../types';
 
 type Props = StackScreenProps<DashboardStackParamList, 'EventAttendanceScanner'>;
 
-function parseEventIdFromQr(value: string): string | null {
-  const trimmed = value.trim();
-  const directMatch = trimmed.match(/^netconnect:event-checkin:([^:]+)$/i);
-  if (directMatch) return directMatch[1];
-
-  const legacyMatch = trimmed.match(/^netconnect:attendance:([^:]+):([^:]+)$/i);
-  if (legacyMatch) return legacyMatch[1];
-
-  return null;
+/** QR is `netconnect:event-checkin:{eventId}:{token}`; the token rotates on the admin's live QR screen. */
+function parseEventQr(value: string): { eventId: string; token: string } | null {
+  const match = value.trim().match(/^netconnect:event-checkin:([^:]+):([^:]+)$/i);
+  return match ? { eventId: match[1], token: match[2] } : null;
 }
 
 const EventAttendanceScannerScreen: React.FC<Props> = ({ navigation, route }) => {
@@ -39,9 +34,10 @@ const EventAttendanceScannerScreen: React.FC<Props> = ({ navigation, route }) =>
   const handleBarcodeScanned = async ({ data }: BarcodeScanningResult) => {
     if (scanState !== 'idle' || !currentUser) return;
 
-    const scannedEventId = parseEventIdFromQr(data);
-    if (!scannedEventId) {
-      setScanMessage('This QR is not a valid event attendance code.');
+    const scanned = parseEventQr(data);
+    const scannedEventId = scanned?.eventId;
+    if (!scanned) {
+      setScanMessage('This QR is not a valid or current event attendance code. Scan the live QR shown by the admin.');
       setScanState('done');
       return;
     }
@@ -63,6 +59,10 @@ const EventAttendanceScannerScreen: React.FC<Props> = ({ navigation, route }) =>
       }
 
       const latestEvent = { id: eventId, ...(eventSnap.val() as Omit<Event, 'id'>) } as Event;
+      const tokens = latestEvent.checkinTokens;
+      if (!tokens || (scanned.token !== tokens.current && scanned.token !== tokens.previous)) {
+        throw new Error('This QR code has expired. Scan the live QR shown by the admin.');
+      }
       const today = new Date().toISOString().split('T')[0];
       const eventDay = String(latestEvent.date || '').split('T')[0];
       if (eventDay && eventDay !== today) {

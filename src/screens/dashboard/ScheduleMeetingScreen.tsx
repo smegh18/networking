@@ -28,7 +28,7 @@ import { Avatar } from '../../components/ui/Avatar';
 import { useAuthStore } from '../../stores/authStore';
 import { useDropdownMaxHeight } from '../../hooks/useKeyboardHeight';
 import { colors, typography, spacing, borderRadius, layout, breakpoints, shadows } from '../../theme';
-import type { DashboardStackParamList, User, Chapter } from '../../types';
+import type { DashboardStackParamList, User, Chapter, Ask } from '../../types';
 import { normalizeText, normalizeTextLower, openWhatsAppWithMessage, shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import { fetchCollection } from '../../services/firebase/realtimeDb';
 import { getChapterName } from '../../utils/chapter';
@@ -293,9 +293,16 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
     setIsSubmitting(true);
     try {
       if (isGiveReferralMode && askId) {
-        const receiverName = selectedMember?.name ?? memberSearch.trim();
-        const receiverId = selectedMember?.uid ?? '';
+        // The referral goes TO the asker; the picked/typed person is the contact who can serve them.
+        // (Previously receiver was the contact and contact was the giver, so askers never saw it
+        // and no business could link back for "deal done".)
+        const contactName = selectedMember?.name ?? memberSearch.trim();
         const phone = selectedMember?.phone ?? contactNumber.trim();
+        const askSnap = await get(ref(rtdb, `asks/${askId}`));
+        const ask = askSnap.val() as Ask | null;
+        if (!ask?.askerUid) throw new Error('This ask no longer exists.');
+        const receiverId = ask.askerUid;
+        const receiverName = ask.askerName || 'Member';
         const referralRef = push(ref(rtdb, 'referrals'));
         await set(referralRef, {
           giverId: currentUser?.uid || '',
@@ -304,7 +311,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
           receiverName,
           askId,
           businessDescription: askDescription || '',
-          contactName: currentUser?.name || '',
+          contactName,
           contactPhone: phone,
           status: 'pending',
           amount: 0,

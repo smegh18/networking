@@ -181,6 +181,8 @@ export interface Event {
   attendanceRecords?: Record<string, EventCheckInRecord>;
   /** UIDs that have been marked present at the event. */
   checkedInUsers?: string[];
+  /** Rotating check-in tokens written by the admin's live QR screen. */
+  checkinTokens?: { current?: string; previous?: string | null };
   /** UIDs that have viewed this event. */
   viewedBy?: string[];
   imageURL: string;
