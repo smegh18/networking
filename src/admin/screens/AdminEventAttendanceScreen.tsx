@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Platform, StyleSheet, Text, TouchableOpacity, View, Image, TextInput, Modal, TouchableWithoutFeedback } from 'react-native';
+import { Alert, Platform, StyleSheet, Text, TouchableOpacity, View, Image, TextInput, Modal, TouchableWithoutFeedback } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StackScreenProps } from '@react-navigation/stack';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
@@ -13,13 +13,14 @@ import { ADMIN_LAYOUT } from '../constants/layout';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useAuthStore } from '../../stores/authStore';
 import { borderRadius, colors, shadows, spacing, typography } from '../../theme';
-import type { Event, EventCheckInSource, EventCheckInStatus, User, Chapter } from '../../types';
+import type { Event, EventCheckInSource, EventCheckInStatus, User, Chapter, VisitorInvite } from '../../types';
 import type { AdminStackParamList } from '../types/admin';
 import {
   formatAttendanceDisplay,
   formatAttendanceLocalInput,
   parseAttendanceLocalInput,
   saveEventCheckInRecord,
+  setVisitorAttended,
 } from '../services/attendanceAdmin';
 import { isEventVisibleToChapter } from '../../utils/eventAudience';
 import { calculateChapterMeetingPoints } from '../../services/firebase/tournamentScoring';
@@ -390,6 +391,22 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
   const { items: events, loading: eventsLoading } = useRealtimeCollection<Event>('events');
   const { items: users, loading: usersLoading } = useRealtimeCollection<User>('users', 'uid');
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
+  const { items: allVisitorInvites } = useRealtimeCollection<VisitorInvite>('visitorInvites');
+  const eventVisitors = useMemo(
+    () => allVisitorInvites.filter((v) => v.eventId === eventId && v.status !== 'rejected'),
+    [allVisitorInvites, eventId],
+  );
+  const [savingVisitorId, setSavingVisitorId] = useState<string | null>(null);
+  const toggleVisitorAttended = async (v: VisitorInvite) => {
+    setSavingVisitorId(v.id);
+    try {
+      await setVisitorAttended(v.id, v.status !== 'attended', currentAdmin?.uid);
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to update visitor.');
+    } finally {
+      setSavingVisitorId(null);
+    }
+  };
 
   const event = useMemo(
     () => events.find((item) => item.id === eventId) ?? null,
@@ -681,6 +698,39 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
         <Text style={styles.qrMeta}>{event.title}</Text>
         <Text style={styles.qrMetaSub}>{eventId}</Text>
+      </View>
+
+      <View style={styles.qrCard}>
+        <Text style={styles.sectionTitle}>Visitors ({eventVisitors.length})</Text>
+        <Text style={styles.sectionHint}>
+          Mark visitors who actually came. Only attended visitors earn the inviter tournament points.
+        </Text>
+        {eventVisitors.length === 0 ? (
+          <Text style={styles.sectionHint}>No visitors invited to this event.</Text>
+        ) : (
+          eventVisitors.map((v) => {
+            const attended = v.status === 'attended';
+            return (
+              <View key={v.id} style={visitorStyles.row}>
+                <View style={visitorStyles.info}>
+                  <Text style={visitorStyles.name}>{v.name}{v.businessName ? ` (${v.businessName})` : ''}</Text>
+                  <Text style={styles.sectionHint}>Invited by {v.inviterName || 'Member'}</Text>
+                </View>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={attended ? `Unmark ${v.name} as attended` : `Mark ${v.name} as attended`}
+                  disabled={savingVisitorId === v.id}
+                  onPress={() => toggleVisitorAttended(v)}
+                  style={[visitorStyles.button, attended && visitorStyles.buttonOn]}
+                >
+                  <Text style={[visitorStyles.buttonText, attended && visitorStyles.buttonTextOn]}>
+                    {savingVisitorId === v.id ? 'Saving…' : attended ? 'Attended ✓' : 'Mark attended'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            );
+          })
+        )}
       </View>
 
       <View style={styles.tableSection}>
@@ -1043,4 +1093,14 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     marginTop: 2,
   },
+});
+
+const visitorStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
+  info: { flex: 1 },
+  name: { ...typography.body, color: colors.text, fontWeight: '600' },
+  button: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: borderRadius.md, borderWidth: 1, borderColor: colors.primary },
+  buttonOn: { backgroundColor: colors.primary },
+  buttonText: { ...typography.caption, color: colors.primary, fontWeight: '600' },
+  buttonTextOn: { color: '#FFFFFF' },
 });

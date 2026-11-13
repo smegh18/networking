@@ -158,3 +158,13 @@ export async function saveEventCheckInRecord(args: {
 
   return nextRecord;
 }
+
+/** Admin marks an invited visitor as attended (only 'attended' visitors earn tournament points). */
+export async function setVisitorAttended(inviteId: string, attended: boolean, adminUid?: string): Promise<void> {
+  if (!rtdb) throw new Error('Realtime Database not initialized');
+  await update(ref(rtdb, `visitorInvites/${inviteId}`), {
+    status: attended ? 'attended' : 'accepted',
+    attendedMarkedBy: attended ? adminUid || null : null,
+    updatedAt: new Date().toISOString(),
+  });
+}
