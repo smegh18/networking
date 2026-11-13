@@ -160,7 +160,10 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
     // Respective referrals received by current user (filtered by selected referrer if one is selected)
     const availableReferralContacts = useMemo(() => {
         if (!currentUser?.uid) return [];
-        let list = referrals.filter((r) => r.receiverId === currentUser.uid);
+        // Completed (business already approved) or lost referrals can't take another business entry.
+        let list = referrals.filter(
+            (r) => r.receiverId === currentUser.uid && r.status !== 'completed' && r.status !== 'lost',
+        );
         if (selectedReferredBy?.uid) {
             list = list.filter((r) => r.giverId === selectedReferredBy.uid);
         }
@@ -505,13 +508,18 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
                                         businessType === bt.value && styles.dropdownItemActive,
                                     ]}
                                     onPress={() => {
-                                        setBusinessType(bt.value);
-                                        setShowTypeDropdown(false);
-                                        if (bt.value !== 'referral') {
+                                        // Clear member/referral picks on type change: a stale pick
+                                        // sent the entry to the wrong approver or auto-approved it.
+                                        if (bt.value !== businessType) {
+                                            setSelectedUser(null);
+                                            setUserQuery('');
+                                            setSelectedReferral(null);
                                             setSelectedReferredBy(null);
                                             setReferredByQuery('');
                                             setShowReferredByResults(false);
                                         }
+                                        setBusinessType(bt.value);
+                                        setShowTypeDropdown(false);
                                     }}
                                 >
                                     <Ionicons

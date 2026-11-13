@@ -4,6 +4,7 @@ import { StackScreenProps } from '@react-navigation/stack';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { get, ref, update } from 'firebase/database';
 import { rtdb } from '../../../firebase.config';
+import { getEventStartMs } from '../../admin/services/attendanceAdmin';
 import { ScreenWrapper } from '../../components/layout/ScreenWrapper';
 import { Header } from '../../components/layout/Header';
 import { Card } from '../../components/ui/Card';
@@ -73,14 +74,7 @@ const EventAttendanceScannerScreen: React.FC<Props> = ({ navigation, route }) =>
         throw new Error('Attendance already marked for this event.');
       }
 
-      const getEventStartMs = () => {
-        const datePart = String(latestEvent.date || '').split('T')[0];
-        const timePart = String(latestEvent.time || '').trim();
-        if (!datePart || !timePart) return null;
-        const start = new Date(`${datePart}T${timePart}:00`).getTime();
-        return Number.isNaN(start) ? null : start;
-      };
-      const startMs = getEventStartMs();
+      const startMs = getEventStartMs(latestEvent);
       const nowMs = new Date(nowIso).getTime();
       const status = startMs && !Number.isNaN(nowMs) && nowMs - startMs > 15 * 60 * 1000 ? 'late' : 'present';
 

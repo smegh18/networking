@@ -291,7 +291,11 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
                     });
                 }
             } else if (newStatus === 'rejected') {
-                if (item.type === 'referral' && item.referralId) {
+                // Only reopen the referral if no other approved business still completes it.
+                const otherApproved = allBusiness.some(
+                    (b) => b.id !== item.id && b.referralId === item.referralId && b.status === 'approved',
+                );
+                if (item.type === 'referral' && item.referralId && !otherApproved) {
                     await updateRecord(`referrals/${item.referralId}`, {
                         status: 'pending',
                     });

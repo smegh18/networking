@@ -27,6 +27,7 @@ import type {
   BusinessConfig,
   Business,
   VisitorInvite,
+  GameTeam,
   CategoryRequest,
 } from '../../types';
 import type { AdminDashboardStats } from '../types/admin';
@@ -353,7 +354,16 @@ export async function activateUser(uid: string): Promise<void> {
 }
 
 export async function deleteUserDoc(uid: string): Promise<void> {
-  await remove(ref(rtdb, `users/${uid}`));
+  // Also drop the user from tournament rosters, or they keep counting in team size and splits.
+  const teamsSnap = await get(ref(rtdb, 'gameTeams'));
+  const updates: Record<string, unknown> = { [`users/${uid}`]: null };
+  Object.entries((teamsSnap.val() || {}) as Record<string, GameTeam>).forEach(([teamId, team]) => {
+    if (Array.isArray(team.memberUids) && team.memberUids.includes(uid)) {
+      updates[`gameTeams/${teamId}/memberUids`] = team.memberUids.filter((m) => m !== uid);
+      updates[`gameTeams/${teamId}/memberJoinedAt/${uid}`] = null;
+    }
+  });
+  await update(ref(rtdb), updates);
 }
 
 export async function setPresidentCredentials(targetUid: string, password: string): Promise<void> {
@@ -454,7 +464,12 @@ async function syncEventsAfterChapterDelete(deletedChapterId: string): Promise<v
     }
 
     updates[`events/${event.id}/chapterIds`] = nextChapterIds;
-    updates[`events/${event.id}/chapterId`] = nextChapterIds.length > 0 ? nextChapterIds[0] : 'all';
+    if (nextChapterIds.length > 0) {
+      updates[`events/${event.id}/chapterId`] = nextChapterIds[0];
+    } else {
+      // Its only audience is gone: cancel rather than widen it to every chapter (and remind everyone).
+      updates[`events/${event.id}/status`] = 'cancelled';
+    }
     updates[`events/${event.id}/updatedAt`] = toISO();
   });
 

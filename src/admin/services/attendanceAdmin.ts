@@ -7,12 +7,23 @@ export type AttendanceUserIdentity = Pick<User, 'uid' | 'name' | 'phone' | 'emai
 
 const LATE_THRESHOLD_MINUTES = 15;
 
-function getEventStartMs(event: Event): number | null {
+/** Accepts "07:30", "7:30", "10:00 AM", "7:30pm". Returns null when unparseable. */
+export function getEventStartMs(event: Pick<Event, 'date' | 'time'>): number | null {
   const datePart = String(event.date || '').split('T')[0];
-  const timePart = String(event.time || '').trim();
-  if (!datePart || !timePart) return null;
-  const start = new Date(`${datePart}T${timePart}:00`);
-  const ms = start.getTime();
+  const m = String(event.time || '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?m\.?)?$/i);
+  if (!datePart || !m) return null;
+  let hours = Number(m[1]);
+  const minutes = Number(m[2]);
+  const meridiem = m[3]?.[0].toLowerCase();
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null;
+    hours = (hours % 12) + (meridiem === 'p' ? 12 : 0);
+  }
+  if (hours > 23 || minutes > 59) return null;
+  const hh = String(hours).padStart(2, '0');
+  const mm = String(minutes).padStart(2, '0');
+  // shortcut: parsed in device-local time; correct while admins/members are in IST.
+  const ms = new Date(`${datePart}T${hh}:${mm}:00`).getTime();
   return Number.isNaN(ms) ? null : ms;
 }
 

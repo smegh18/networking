@@ -1,4 +1,4 @@
-import { get, ref, push, update } from 'firebase/database';
+import { get, ref, push, update, runTransaction } from 'firebase/database';
 import { rtdb } from '../../firebase.config';
 import type { Event, User } from '../types';
 
@@ -92,6 +92,12 @@ export async function checkAndDispatchEventReminders(): Promise<number> {
         // Check if within window
         const inWindow = timeUntil <= window.durationMs && timeUntil > window.durationMs - window.toleranceMs;
         if (inWindow && !remindersSent[window.key]) {
+          // Claim atomically: every member's app (and the server) runs this check.
+          const claim = await runTransaction(
+            ref(rtdb, `events/${event.id}/remindersSent/${window.key}`),
+            (current) => (current ? undefined : true),
+          );
+          if (!claim.committed) continue;
           // Identify recipient users
           const targetChapterIds = event.chapterIds && event.chapterIds.length > 0
             ? event.chapterIds
@@ -125,9 +131,6 @@ export async function checkAndDispatchEventReminders(): Promise<number> {
               };
             }
           }
-
-          // Mark reminder sent on the event
-          updates[`events/${event.id}/remindersSent/${window.key}`] = true;
 
           await update(ref(rtdb), updates);
           sentCount++;

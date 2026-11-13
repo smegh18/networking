@@ -143,13 +143,14 @@ export function buildMemberPointsSummary(args: {
   const scheduledOneOnOneCount = meetings.filter(
     (meeting) =>
       (meeting.type === 'one_on_one' || meeting.type === 'b2b')
-      && meeting.status !== 'rejected'
+      // Same rule as tournament scoring: only meetings that happened count.
+      && (meeting.status === 'accepted' || meeting.status === 'completed')
       && (meeting.requesterId === uid || meeting.requesteeId === uid),
   ).length;
   pushBreakdown(
     breakdown,
     'one_on_one_scheduled',
-    'Scheduled B-2-B meetings',
+    'B-2-B meetings held',
     scheduledOneOnOneCount,
     POINT_VALUES.oneOnOneMeeting,
   );
@@ -188,11 +189,14 @@ export function buildMemberPointsSummary(args: {
     asksClosedCount,
     POINT_VALUES.askClosed,
   );
-  const visitorInviteCount = visitorInvites.filter((invite) => invite.inviterUid === uid).length;
+  // Same rule as tournament scoring: only visitors an admin marked attended count.
+  const visitorInviteCount = visitorInvites.filter(
+    (invite) => invite.inviterUid === uid && invite.status === 'attended',
+  ).length;
   pushBreakdown(
     breakdown,
     'visitor_invite',
-    'Visitor invites sent',
+    'Visitors attended',
     visitorInviteCount,
     POINT_VALUES.visitorInviteSent,
   );

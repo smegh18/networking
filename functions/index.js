@@ -925,24 +925,22 @@ exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun
       const parts = dateStr.split('-');
       if (parts.length !== 3) continue;
 
-      const dateObj = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      // Event times are entered in IST; the server runs in UTC.
+      let hours = 9;
+      let mins = 0;
       if (ev.time) {
         const match = ev.time.match(/(\d+):(\d+)\s*(AM|PM)?/i);
         if (match) {
-          let hours = parseInt(match[1], 10);
-          const mins = parseInt(match[2], 10);
+          hours = parseInt(match[1], 10);
+          mins = parseInt(match[2], 10);
           const ampm = match[3] ? match[3].toUpperCase() : null;
           if (ampm === 'PM' && hours < 12) hours += 12;
           if (ampm === 'AM' && hours === 12) hours = 0;
-          dateObj.setHours(hours, mins, 0, 0);
-        } else {
-          dateObj.setHours(9, 0, 0, 0);
         }
-      } else {
-        dateObj.setHours(9, 0, 0, 0);
       }
-
-      const startTime = dateObj.getTime();
+      const IST_OFFSET_MS = 330 * 60 * 1000;
+      const startTime =
+        Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), hours, mins) - IST_OFFSET_MS;
       const timeUntil = startTime - now;
       if (timeUntil < 0) continue;
 
@@ -951,6 +949,10 @@ exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun
       for (const win of REMINDER_WINDOWS) {
         const inWindow = timeUntil <= win.ms && timeUntil > win.ms - win.tol;
         if (inWindow && !remindersSent[win.key]) {
+          // Claim atomically so the app-side reminder check can't send the same batch.
+          const claim = await RTDB.ref(`events/${eventId}/remindersSent/${win.key}`)
+            .transaction((current) => (current ? undefined : true));
+          if (!claim.committed) continue;
           const targetChapterIds = ev.chapterIds && ev.chapterIds.length > 0
             ? ev.chapterIds
             : ev.chapterId
@@ -980,7 +982,6 @@ exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun
             }
           }
 
-          updates[`events/${eventId}/remindersSent/${win.key}`] = true;
         }
       }
     }
