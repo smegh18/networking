@@ -413,6 +413,8 @@ exports.syncMyAccount = functions.region('us-central1').https.onCall(async (_dat
   const userRef = RTDB.ref(`users/${uid}`);
   const snap = await userRef.once('value');
   if (!snap.exists()) {
+    const linkedTo = await linkExistingProfile(uid, authUser.phoneNumber);
+    if (linkedTo) return { ok: true, linkedTo };
     await userRef.set({
       uid,
       email: authUser.email || '',
@@ -461,11 +463,28 @@ exports.syncMyAccount = functions.region('us-central1').https.onCall(async (_dat
  * Auth trigger: ensure RTDB has a user record stub for new Auth accounts.
  * This prevents "Auth exists but RTDB missing" conflicts when users abandon signup mid-way.
  */
+/**
+ * Admin-created profiles are keyed `u_<timestamp>`, not by the member's Auth uid. When an Auth
+ * account's verified phone matches such a profile, record authLinks/{authUid} = profileKey so the
+ * app opens that profile and DB rules treat the member as its owner. Clients cannot write authLinks.
+ */
+async function linkExistingProfile(uid, phoneNumber) {
+  if (!phoneNumber) return '';
+  const existing = await RTDB.ref(`authLinks/${uid}`).once('value');
+  if (existing.exists()) return String(existing.val());
+  const key = await findRtdbUidByPhone(phoneNumber, { loginOnly: true });
+  if (!key || key === uid) return '';
+  await RTDB.ref(`authLinks/${uid}`).set(key);
+  return key;
+}
+
 exports.onAuthUserCreated = functions.region('us-central1').auth.user().onCreate(async (user) => {
   const uid = user.uid;
   const userRef = RTDB.ref(`users/${uid}`);
   const snap = await userRef.once('value');
   if (snap.exists()) return;
+  // An existing profile with this phone: link to it instead of creating an empty duplicate.
+  if (await linkExistingProfile(uid, user.phoneNumber)) return;
 
   await userRef.set({
     uid,

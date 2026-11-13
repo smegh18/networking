@@ -11,7 +11,8 @@
     "build:web": "expo export --platform web",
     "deploy": "firebase deploy --only hosting --project bbcn-networking",
     "deploy:web": "expo export --platform web && firebase deploy --only hosting --project bbcn-networking",
-    "build:engine": "node scripts/build-engine.js"
+    "build:engine": "node scripts/build-engine.js",
+    "build:rules": "node scripts/build-rules.js"
   },
   "engines": {
     "node": ">=20.19.4"

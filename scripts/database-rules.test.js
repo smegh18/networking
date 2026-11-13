@@ -1,4 +1,5 @@
 // Emulator test for database.rules.json via the RTDB REST API (no extra dependencies).
+// Rebuild rules first: npm run build:rules
 // Run: npx firebase emulators:exec --only database --project demo-test "node scripts/database-rules.test.js"
 // The emulator accepts unsigned JWTs, so we mint fake ID tokens per uid.
 const assert = require('assert');
@@ -36,12 +37,25 @@ const ok = async (name, p, expect) => {
       alice: { role: 'member', leadershipRole: 'member', isActive: true, name: 'Alice' },
       pending: { role: 'member', leadershipRole: 'member', isActive: false, name: 'Pending' },
       u_123: { role: 'member', isActive: true, name: 'Legacy key user' },
+      u_legacy: { role: 'member', isActive: true, name: 'Linked legacy user' },
+      giver: { role: 'member', isActive: true },
+      recv: { role: 'member', isActive: true },
+      other: { role: 'member', isActive: true },
+      abandon: { role: 'member', isActive: false, profileComplete: false },
     },
     gameTournaments: { t1: { status: 'active', titleSponsorUid: 'admin1', eliminationLock: null } },
     chapters: { c1: { name: 'C1' } },
     events: { e1: { title: 'Meet', checkinTokens: { current: 'tokNow', previous: 'tokOld' } } },
     gameTeams: { team1: { name: 'A', points: 10, memberUids: ['alice'] } },
     gameTwistEntries: { tw1: { memberUid: 'alice', status: 'pending' } },
+    authLinks: { linkedAuth: 'u_legacy' },
+    business: {
+      b1: { givenById: 'giver', givenToId: 'recv', status: 'pending', amount: 1000, type: 'one_on_one' },
+      bRef: { givenById: '', referredById: 'giver', givenToId: 'recv', status: 'pending', amount: 500, type: 'referral' },
+    },
+    meetings: { m1: { requesterId: 'giver', requesteeId: 'recv', status: 'pending' } },
+    referrals: { r1: { giverId: 'giver', receiverId: 'recv', status: 'pending' } },
+    visitorInvites: { v1: { inviterUid: 'giver', status: 'pending', name: 'V' } },
   }, 'owner');
 
   // Unauthenticated
@@ -61,7 +75,11 @@ const ok = async (name, p, expect) => {
   await ok('pending user deletes isActive', req('DELETE', 'users/pending/isActive', undefined, 'pending'), false);
   await ok('member deletes another user', req('DELETE', 'users/pending', undefined, 'alice'), false);
   await ok('member writes pinHash', req('PATCH', 'users/alice', { pinHash: 'x' }, 'alice'), false);
-  await ok('legacy-key profile edit', req('PATCH', 'users/u_123', { name: 'L2' }, 'someAuthUid'), true);
+  await ok('stranger edits another profile', req('PATCH', 'users/u_123', { name: 'L2' }, 'someAuthUid'), false);
+  await ok('linked account edits its legacy profile', req('PATCH', 'users/u_legacy', { name: 'L2' }, 'linkedAuth'), true);
+  await ok('member writes authLinks', req('PUT', 'authLinks/other', 'u_legacy', 'other'), false);
+  await ok('abandon own pending registration', req('DELETE', 'users/abandon', undefined, 'abandon'), true);
+  await ok('active member deletes own record', req('DELETE', 'users/other', undefined, 'other'), false);
 
   // Registration
   await ok('register as pending member', req('PUT', 'users/newbie', { role: 'member', leadershipRole: 'member', isActive: false, name: 'N' }, 'newbie'), true);
@@ -104,6 +122,34 @@ const ok = async (name, p, expect) => {
   await ok('member writes team points', req('PATCH', 'gameTeams/team1', { points: 99999 }, 'pending'), false);
   await ok('member edits team roster', req('PUT', 'gameTeams/team1/memberUids', ['pending'], 'pending'), false);
   await ok('admin edits team roster', req('PUT', 'gameTeams/team1/memberUids', ['alice', 'pending'], 'admin1'), true);
+
+  // Phase 3: business, meetings, referrals, visitors belong to the people involved
+  await ok('receiver records pending deal', req('PUT', 'business/b2', { givenById: 'giver', givenToId: 'recv', status: 'pending', amount: 10 }, 'recv'), true);
+  await ok('receiver self-approves on create', req('PUT', 'business/b3', { givenById: 'giver', givenToId: 'recv', status: 'approved', amount: 10 }, 'recv'), false);
+  await ok('outside-giver deal auto-approved', req('PUT', 'business/b4', { givenById: '', givenToId: 'recv', status: 'approved', amount: 10 }, 'recv'), true);
+  await ok('record deal for another receiver', req('PUT', 'business/b5', { givenById: 'giver', givenToId: 'other', status: 'pending', amount: 10 }, 'recv'), false);
+  await ok('receiver approves own deal', req('PATCH', 'business/b1', { status: 'approved' }, 'recv'), false);
+  await ok('stranger approves deal', req('PATCH', 'business/b1', { status: 'approved' }, 'other'), false);
+  await ok('giver inflates amount while approving', req('PATCH', 'business/b1', { status: 'approved', amount: 9999999 }, 'giver'), false);
+  await ok('giver approves deal', req('PATCH', 'business/b1', { status: 'approved' }, 'giver'), true);
+  await ok('approved deal edited by receiver', req('PATCH', 'business/b1', { amount: 5 }, 'recv'), false);
+  await ok('referrer approves referral deal', req('PATCH', 'business/bRef', { status: 'approved' }, 'giver'), true);
+  await ok('requester creates meeting', req('PUT', 'meetings/m2', { requesterId: 'giver', requesteeId: 'recv', status: 'pending' }, 'giver'), true);
+  await ok('create meeting as another requester', req('PUT', 'meetings/m3', { requesterId: 'recv', requesteeId: 'other', status: 'pending' }, 'giver'), false);
+  await ok('create pre-accepted meeting', req('PUT', 'meetings/m4', { requesterId: 'giver', requesteeId: 'recv', status: 'accepted' }, 'giver'), false);
+  await ok('requester accepts own request', req('PATCH', 'meetings/m1', { status: 'accepted' }, 'giver'), false);
+  await ok('stranger accepts meeting', req('PATCH', 'meetings/m1', { status: 'accepted' }, 'other'), false);
+  await ok('requestee accepts meeting', req('PATCH', 'meetings/m1', { status: 'accepted' }, 'recv'), true);
+  await ok('requester marks meeting viewed', req('PATCH', 'meetings/m1', { viewedBy: ['giver'] }, 'giver'), true);
+  await ok('giver creates referral', req('PUT', 'referrals/r2', { giverId: 'giver', receiverId: 'recv', status: 'pending' }, 'giver'), true);
+  await ok('referral as another giver', req('PUT', 'referrals/r3', { giverId: 'recv', receiverId: 'other', status: 'pending' }, 'giver'), false);
+  await ok('receiver updates referral status', req('PATCH', 'referrals/r1', { status: 'contacted' }, 'recv'), true);
+  await ok('stranger completes referral', req('PATCH', 'referrals/r1', { status: 'completed' }, 'other'), false);
+  await ok('ask closer marks referral lost', req('PUT', 'referrals/r1/status', 'lost', 'other'), true);
+  await ok('inviter creates invite', req('PUT', 'visitorInvites/v2', { inviterUid: 'giver', status: 'pending' }, 'giver'), true);
+  await ok('inviter marks own visitor attended', req('PATCH', 'visitorInvites/v1', { status: 'attended' }, 'giver'), false);
+  await ok('invite created as attended', req('PUT', 'visitorInvites/v3', { inviterUid: 'giver', status: 'attended' }, 'giver'), false);
+  await ok('admin marks visitor attended', req('PATCH', 'visitorInvites/v1', { status: 'attended' }, 'admin1'), true);
 
   console.log('\nALL RULE CHECKS PASSED');
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

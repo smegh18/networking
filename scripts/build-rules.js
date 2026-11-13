@@ -1,0 +1,155 @@
+// Generates database.rules.json. Edit the rules here, then run: npm run build:rules
+// (and test: npx firebase emulators:exec --only database --project demo-test "node scripts/database-rules.test.js")
+const fs = require('fs');
+const path = require('path');
+
+const SIGNED_IN = 'auth != null';
+const ADMIN =
+  "(root.child('users').child(auth.uid).child('role').val() === 'admin' || " +
+  "root.child('users').child(auth.uid).child('role').val() === 'superadmin')";
+// "This is me": my Auth uid, or the admin-created profile the server linked me to (authLinks).
+// The link must exist: otherwise null === null would make every empty field "me".
+const me = (x) =>
+  `(${x} === auth.uid || (root.child('authLinks').child(auth.uid).exists() && ${x} === root.child('authLinks').child(auth.uid).val()))`;
+const same = (field) => `newData.child('${field}').val() === data.child('${field}').val()`;
+const val = (node, field) => `${node}.child('${field}').val()`;
+const all = (...xs) => xs.map((x) => `(${x})`).join(' && ');
+const any = (...xs) => xs.map((x) => `(${x})`).join(' || ');
+const adminOnly = { '.write': `${SIGNED_IN} && ${ADMIN}` };
+
+const PRIVILEGED_USER_FIELDS = ['role', 'leadershipRole', 'isActive', 'gameRole', 'gamePoints', 'gameTeamId', 'gameJoinedAt'];
+
+const users = {
+  $uid: {
+    '.write': `${SIGNED_IN} && ${any(
+      ADMIN,
+      // edit my own profile, privileged fields unchanged
+      all('data.exists()', 'newData.exists()', me('$uid'), ...PRIVILEGED_USER_FIELDS.map(same)),
+      // self-registration: inactive member only
+      all(
+        '!data.exists()', '$uid === auth.uid',
+        "!newData.child('role').exists() || newData.child('role').val() === 'member'",
+        "!newData.child('leadershipRole').exists() || newData.child('leadershipRole').val() === 'member'",
+        "newData.child('isActive').val() !== true",
+        ...['gameRole', 'gamePoints', 'gameTeamId'].map((f) => `!newData.child('${f}').exists()`),
+      ),
+      // abandon my own unfinished registration
+      all('!newData.exists()', me('$uid'), "data.child('isActive').val() !== true", "data.child('role').val() !== 'admin'", "data.child('role').val() !== 'superadmin'"),
+    )}`,
+    pinHash: { '.validate': false },
+  },
+};
+
+// Business: recorded by the receiver (givenToId); approved by the giver, or the referrer for referral deals.
+const approver = (node) => any(me(val(node, 'givenById')), me(val(node, 'referredById')));
+const hasApprover = (node) => `${val(node, 'givenById')} !== '' && ${val(node, 'givenById')} !== null || ${val(node, 'referredById')} !== '' && ${val(node, 'referredById')} !== null`;
+const businessNode = {
+  $id: {
+    '.write': `${SIGNED_IN} && ${any(
+      ADMIN,
+      // create: by the receiver; auto-approved only when no member giver/referrer must approve
+      all('!data.exists()', me("newData.child('givenToId').val()"),
+        any("newData.child('status').val() === 'pending'", all("newData.child('status').val() === 'approved'", `!(${hasApprover('newData')})`))),
+      // receiver edits while still pending
+      all('data.exists()', 'newData.exists()', me("data.child('givenToId').val()"),
+        "data.child('status').val() === 'pending'", "newData.child('status').val() === 'pending'"),
+      // approver decides pending -> approved/rejected; deal details unchanged
+      all('data.exists()', 'newData.exists()', approver('data'), "data.child('status').val() === 'pending'",
+        "newData.child('status').val() === 'approved' || newData.child('status').val() === 'rejected'",
+        ...['amount', 'givenById', 'givenToId', 'referredById', 'referralId', 'type'].map(same)),
+    )}`,
+  },
+};
+
+const meetings = {
+  $id: {
+    '.write': `${SIGNED_IN} && ${any(
+      ADMIN,
+      all('!data.exists()', me("newData.child('requesterId').val()"), "newData.child('status').val() === 'pending'"),
+      all('data.exists()', 'newData.exists()', same('requesterId'), same('requesteeId'),
+        any(me("data.child('requesterId').val()"), me("data.child('requesteeId').val()")),
+        // only the invited person can accept or reject
+        any(same('status'), me("data.child('requesteeId').val()"))),
+    )}`,
+  },
+};
+
+const referrals = {
+  $id: {
+    '.write': `${SIGNED_IN} && ${any(
+      ADMIN,
+      all('!data.exists()', me("newData.child('giverId').val()")),
+      all('data.exists()', 'newData.exists()', same('giverId'), same('receiverId'), same('askId'),
+        any(me("data.child('giverId').val()"), me("data.child('receiverId').val()"))),
+    )}`,
+    // closing an ask marks its open referrals lost (earns nothing), done by whoever closed the ask
+    status: { '.write': `${SIGNED_IN} && newData.val() === 'lost'` },
+    viewedBy: { '.write': SIGNED_IN },
+  },
+};
+
+const visitorInvites = {
+  $id: {
+    '.write': `${SIGNED_IN} && ${any(
+      ADMIN,
+      all('!data.exists()', me("newData.child('inviterUid').val()"), "newData.child('status').val() !== 'attended'"),
+      // inviter may edit, but only an admin marks a visitor attended (that is what scores)
+      all('data.exists()', 'newData.exists()', me("data.child('inviterUid').val()"), same('inviterUid'),
+        "newData.child('status').val() !== 'attended'", "data.child('status').val() !== 'attended'"),
+    )}`,
+  },
+};
+
+const events = {
+  $eventId: {
+    '.write': `${SIGNED_IN} && ${any(ADMIN, "!data.exists() && newData.child('status').val() === 'pending'")}`,
+    ...Object.fromEntries(
+      ['attendees', 'attendanceDetails', 'checkedInUsers', 'viewedBy', 'remindersSent', 'updatedAt']
+        .map((k) => [k, { '.write': SIGNED_IN }]),
+    ),
+    attendanceRecords: {
+      $uid: {
+        // self check-in only with the live rotating QR token shown by the admin screen
+        '.write': `${SIGNED_IN} && newData.exists() && newData.child('checkinToken').isString() && ${any(
+          "newData.child('checkinToken').val() === root.child('events').child($eventId).child('checkinTokens').child('current').val()",
+          "newData.child('checkinToken').val() === root.child('events').child($eventId).child('checkinTokens').child('previous').val()",
+        )}`,
+      },
+    },
+  },
+};
+
+const rules = {
+  rules: {
+    '.read': SIGNED_IN,
+    authLinks: { '.write': false },
+    users,
+    business: businessNode,
+    businesses: businessNode,
+    meetings,
+    referrals,
+    visitorInvites,
+    events,
+    gameTeams: adminOnly,
+    gameTournaments: adminOnly,
+    gameMiscPoints: adminOnly,
+    gameTwists: adminOnly,
+    gameTwistEntries: {
+      $entryId: {
+        '.write': `${SIGNED_IN} && ${any(ADMIN, all(
+          'newData.exists()',
+          "newData.child('status').val() === 'draft' || newData.child('status').val() === 'pending'",
+          "!newData.child('pointsAwarded').exists()", "!newData.child('reviewedBy').exists()",
+          "!data.exists() || data.child('status').val() === 'draft' || data.child('status').val() === 'pending'",
+        ))}`,
+      },
+    },
+    chapters: adminOnly,
+    ads: adminOnly,
+    notifications: { '.indexOn': ['userId'], '.write': SIGNED_IN },
+    $other: { '.write': SIGNED_IN },
+  },
+};
+
+fs.writeFileSync(path.join(__dirname, '..', 'database.rules.json'), `${JSON.stringify(rules, null, 2)}\n`);
+console.log('wrote database.rules.json');

@@ -58,6 +58,13 @@ export async function resolveUserProfileForFirebaseUser(firebaseUser: FirebaseUs
   if (directSnap.exists()) {
     return toUser(firebaseUser.uid, directSnap.val() as UserRecord);
   }
+  // Admin-created profile linked by the server (authLinks/{authUid} = profile key).
+  const linkSnap = await get(ref(rtdb, `authLinks/${firebaseUser.uid}`));
+  const linkedKey = linkSnap.exists() ? String(linkSnap.val()) : '';
+  if (linkedKey) {
+    const linkedSnap = await get(ref(rtdb, `users/${linkedKey}`));
+    if (linkedSnap.exists()) return toUser(linkedKey, linkedSnap.val() as UserRecord);
+  }
   return null;
 }
 
