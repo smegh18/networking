@@ -87,20 +87,19 @@ const EventAttendanceScannerScreen: React.FC<Props> = ({ navigation, route }) =>
       const checkedInUsers = new Set(latestEvent.checkedInUsers || []);
       checkedInUsers.add(currentUser.uid);
 
+      // Write only this member's record path: rewriting the whole map dropped
+      // concurrent check-ins from other members.
       await update(ref(rtdb, `events/${eventId}`), {
-        attendanceRecords: {
-          ...(latestEvent.attendanceRecords || {}),
-          [currentUser.uid]: {
-            ...(latestEvent.attendanceRecords?.[currentUser.uid] || {}),
-            status,
-            recordedAt: nowIso,
-            updatedAt: nowIso,
-            source: 'scanner',
-            updatedBy: currentUser.uid,
-            userName: currentUser.name,
-            userPhone: currentUser.phone,
-            userEmail: currentUser.email,
-          },
+        [`attendanceRecords/${currentUser.uid}`]: {
+          ...(latestEvent.attendanceRecords?.[currentUser.uid] || {}),
+          status,
+          recordedAt: nowIso,
+          updatedAt: nowIso,
+          source: 'scanner',
+          updatedBy: currentUser.uid,
+          userName: currentUser.name,
+          userPhone: currentUser.phone,
+          userEmail: currentUser.email,
         },
         checkedInUsers: Array.from(checkedInUsers),
         updatedAt: nowIso,

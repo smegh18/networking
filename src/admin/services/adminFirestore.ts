@@ -319,7 +319,7 @@ export async function createUserAdmin(
 ): Promise<void> {
   const now = toISO();
   await set(ref(rtdb, `users/${user.uid}`), {
-    ...user,
+    ...dropUndefined(user),
     createdAt: now,
     updatedAt: now,
   });
@@ -329,7 +329,12 @@ export async function updateUserAdmin(
   uid: string,
   data: Partial<User>,
 ): Promise<void> {
-  await update(ref(rtdb, `users/${uid}`), { ...data, updatedAt: toISO() });
+  await update(ref(rtdb, `users/${uid}`), { ...dropUndefined(data), updatedAt: toISO() });
+}
+
+/** RTDB rejects undefined values; omitted keys leave existing data unchanged. */
+function dropUndefined<T extends object>(obj: T): Partial<T> {
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
 
 export async function updateUserRole(
@@ -600,8 +605,9 @@ export async function getAllMeetingsAdmin(): Promise<Meeting[]> {
 // ── Visitor Invite Management ─────────────────────────────────────────────────
 
 export async function getAllVisitorInvitesAdmin(): Promise<VisitorInvite[]> {
-  const snap = await get(ref(rtdb, 'visitor_invites'));
-  const items = snapToArray<VisitorInvite>(snap);
+  // App writes visitorInvites; visitor_invites is the legacy path.
+  const [snap, legacySnap] = await Promise.all([get(ref(rtdb, 'visitorInvites')), get(ref(rtdb, 'visitor_invites'))]);
+  const items = [...snapToArray<VisitorInvite>(snap), ...snapToArray<VisitorInvite>(legacySnap)];
   
   const user = useAuthStore.getState().user;
   const isChapterAdmin = user?.leadershipRole === 'president';
