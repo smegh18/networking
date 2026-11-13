@@ -518,6 +518,9 @@ exports.onRtdbUserWrite = functions.region('us-central1').database.ref('/users/{
   const uid = String(context.params.uid);
 
   if (!change.after.exists()) {
+    // A linked login keeps working: its profile lives under another key (authLinks), so removing
+    // this record (e.g. a duplicate stub) must not delete the member's Auth account.
+    if ((await RTDB.ref(`authLinks/${uid}`).once('value')).exists()) return null;
     try {
       await AUTH.deleteUser(uid);
     } catch (e) {
@@ -1214,4 +1217,32 @@ exports.deleteTeamAndRedistribute = functions.region('us-central1').https.onCall
     distributedMembers: distributed,
     pointsPerTeam,
   };
+});
+
+
+const { findDuplicateStubs } = require('./lib/duplicateStubs');
+
+/**
+ * Admin: links members stuck on an empty duplicate profile to their real one.
+ * { dryRun: true } only lists matches. Otherwise each stub is linked first, then removed.
+ */
+exports.repairDuplicateProfiles = functions.region('us-central1').https.onCall(async (data, context) => {
+  await requireAdmin(context);
+  const users = (await RTDB.ref('users').once('value')).val() || {};
+  const matches = findDuplicateStubs(users);
+  if (data && data.dryRun) return { dryRun: true, matches };
+
+  const repaired = [];
+  for (const m of matches) {
+    // The stub key is the member's Auth uid (stubs are created under it); verify before linking.
+    try {
+      await AUTH.getUser(m.stubKey);
+    } catch (e) {
+      continue;
+    }
+    await RTDB.ref(`authLinks/${m.stubKey}`).set(m.realKey); // link first: the delete trigger checks it
+    await RTDB.ref(`users/${m.stubKey}`).remove();
+    repaired.push(m);
+  }
+  return { dryRun: false, matches: repaired };
 });

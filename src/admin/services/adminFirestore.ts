@@ -366,6 +366,19 @@ export async function deleteUserDoc(uid: string): Promise<void> {
   await update(ref(rtdb), updates);
 }
 
+/** Admin: link members stuck on an empty duplicate profile to their real one (dryRun only lists). */
+export async function repairDuplicateProfiles(dryRun: boolean): Promise<{
+  dryRun: boolean;
+  matches: Array<{ stubKey: string; realKey: string; name: string; phone: string }>;
+}> {
+  const callable = httpsCallable<
+    { dryRun: boolean },
+    { dryRun: boolean; matches: Array<{ stubKey: string; realKey: string; name: string; phone: string }> }
+  >(functions, 'repairDuplicateProfiles');
+  const { data } = await callable({ dryRun });
+  return data;
+}
+
 export async function setPresidentCredentials(targetUid: string, password: string): Promise<void> {
   const setPresidentCredentialsCallable = httpsCallable<{ targetUid: string, password: string }, { success: boolean }>(functions, 'setPresidentCredentials');
   await setPresidentCredentialsCallable({ targetUid, password });

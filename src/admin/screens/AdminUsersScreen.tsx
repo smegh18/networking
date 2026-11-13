@@ -6,6 +6,8 @@ import {
   TouchableOpacity,
   useWindowDimensions,
   ActivityIndicator,
+  Alert,
+  Platform,
 } from "react-native";
 import { StackScreenProps } from "@react-navigation/stack";
 import { Ionicons } from "@expo/vector-icons";
@@ -30,6 +32,7 @@ import {
   activateUser,
   deactivateUser,
   deleteUserDoc,
+  repairDuplicateProfiles,
   getUserAdmin,
   getAllEventsAdmin,
   getAllReferrals,
@@ -65,6 +68,52 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
   const { items: tableReferrals, loading: referralsLoading } = useRealtimeCollection<Referral>("referrals");
   const { user: adminUser, isGlobalAdmin } = useAdminAuth();
   const [search, setSearch] = useState("");
+  const [repairingDuplicates, setRepairingDuplicates] = useState(false);
+
+  const notify = (title: string, message: string) =>
+    Platform.OS === "web" ? window.alert(`${title}
+
+${message}`) : Alert.alert(title, message);
+
+  // Members whose first sign-in created an empty duplicate profile: dry run, confirm, then link.
+  const handleRepairDuplicates = async () => {
+    setRepairingDuplicates(true);
+    try {
+      const { matches } = await repairDuplicateProfiles(true);
+      if (matches.length === 0) {
+        notify("No duplicates found", "Every member signs in to their own profile.");
+        return;
+      }
+      const list = matches.map((m) => `• ${m.name || m.phone}`).join("\n");
+      const title = `Fix ${matches.length} duplicate profile(s)?`;
+      const body = `These members are signed in to an empty copy of their profile. Their login will be linked to the real profile and the empty copy removed:
+
+${list}`;
+      const runFix = async () => {
+        try {
+          const res = await repairDuplicateProfiles(false);
+          notify("Done", `Linked ${res.matches.length} member(s) to their real profile.`);
+        } catch (err: any) {
+          notify("Error", err?.message || "Failed to fix duplicate profiles.");
+        }
+      };
+      // Alert buttons are a no-op on react-native-web, where the admin panel also runs.
+      if (Platform.OS === "web") {
+        if (window.confirm(`${title}
+
+${body}`)) await runFix();
+      } else {
+        Alert.alert(title, body, [
+          { text: "Cancel", style: "cancel" },
+          { text: "Fix", onPress: runFix },
+        ]);
+      }
+    } catch (err: any) {
+      notify("Error", err?.message || "Failed to check for duplicate profiles.");
+    } finally {
+      setRepairingDuplicates(false);
+    }
+  };
   const [activeTab, setActiveTab] = useState("all");
   const [selectedCategory, setSelectedCategory] = useState("");
   const [selectedCity, setSelectedCity] = useState("");
@@ -712,6 +761,17 @@ const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
               >
                 <Ionicons name="add" size={20} color="#fff" />
                 <Text style={styles.addText}>Add User</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.addButton, { backgroundColor: colors.textSecondary }]}
+                onPress={handleRepairDuplicates}
+                disabled={repairingDuplicates}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Fix members stuck on an empty duplicate profile"
+              >
+                <Ionicons name="git-merge-outline" size={18} color="#fff" />
+                <Text style={styles.addText}>{repairingDuplicates ? "Checking…" : "Fix duplicate profiles"}</Text>
               </TouchableOpacity>
             </View>
             <View style={{ flexDirection: "row", gap: spacing.md, marginTop: spacing.md, flexWrap: "wrap", zIndex: 10 }}>
