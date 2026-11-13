@@ -53,7 +53,9 @@ function normalizePhoneE164(value) {
   return `+${digits}`;
 }
 
-async function findRtdbUidByEmail(email) {
+// loginOnly: match only the primary `email`. businessEmail/contactEmail are profile fields any
+// client could edit, so matching them let an attacker receive a victim's sign-in code.
+async function findRtdbUidByEmail(email, { loginOnly = false } = {}) {
   const normalized = normalizeEmail(email);
   if (!normalized) return '';
   const snap = await RTDB.ref('users').once('value');
@@ -61,7 +63,7 @@ async function findRtdbUidByEmail(email) {
   const users = snap.val() || {};
   for (const [uid, raw] of Object.entries(users)) {
     const u = raw || {};
-    const candidates = [u.email, u.businessEmail, u.contactEmail];
+    const candidates = loginOnly ? [u.email] : [u.email, u.businessEmail, u.contactEmail];
     if (candidates.some((c) => normalizeEmail(c) === normalized)) {
       return String(uid);
     }
@@ -69,7 +71,8 @@ async function findRtdbUidByEmail(email) {
   return '';
 }
 
-async function findRtdbUidByPhone(value) {
+// loginOnly: match only the primary `phone`, not WhatsApp fields (wrong-account sign-in).
+async function findRtdbUidByPhone(value, { loginOnly = false } = {}) {
   const phoneTail = getPhoneTail(value);
   if (!phoneTail) return '';
   const snap = await RTDB.ref('users').once('value');
@@ -78,12 +81,36 @@ async function findRtdbUidByPhone(value) {
   for (const [uid, raw] of Object.entries(users)) {
     const u = raw || {};
     const socialLinks = u.socialLinks && typeof u.socialLinks === 'object' ? u.socialLinks : null;
-    const candidates = [u.phone, u.whatsAppNumber, u.whatsapp, socialLinks && socialLinks.whatsapp];
+    const candidates = loginOnly
+      ? [u.phone]
+      : [u.phone, u.whatsAppNumber, u.whatsapp, socialLinks && socialLinks.whatsapp];
     if (candidates.some((c) => getPhoneTail(c) === phoneTail)) {
       return String(uid);
     }
   }
   return '';
+}
+
+const MAX_OTP_ATTEMPTS = 5;
+const MAX_PIN_FAILURES = 5;
+const PIN_LOCK_MS = 15 * 60 * 1000;
+
+/** Checks an email OTP; burns the code after MAX_OTP_ATTEMPTS wrong tries (6 digits is brute-forceable). */
+async function checkEmailOtp(otpRef, code) {
+  const otpSnap = await otpRef.get();
+  if (!otpSnap.exists) {
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid or expired code.');
+  }
+  const { code: storedCode, expiresAt, attempts = 0 } = otpSnap.data();
+  if (expiresAt && expiresAt < Date.now()) {
+    await otpRef.delete();
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid or expired code.');
+  }
+  if (storedCode !== code) {
+    if (attempts + 1 >= MAX_OTP_ATTEMPTS) await otpRef.delete();
+    else await otpRef.update({ attempts: attempts + 1 });
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid or expired code.');
+  }
 }
 
 /**
@@ -141,18 +168,11 @@ exports.verifyEmailOtp = functions.region('us-central1').https.onCall(async (dat
 
   const docId = sanitizeEmailForDocId(email);
   const otpRef = FIRESTORE.collection('emailOtps').doc(docId);
-  const otpSnap = await otpRef.get();
-  if (!otpSnap.exists) {
-    throw new functions.https.HttpsError('invalid-argument', 'Invalid or expired code.');
-  }
-  const { code: storedCode, expiresAt } = otpSnap.data();
-  if (storedCode !== code || (expiresAt && expiresAt < Date.now())) {
-    throw new functions.https.HttpsError('invalid-argument', 'Invalid or expired code.');
-  }
+  await checkEmailOtp(otpRef, code);
   await otpRef.delete();
 
   // If a profile already exists in RTDB for this email, prefer that UID so Auth + RTDB stay aligned.
-  const rtdbUid = await findRtdbUidByEmail(email);
+  const rtdbUid = await findRtdbUidByEmail(email, { loginOnly: true });
 
   let uid = '';
   if (rtdbUid) {
@@ -237,14 +257,7 @@ exports.verifyEmailOtpAndAttach = functions.region('us-central1').https.onCall(a
 
   const docId = sanitizeEmailForDocId(email);
   const otpRef = FIRESTORE.collection('emailOtps').doc(docId);
-  const otpSnap = await otpRef.get();
-  if (!otpSnap.exists) {
-    throw new functions.https.HttpsError('invalid-argument', 'Invalid or expired code.');
-  }
-  const { code: storedCode, expiresAt } = otpSnap.data();
-  if (storedCode !== code || (expiresAt && expiresAt < Date.now())) {
-    throw new functions.https.HttpsError('invalid-argument', 'Invalid or expired code.');
-  }
+  await checkEmailOtp(otpRef, code);
 
   await AUTH.updateUser(uid, { email, emailVerified: true });
   await otpRef.delete();
@@ -312,18 +325,20 @@ exports.checkIdentifiers = functions.region('us-central1').https.onCall(async (d
 exports.setPin = functions.region('us-central1').https.onCall(async (data, context) => {
   const uid = context.auth && context.auth.uid;
   if (!uid) throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated to set a PIN.');
-  
+
   const pin = data && data.pin ? String(data.pin) : '';
   if (!pin || pin.length !== 4) throw new functions.https.HttpsError('invalid-argument', 'PIN must be 4 digits.');
 
-  // Create a simple hash using the PIN and UID
-  const pinHash = crypto.createHash('sha256').update(pin + uid).digest('hex');
-  
-  await RTDB.ref(`users/${uid}`).update({ 
-    pinHash, 
-    hasPinSetup: true 
-  });
-  
+  if (!/^\d{4}$/.test(pin)) throw new functions.https.HttpsError('invalid-argument', 'PIN must be 4 digits.');
+
+  // Salted scrypt hash stored in Firestore, which clients cannot read (firestore.rules denies all).
+  // The old sha256(pin+uid) in world-readable RTDB could be cracked offline or overwritten.
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(pin, salt, 32).toString('hex');
+  await FIRESTORE.collection('pinHashes').doc(uid).set({ salt, hash, updatedAt: Date.now() });
+  await FIRESTORE.collection('pinAttempts').doc(uid).delete();
+  await RTDB.ref(`users/${uid}`).update({ pinHash: null, hasPinSetup: true });
+
   return { success: true };
 });
 
@@ -336,27 +351,42 @@ exports.loginWithPin = functions.region('us-central1').https.onCall(async (data)
   const phone = data && data.phone ? String(data.phone) : '';
   const pin = data && data.pin ? String(data.pin) : '';
   const phoneTail = getPhoneTail(phone);
-  
+
   if (!phoneTail || !pin || pin.length !== 4) {
     throw new functions.https.HttpsError('invalid-argument', 'Phone and 4-digit PIN are required.');
   }
 
-  const uid = await findRtdbUidByPhone(phoneTail);
+  const uid = await findRtdbUidByPhone(phoneTail, { loginOnly: true });
   if (!uid) {
     throw new functions.https.HttpsError('not-found', 'User not found for this phone number.');
   }
 
-  const snap = await RTDB.ref(`users/${uid}`).once('value');
-  const userRecord = snap.val() || {};
-  
-  if (!userRecord.hasPinSetup || !userRecord.pinHash) {
-    throw new functions.https.HttpsError('failed-precondition', 'No PIN is setup for this account.');
+  // Lock out after repeated failures: a 4-digit PIN has only 10,000 values.
+  const attemptsRef = FIRESTORE.collection('pinAttempts').doc(uid);
+  const attemptsSnap = await attemptsRef.get();
+  const { failures = 0, lockedUntil = 0 } = attemptsSnap.exists ? attemptsSnap.data() : {};
+  if (lockedUntil > Date.now()) {
+    throw new functions.https.HttpsError('resource-exhausted', 'Too many wrong PINs. Try again in 15 minutes or sign in with OTP.');
   }
 
-  const computedHash = crypto.createHash('sha256').update(pin + uid).digest('hex');
-  if (computedHash !== userRecord.pinHash) {
+  // Legacy RTDB hashes are ignored on purpose: anyone could have written them. Those users set a new PIN.
+  const pinSnap = await FIRESTORE.collection('pinHashes').doc(uid).get();
+  if (!pinSnap.exists) {
+    throw new functions.https.HttpsError('failed-precondition', 'No PIN is setup for this account.');
+  }
+  const { salt, hash } = pinSnap.data();
+  const computed = crypto.scryptSync(pin, salt, 32);
+  const stored = Buffer.from(hash, 'hex');
+  if (stored.length !== computed.length || !crypto.timingSafeEqual(stored, computed)) {
+    const nextFailures = failures + 1;
+    await attemptsRef.set(
+      nextFailures >= MAX_PIN_FAILURES
+        ? { failures: 0, lockedUntil: Date.now() + PIN_LOCK_MS }
+        : { failures: nextFailures, lockedUntil: 0 },
+    );
     throw new functions.https.HttpsError('unauthenticated', 'Invalid PIN.');
   }
+  await attemptsRef.delete();
 
   try {
     const customToken = await AUTH.createCustomToken(uid);
@@ -605,24 +635,24 @@ exports.onRtdbUserWrite = functions.region('us-central1').database.ref('/users/{
 exports.sendPushNotification = functions.region('us-central1').database.ref('/notifications/{notificationId}').onCreate(async (snap, context) => {
   const notificationId = context.params.notificationId;
   const data = snap.val();
-  
+
   if (!data || !data.userId || !data.title) {
     return null;
   }
-  
+
   try {
     const userSnap = await RTDB.ref(`users/${data.userId}/pushToken`).once('value');
     if (!userSnap.exists()) {
       console.log(`No push token for user ${data.userId}`);
       return null;
     }
-    
+
     const pushToken = userSnap.val();
     if (!pushToken || !String(pushToken).startsWith('ExponentPushToken[')) {
       console.log(`Invalid push token for user ${data.userId}: ${pushToken}`);
       return null;
     }
-    
+
     const message = {
       to: pushToken,
       sound: 'default',
@@ -630,7 +660,7 @@ exports.sendPushNotification = functions.region('us-central1').database.ref('/no
       body: data.body,
       data: data.data || {},
     };
-    
+
     const response = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
       headers: {
@@ -640,14 +670,14 @@ exports.sendPushNotification = functions.region('us-central1').database.ref('/no
       },
       body: JSON.stringify(message),
     });
-    
+
     const receipt = await response.json();
     console.log(`Push sent to ${data.userId}, response:`, JSON.stringify(receipt));
-    
+
     // Check if Expo explicitly rejected the push ticket
     let isError = false;
     let errorMessage = '';
-    
+
     if (receipt && receipt.data) {
       const ticket = Array.isArray(receipt.data) ? receipt.data[0] : receipt.data;
       if (ticket && ticket.status === 'error') {
@@ -669,7 +699,7 @@ exports.sendPushNotification = functions.region('us-central1').database.ref('/no
     console.error(`Error sending push to ${data.userId}:`, err);
     await snap.ref.update({ pushStatus: 'error', pushError: err.message });
   }
-  
+
   return null;
 });
 
@@ -728,16 +758,34 @@ exports.setPresidentCredentials = functions.region('us-central1').https.onCall(a
     throw new functions.https.HttpsError('invalid-argument', 'Missing targetUid or password.');
   }
 
-  // Verify caller is admin or superadmin
-  const callerSnap = await RTDB.ref(`users/${callerUid}/role`).once('value');
-  const role = callerSnap.val();
-  if (role !== 'admin' && role !== 'superadmin') {
-    throw new functions.https.HttpsError('permission-denied', 'Only admins can perform this action.');
+  if (String(password).length < 8) {
+    throw new functions.https.HttpsError('invalid-argument', 'Password must be at least 8 characters.');
   }
 
-  // Get target user's email
-  const targetSnap = await RTDB.ref(`users/${targetUid}/email`).once('value');
-  const email = targetSnap.val();
+  const [callerSnap, targetSnap] = await Promise.all([
+    RTDB.ref(`users/${callerUid}`).once('value'),
+    RTDB.ref(`users/${targetUid}`).once('value'),
+  ]);
+  const caller = callerSnap.val() || {};
+  const target = targetSnap.val() || {};
+  const callerIsSuper = caller.role === 'superadmin';
+  const callerIsPresident = caller.leadershipRole === 'president';
+  if (caller.role !== 'admin' && !callerIsSuper) {
+    throw new functions.https.HttpsError('permission-denied', 'Only admins can perform this action.');
+  }
+  // Only president accounts can be given credentials here, and never an admin/superadmin unless
+  // a superadmin is calling. Presidents are limited to their own chapter.
+  if (target.leadershipRole !== 'president') {
+    throw new functions.https.HttpsError('permission-denied', 'Credentials can only be set for chapter presidents.');
+  }
+  if (!callerIsSuper && target.role === 'superadmin') {
+    throw new functions.https.HttpsError('permission-denied', 'You cannot change this account\'s password.');
+  }
+  if (!callerIsSuper && callerIsPresident && target.chapterId !== caller.chapterId) {
+    throw new functions.https.HttpsError('permission-denied', 'Presidents can only manage their own chapter.');
+  }
+
+  const email = target.email;
   if (!email) {
     throw new functions.https.HttpsError('not-found', 'Target user email not found.');
   }
@@ -749,13 +797,14 @@ exports.setPresidentCredentials = functions.region('us-central1').https.onCall(a
     throw new functions.https.HttpsError('internal', `Failed to update password: ${err.message}`);
   }
 
-  // Queue email via Trigger Email extension
+  // Never email the password in plain text: send a link so the president sets their own.
+  const resetLink = await AUTH.generatePasswordResetLink(email);
   await FIRESTORE.collection('mail').add({
     to: email,
     message: {
-      subject: 'Welcome! Your Chapter President Login Credentials',
-      text: `Congratulations on being chosen as a Chapter President!\n\nYour login credentials for the admin panel are:\nEmail: ${email}\nPassword: ${password}\n\nPlease keep this secure.`,
-      html: `<p>Congratulations on being chosen as a Chapter President!</p><p>Your login credentials for the admin panel are:</p><ul><li><strong>Email:</strong> ${email}</li><li><strong>Password:</strong> ${password}</li></ul><p>Please keep this secure.</p>`,
+      subject: 'Welcome! Set up your Chapter President login',
+      text: `Congratulations on being chosen as a Chapter President!\n\nYour admin panel login email is: ${email}\n\nChoose your password here:\n${resetLink}\n\nIf you didn't expect this, contact your admin.`,
+      html: `<p>Congratulations on being chosen as a Chapter President!</p><p>Your admin panel login email is <strong>${email}</strong>.</p><p><a href="${resetLink}">Choose your password</a></p><p>If you didn't expect this, contact your admin.</p>`,
     },
   });
 
@@ -861,23 +910,23 @@ exports.deleteIncompleteRegistration = functions
 exports.onBusinessApproved = functions.database.ref('/business/{businessId}').onUpdate(async (change, context) => {
   const before = change.before.val();
   const after = change.after.val();
-  
+
   if (after.status === 'approved' && before.status !== 'approved' && after.type === 'ask_board' && after.askId) {
     const askId = after.askId;
     console.log('Business approved, closing ask:', askId);
-    
+
     await RTDB.ref(`asks/${askId}`).update({ status: 'closed' });
-    
+
     const refsSnap = await RTDB.ref('referrals').orderByChild('askId').equalTo(askId).once('value');
     const refs = refsSnap.val() || {};
-    
+
     const updates = {};
     for (const refId of Object.keys(refs)) {
       if (refs[refId].status === 'pending' || refs[refId].status === 'contacted') {
         updates[`referrals/${refId}/status`] = 'lost';
       }
     }
-    
+
     if (Object.keys(updates).length > 0) {
       console.log('Marking referrals as lost:', updates);
       await RTDB.ref().update(updates);

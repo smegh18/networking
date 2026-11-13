@@ -1,9 +1,12 @@
 rules_version = '2';
 
+// The app does not use Firestore from the client. Only Cloud Functions (Admin SDK, which bypasses
+// these rules) read/write it: emailOtps, pinHashes, pinAttempts, mail. Open rules let anyone read
+// sign-in codes and PIN hashes, so all client access is denied.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

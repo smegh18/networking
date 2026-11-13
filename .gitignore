@@ -47,3 +47,16 @@ business.json
 logs.json
 *-debug.log
 temp_original.tsx
+
+# credentials, password scripts and user exports (never commit)
+credentials.json
+credentials/
+*.jks
+users.json
+users_mod*.json
+scripts/admin-users.json
+change_pass.js
+test_auth.js
+functions/change_pass.js
+functions/test_auth.js
+functions/update_admin_pass.js
