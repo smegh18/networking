@@ -1,6 +1,4 @@
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
-import { Platform, Alert } from 'react-native';
+import { Platform, Alert, Share } from 'react-native';
 import type { User } from '../types';
 
 /**
@@ -494,9 +492,47 @@ export function generateBioSheetHtml(user: User, chapterName?: string): string {
 }
 
 /**
- * Downloads or shares the member's profile information as a PDF.
- * - On iOS / Android: Generates a real PDF file in the cache directory and triggers native sharing/saving.
+ * Attempts to export and share a PDF file natively if expo-print and expo-sharing
+ * are compiled into the currently running mobile binary.
+ * Returns true if successful, false if the native modules are not available in this build.
+ */
+async function tryNativePdfExport(html: string, userName: string): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  try {
+    const Print = await import('expo-print');
+    const Sharing = await import('expo-sharing');
+
+    if (!Print?.printToFileAsync || !Sharing?.shareAsync || !Sharing?.isAvailableAsync) {
+      return false;
+    }
+
+    const isAvailable = await Sharing.isAvailableAsync();
+    if (!isAvailable) {
+      return false;
+    }
+
+    const { uri } = await Print.printToFileAsync({
+      html,
+      base64: false,
+    });
+
+    await Sharing.shareAsync(uri, {
+      UTI: '.pdf',
+      mimeType: 'application/pdf',
+      dialogTitle: `BBCN Bio Sheet - ${userName}`,
+    });
+    return true;
+  } catch (err) {
+    console.warn('[BioSheetPdf] Native PDF/Sharing module not available in this APK build:', err);
+    return false;
+  }
+}
+
+/**
+ * Downloads or shares the member's profile information as a PDF / Bio Sheet dossier.
  * - On Web: Opens the browser print-to-PDF dialog.
+ * - On native mobile: Uses native PDF generator if present in the APK, otherwise
+ *   gracefully shares the full member dossier via native Share sheet (WhatsApp/Email/Notes).
  */
 export async function downloadBioSheetPdf(user: User, chapterName?: string): Promise<void> {
   if (!user) {
@@ -519,33 +555,29 @@ export async function downloadBioSheetPdf(user: User, chapterName?: string): Pro
           }, 300);
           return;
         }
+        if (typeof window.print === 'function') {
+          window.print();
+          return;
+        }
       }
-      await Print.printAsync({ html });
-    } else {
-      // Native iOS & Android
-      const { uri } = await Print.printToFileAsync({
-        html,
-        base64: false,
-      });
-
-      const isSharingAvailable = await Sharing.isAvailableAsync();
-      if (isSharingAvailable) {
-        await Sharing.shareAsync(uri, {
-          UTI: '.pdf',
-          mimeType: 'application/pdf',
-          dialogTitle: `BBCN Bio Sheet - ${user.name || 'Member'}`,
-        });
-      } else {
-        Alert.alert(
-          'Bio Sheet PDF Ready',
-          `Bio sheet PDF has been generated successfully at:\n${uri}`,
-          [{ text: 'OK' }]
-        );
-      }
+      return;
     }
+
+    // Attempt native PDF export if supported by installed APK binary
+    const exportedNatively = await tryNativePdfExport(html, user.name || 'Member');
+    if (exportedNatively) {
+      return;
+    }
+
+    // Graceful fallback: Share complete formatted Member Bio Sheet dossier via native Share
+    const textSummary = generateBioSheetTextSummary(user, chapterName);
+    await Share.share({
+      title: `BBCN Member Bio Sheet - ${user.name || 'Member'}`,
+      message: textSummary,
+    });
   } catch (err) {
-    console.error('Failed to generate bio sheet PDF:', err);
-    Alert.alert('PDF Error', 'Failed to generate Bio Sheet PDF. Please try again.');
+    console.error('Failed to generate/share bio sheet:', err);
+    Alert.alert('Bio Sheet', 'Failed to share Bio Sheet. Please try again.');
   }
 }
 
