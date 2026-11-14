@@ -25,10 +25,8 @@ import {
   JAY_THAKAR_NAME,
 } from '../../services/firebase/game';
 import { setRecord, updateRecord } from '../../services/firebase/realtimeDb';
-import { downloadExcelSpreadsheet, downloadXmlSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
 import {
   recalculateTournamentScores,
-  generateTournamentWorkbookXml,
   ROLE_MULTIPLIERS,
 } from '../../services/firebase/tournamentScoring';
 import type {
@@ -40,6 +38,19 @@ import type {
   Ad,
   User,
 } from '../../types';
+
+const BBL_POINT_STRUCTURE_IMAGES = [
+  {
+    id: '1',
+    title: 'Page 1 - Point Matrix',
+    source: require('../../../assets/bbl_point_structure_1.jpeg'),
+  },
+  {
+    id: '2',
+    title: 'Page 2 - Meetings & Misc',
+    source: require('../../../assets/bbl_point_structure_2.jpeg'),
+  },
+];
 
 export const GameScreen: React.FC<any> = ({ navigation }) => {
   const currentUser = useAuthStore((s) => s.user);
@@ -67,6 +78,7 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
   const [proofImageUrl, setProofImageUrl] = useState('');
   const [submittingEntry, setSubmittingEntry] = useState(false);
   const [rulesModalVisible, setRulesModalVisible] = useState(false);
+  const [pointStructureSlideIndex, setPointStructureSlideIndex] = useState(0);
 
   useEffect(() => {
     getActiveGameTournament().then(setTournament);
@@ -152,81 +164,6 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
     if (!currentUser?.uid) return [];
     return twistEntries.filter((e) => e.memberUid === currentUser.uid);
   }, [twistEntries, currentUser]);
-
-  // Export Multi-sheet Workbook to Excel (Matching ALL IN ONE RECORDS_final round.xlsx & POINT STRUCTURE.xlsx)
-  const handleExportStandings = async () => {
-    try {
-      const res = await recalculateTournamentScores();
-      const xml = generateTournamentWorkbookXml({
-        tournamentName: tournament?.name || 'BBCN Tournament Game',
-        teams: res.teams,
-        members: res.members,
-        overallStats: res.overallStats,
-      });
-
-      await downloadXmlSpreadsheet(
-        `BBL_TOURNAMENT_RECORDS_${new Date().toISOString().slice(0, 10)}.xls`,
-        xml
-      );
-    } catch {
-      // Fallback simple standings
-      const excelColumns: ExcelColumn<GameTeam>[] = [
-        {
-          header: 'Rank',
-          key: 'rank',
-          getValue: (team) => `#${rankedTeams.findIndex((t) => t.id === team.id) + 1}`,
-        },
-        {
-          header: 'Team Name',
-          key: 'name',
-          getValue: (team) => team.name || '',
-        },
-        {
-          header: 'Team Sponsor',
-          key: 'sponsorName',
-          getValue: (team) => team.sponsorName || 'BBCN Partner',
-        },
-        {
-          header: 'Commissioner',
-          key: 'commissionerUid',
-          getValue: (team) => {
-            const user = allUsers.find((u) => u.uid === team.commissionerUid);
-            return user?.name || 'Commissioner';
-          },
-        },
-        {
-          header: 'Members Count',
-          key: 'memberUids',
-          type: 'Number',
-          getValue: (team) => (Array.isArray(team.memberUids) ? team.memberUids.length : 0),
-          includeInTotal: true,
-          totalFormula: 'SUM',
-        },
-        {
-          header: 'Tournament Points',
-          key: 'points',
-          type: 'Number',
-          getValue: (team) => Number(team.points) || 0,
-          includeInTotal: true,
-          totalFormula: 'SUM',
-        },
-        {
-          header: 'Status',
-          key: 'isEliminated',
-          getValue: (team) => (team.isEliminated ? 'ELIMINATED' : 'ACTIVE'),
-        },
-      ];
-
-      await downloadExcelSpreadsheet({
-        filename: `BBCN_Tournament_Standings_${new Date().toISOString().slice(0, 10)}.xls`,
-        sheetName: 'Standings',
-        title: `${tournament?.name || 'BBCN Premier League'} - Tournament Standings`,
-        columns: excelColumns,
-        data: rankedTeams,
-        includeSummaryRow: true,
-      });
-    }
-  };
 
   // Submit Twist Entry (Item 41, 45)
   const handleSubmitTwistEntry = async (status: 'draft' | 'pending') => {
@@ -391,25 +328,14 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
           <View>
             <View style={styles.standingsHeaderRow}>
               <Text style={styles.sectionHeading}>Team Standings</Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <TouchableOpacity
-                  style={[styles.exportBtn, { backgroundColor: '#7C3AED' }]}
-                  onPress={() => setRulesModalVisible(true)}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="book-outline" size={14} color="#FFFFFF" />
-                  <Text style={styles.exportBtnText}>Point Rules</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.exportBtn}
-                  onPress={handleExportStandings}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="download-outline" size={14} color="#FFFFFF" />
-                  <Text style={styles.exportBtnText}>Excel (3 Sheets)</Text>
-                </TouchableOpacity>
-              </View>
+              <TouchableOpacity
+                style={[styles.exportBtn, { backgroundColor: '#7C3AED' }]}
+                onPress={() => setRulesModalVisible(true)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="book-outline" size={14} color="#FFFFFF" />
+                <Text style={styles.exportBtnText}>Point Rules</Text>
+              </TouchableOpacity>
             </View>
 
             {teamsLoading ? (
@@ -697,7 +623,7 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
           </View>
         </View>
       </Modal>
-      {/* Point Structure Rules Reference Modal */}
+      {/* Point Structure Rules Reference Modal (Official BBL Point Structure Images) */}
       <Modal
         visible={rulesModalVisible}
         transparent
@@ -705,123 +631,136 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
         onRequestClose={() => setRulesModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { maxHeight: '85%' }]}>
+          <View style={[styles.modalCard, styles.sliderModalCard]}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Official BBL Point Structure &amp; Multipliers</Text>
-              <TouchableOpacity onPress={() => setRulesModalVisible(false)}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="book-outline" size={20} color="#7C3AED" />
+                <Text style={styles.modalTitle}>Official BBL Point Structure</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setRulesModalVisible(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
                 <Ionicons name="close" size={24} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ marginTop: spacing.sm }} showsVerticalScrollIndicator={true}>
-              {/* Multiplier Banner */}
-              <View style={{ backgroundColor: '#FEF3C7', padding: spacing.md, borderRadius: borderRadius.md, marginBottom: spacing.md, borderWidth: 1, borderColor: '#FDE68A' }}>
-                <Text style={{ fontSize: 15, fontWeight: '800', color: '#92400E', marginBottom: 4 }}>
-                  🏆 Tournament Role Multipliers Matrix
+            <View style={styles.sliderContainer}>
+              {/* Slide Switcher Header / Tabs */}
+              <View style={styles.sliderTabRow}>
+                {BBL_POINT_STRUCTURE_IMAGES.map((item, idx) => {
+                  const isActive = pointStructureSlideIndex === idx;
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={[styles.sliderTabBtn, isActive && styles.sliderTabBtnActive]}
+                      onPress={() => setPointStructureSlideIndex(idx)}
+                      activeOpacity={0.7}
+                    >
+                      <Ionicons
+                        name={isActive ? 'document-text' : 'document-text-outline'}
+                        size={16}
+                        color={isActive ? '#FFFFFF' : colors.textSecondary}
+                      />
+                      <Text style={[styles.sliderTabBtnText, isActive && styles.sliderTabBtnTextActive]}>
+                        {item.title}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Main Slide Display with Left/Right Arrows */}
+              <View style={styles.sliderMainView}>
+                {/* Previous Button */}
+                <TouchableOpacity
+                  style={[
+                    styles.sliderNavBtn,
+                    styles.sliderNavBtnLeft,
+                    pointStructureSlideIndex === 0 && styles.sliderNavBtnDisabled,
+                  ]}
+                  disabled={pointStructureSlideIndex === 0}
+                  onPress={() => setPointStructureSlideIndex((prev) => Math.max(0, prev - 1))}
+                  activeOpacity={0.7}
+                  accessibilityLabel="Previous image"
+                >
+                  <Ionicons
+                    name="chevron-back"
+                    size={24}
+                    color={pointStructureSlideIndex === 0 ? '#94A3B8' : '#1E293B'}
+                  />
+                </TouchableOpacity>
+
+                {/* Scrollable / Zoomable Image View */}
+                <ScrollView
+                  style={styles.sliderImageScroll}
+                  contentContainerStyle={styles.sliderImageContent}
+                  maximumZoomScale={3}
+                  minimumZoomScale={1}
+                  showsHorizontalScrollIndicator={false}
+                  showsVerticalScrollIndicator={false}
+                >
+                  <Image
+                    source={BBL_POINT_STRUCTURE_IMAGES[pointStructureSlideIndex].source}
+                    style={styles.sliderImage}
+                    resizeMode="contain"
+                  />
+                </ScrollView>
+
+                {/* Next Button */}
+                <TouchableOpacity
+                  style={[
+                    styles.sliderNavBtn,
+                    styles.sliderNavBtnRight,
+                    pointStructureSlideIndex === BBL_POINT_STRUCTURE_IMAGES.length - 1 && styles.sliderNavBtnDisabled,
+                  ]}
+                  disabled={pointStructureSlideIndex === BBL_POINT_STRUCTURE_IMAGES.length - 1}
+                  onPress={() =>
+                    setPointStructureSlideIndex((prev) =>
+                      Math.min(BBL_POINT_STRUCTURE_IMAGES.length - 1, prev + 1)
+                    )
+                  }
+                  activeOpacity={0.7}
+                  accessibilityLabel="Next image"
+                >
+                  <Ionicons
+                    name="chevron-forward"
+                    size={24}
+                    color={
+                      pointStructureSlideIndex === BBL_POINT_STRUCTURE_IMAGES.length - 1
+                        ? '#94A3B8'
+                        : '#1E293B'
+                    }
+                  />
+                </TouchableOpacity>
+              </View>
+
+              {/* Slide Indicator Dots, Counter & Close Button */}
+              <View style={styles.sliderFooter}>
+                <View style={styles.sliderDotsRow}>
+                  {BBL_POINT_STRUCTURE_IMAGES.map((_, idx) => (
+                    <TouchableOpacity
+                      key={idx}
+                      onPress={() => setPointStructureSlideIndex(idx)}
+                      style={[
+                        styles.sliderDot,
+                        pointStructureSlideIndex === idx && styles.sliderDotActive,
+                      ]}
+                    />
+                  ))}
+                </View>
+                <Text style={styles.sliderCounterText}>
+                  Page {pointStructureSlideIndex + 1} of {BBL_POINT_STRUCTURE_IMAGES.length}
                 </Text>
-                <Text style={{ ...typography.caption, color: '#78350F', lineHeight: 20 }}>
-                  • <Text style={{ fontWeight: '800' }}>Title Sponsor: 3.0X</Text> Points on R2R, Deals, Referrals, Visitors, Attendance &amp; Misc{'\n'}
-                  • <Text style={{ fontWeight: '800' }}>Team Sponsor: 2.0X</Text> Points on R2R, Deals, Referrals, Visitors, Attendance &amp; Misc{'\n'}
-                  • <Text style={{ fontWeight: '800' }}>Commissioner: 1.5X</Text> Points on R2R, Deals, Referrals, Visitors, Attendance &amp; Misc{'\n'}
-                  • <Text style={{ fontWeight: '800' }}>Regular Player / Member: 1.0X</Text> Base Points
-                </Text>
+                <TouchableOpacity
+                  style={styles.closeRulesBtn}
+                  onPress={() => setRulesModalVisible(false)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.closeRulesBtnText}>Close</Text>
+                </TouchableOpacity>
               </View>
-
-              {/* Section 1: B-2-B */}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.primary, marginBottom: 6 }}>
-                1. B-2-B (1-on-1 Meetings)
-              </Text>
-              <View style={{ backgroundColor: '#F8FAFC', padding: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.md, gap: 4 }}>
-                <Text style={{ fontSize: 13 }}>• Standard B-2-B: <Text style={{ fontWeight: '700' }}>100 PTS</Text> (3X: 300, 2X: 200, 1.5X: 150)</Text>
-                <Text style={{ fontSize: 13 }}>• Cross Team B-2-B: <Text style={{ fontWeight: '700' }}>200 PTS</Text> (3X: 600, 2X: 400, 1.5X: 300)</Text>
-                <Text style={{ fontSize: 13 }}>• Cross Chapter B-2-B: <Text style={{ fontWeight: '700' }}>500 PTS</Text> (3X: 1,500, 2X: 1,000, 1.5X: 750)</Text>
-                <Text style={{ fontSize: 13 }}>• Intercities Members B-2-B: <Text style={{ fontWeight: '700' }}>1,000 PTS</Text> (3X: 3,000, 2X: 2,000, 1.5X: 1,500)</Text>
-                <Text style={{ fontSize: 13, color: colors.error }}>• "0" B-2-B in a week penalty: <Text style={{ fontWeight: '700' }}>-200 PTS</Text> (3X: -600, 2X: -400, 1.5X: -300)</Text>
-              </View>
-
-              {/* Section 2: Visitors & Inductions */}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.primary, marginBottom: 6 }}>
-                2. Visitors &amp; Inductions
-              </Text>
-              <View style={{ backgroundColor: '#F8FAFC', padding: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.md, gap: 4 }}>
-                <Text style={{ fontSize: 13 }}>• Visitors: <Text style={{ fontWeight: '700' }}>2,000 PTS</Text> (3X: 6,000, 2X: 4,000, 1.5X: 3,000)</Text>
-                <Text style={{ fontSize: 13 }}>• Visitors with Induction after 72 Hours: <Text style={{ fontWeight: '700' }}>5,000 PTS</Text> (3X: 15,000, 2X: 10,000, 1.5X: 7,500)</Text>
-                <Text style={{ fontSize: 13 }}>• Induction in 72 Hours from Meeting: <Text style={{ fontWeight: '700' }}>10,000 PTS</Text> (3X: 30,000, 2X: 20,000, 1.5X: 15,000)</Text>
-              </View>
-
-              {/* Section 3: Inside Business Deals */}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.primary, marginBottom: 6 }}>
-                3. Business Deals (By B-2-B, Leads, Ask)
-              </Text>
-              <View style={{ backgroundColor: '#F8FAFC', padding: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.md, gap: 4 }}>
-                <Text style={{ fontSize: 13 }}>• Up-to ₹5,000: <Text style={{ fontWeight: '700' }}>500 PTS</Text> (3X: 1,500, 2X: 1,000, 1.5X: 750)</Text>
-                <Text style={{ fontSize: 13 }}>• ₹5,001 to ₹50,000: <Text style={{ fontWeight: '700' }}>1,000 PTS</Text> (3X: 3,000, 2X: 2,000, 1.5X: 1,500)</Text>
-                <Text style={{ fontSize: 13 }}>• ₹50,001 to ₹1,00,000: <Text style={{ fontWeight: '700' }}>2,000 PTS</Text> (3X: 6,000, 2X: 4,000, 1.5X: 3,000)</Text>
-                <Text style={{ fontSize: 13 }}>• ₹1,00,001 to ₹10,00,000: <Text style={{ fontWeight: '700' }}>5,000 PTS</Text> (3X: 15,000, 2X: 10,000, 1.5X: 7,500)</Text>
-                <Text style={{ fontSize: 13 }}>• Above ₹10,00,001: <Text style={{ fontWeight: '700' }}>10,000 PTS</Text> (3X: 30,000, 2X: 20,000, 1.5X: 15,000)</Text>
-              </View>
-
-              {/* Section 4: Referrals */}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.primary, marginBottom: 6 }}>
-                4. Referrals Given
-              </Text>
-              <View style={{ backgroundColor: '#F8FAFC', padding: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.md, gap: 4 }}>
-                <Text style={{ fontSize: 13 }}>• Referral Given: <Text style={{ fontWeight: '700' }}>100 PTS</Text> (3X: 300, 2X: 200, 1.5X: 150)</Text>
-                <Text style={{ fontSize: 13 }}>• Referral with Deal Done: <Text style={{ fontWeight: '700' }}>1,000 PTS</Text> (3X: 3,000, 2X: 2,000, 1.5X: 1,500)</Text>
-                <Text style={{ fontSize: 13, color: colors.error }}>• No referral given in a week penalty: <Text style={{ fontWeight: '700' }}>-500 PTS</Text> (3X: -1,500, 2X: -1,000, 1.5X: -750)</Text>
-              </View>
-
-              {/* Section 5: Referral Business Points */}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.primary, marginBottom: 6 }}>
-                5. Referral Business Points
-              </Text>
-              <View style={{ backgroundColor: '#F8FAFC', padding: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.md, gap: 4 }}>
-                <Text style={{ fontSize: 13 }}>• Up-to ₹5,000: <Text style={{ fontWeight: '700' }}>1,000 PTS</Text> (3X: 3,000, 2X: 2,000, 1.5X: 1,500)</Text>
-                <Text style={{ fontSize: 13 }}>• ₹5,001 to ₹50,000: <Text style={{ fontWeight: '700' }}>2,000 PTS</Text> (3X: 6,000, 2X: 4,000, 1.5X: 3,000)</Text>
-                <Text style={{ fontSize: 13 }}>• ₹50,001 to ₹1,00,000: <Text style={{ fontWeight: '700' }}>5,000 PTS</Text> (3X: 15,000, 2X: 10,000, 1.5X: 7,500)</Text>
-                <Text style={{ fontSize: 13 }}>• ₹1,00,001 to ₹10,00,000: <Text style={{ fontWeight: '700' }}>10,000 PTS</Text> (3X: 30,000, 2X: 20,000, 1.5X: 15,000)</Text>
-                <Text style={{ fontSize: 13 }}>• Above ₹10,00,001: <Text style={{ fontWeight: '700' }}>20,000 PTS</Text> (3X: 60,000, 2X: 40,000, 1.5X: 30,000)</Text>
-              </View>
-
-              {/* Section 6: Chapter Meeting Attendance & Penalties */}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.primary, marginBottom: 6 }}>
-                6. Chapter Meeting Attendance &amp; Penalties
-              </Text>
-              <View style={{ backgroundColor: '#F8FAFC', padding: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.md, gap: 4 }}>
-                <Text style={{ fontSize: 13 }}>• Meeting Attendance: <Text style={{ fontWeight: '700', color: colors.success }}>+1,000 PTS</Text> (3X: 3,000, 2X: 2,000, 1.5X: 1,500)</Text>
-                <Text style={{ fontSize: 13 }}>• Substitute Present: <Text style={{ fontWeight: '700', color: colors.info }}>+500 PTS</Text> (3X: 1,500, 2X: 1,000, 1.5X: 750)</Text>
-                <Text style={{ fontSize: 13, color: colors.error }}>• Meeting Absent: <Text style={{ fontWeight: '700' }}>-2,000 PTS</Text> (3X: -6,000, 2X: -4,000, 1.5X: -3,000)</Text>
-                <Text style={{ fontSize: 13, color: colors.error }}>• Attending after 7:30 AM: <Text style={{ fontWeight: '700' }}>-300 PTS</Text> (3X: -900, 2X: -600, 1.5X: -450)</Text>
-                <Text style={{ fontSize: 13, color: colors.error }}>• Attending after 7:45 AM: <Text style={{ fontWeight: '700' }}>-700 PTS</Text> (3X: -2,100, 2X: -1,400, 1.5X: -1,050)</Text>
-                <Text style={{ fontSize: 13, color: colors.error }}>• Attending without Badge: <Text style={{ fontWeight: '700' }}>-500 PTS</Text> (3X: -1,500, 2X: -1,000, 1.5X: -750)</Text>
-                <Text style={{ fontSize: 13, color: colors.error }}>• Attending without Dress Code: <Text style={{ fontWeight: '700' }}>-500 PTS</Text> (3X: -1,500, 2X: -1,000, 1.5X: -750)</Text>
-                <Text style={{ fontSize: 13, color: colors.error }}>• Without Badge &amp; Dress Code: <Text style={{ fontWeight: '700' }}>-1,000 PTS</Text> (3X: -3,000, 2X: -2,000, 1.5X: -1,500)</Text>
-              </View>
-
-              {/* Section 7: Cross Team Meeting */}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.primary, marginBottom: 6 }}>
-                7. Cross Team Meeting (Once in a Fortnight)
-              </Text>
-              <View style={{ backgroundColor: '#F8FAFC', padding: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.md, gap: 4 }}>
-                <Text style={{ fontSize: 13 }}>• 100% Attendance: <Text style={{ fontWeight: '700', color: colors.success }}>+6,000 PTS</Text></Text>
-                <Text style={{ fontSize: 13 }}>• 70% to 99% Attendance: <Text style={{ fontWeight: '700', color: colors.success }}>+3,000 PTS</Text></Text>
-                <Text style={{ fontSize: 13 }}>• 50% to 70% Attendance: <Text style={{ fontWeight: '700' }}>+1,500 PTS</Text></Text>
-                <Text style={{ fontSize: 13, color: colors.error }}>• Less than 50% Attendance: <Text style={{ fontWeight: '700' }}>-3,000 PTS</Text></Text>
-              </View>
-
-              {/* Section 8: Misc Activities */}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.primary, marginBottom: 6 }}>
-                8. Miscellaneous Activities
-              </Text>
-              <View style={{ backgroundColor: '#F8FAFC', padding: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.md, gap: 4 }}>
-                <Text style={{ fontSize: 13 }}>• Picnic Presence: <Text style={{ fontWeight: '700' }}>5,000 PTS</Text> (3X: 15,000, 2X: 10,000, 1.5X: 7,500)</Text>
-                <Text style={{ fontSize: 13 }}>• Social Event: <Text style={{ fontWeight: '700' }}>2,500 PTS</Text> (3X: 7,500, 2X: 5,000, 1.5X: 3,750)</Text>
-                <Text style={{ fontSize: 13 }}>• Sports Event: <Text style={{ fontWeight: '700' }}>2,000 PTS</Text> (3X: 6,000, 2X: 4,000, 1.5X: 3,000)</Text>
-                <Text style={{ fontSize: 13 }}>• Know My Business: <Text style={{ fontWeight: '700' }}>1,000 PTS</Text> (3X: 3,000, 2X: 2,000, 1.5X: 1,500)</Text>
-                <Text style={{ fontSize: 13 }}>• Foodie Friday: <Text style={{ fontWeight: '700' }}>500 PTS</Text> (3X: 1,500, 2X: 1,000, 1.5X: 750)</Text>
-                <Text style={{ fontSize: 13 }}>• Chai Pe Charcha: <Text style={{ fontWeight: '700' }}>500 PTS</Text> (3X: 1,500, 2X: 1,000, 1.5X: 750)</Text>
-              </View>
-            </ScrollView>
+            </View>
           </View>
         </View>
       </Modal>
@@ -1315,5 +1254,136 @@ const styles = StyleSheet.create({
     ...typography.bodySmallMedium,
     color: '#FFFFFF',
     fontWeight: '700',
+  },
+  sliderModalCard: {
+    maxWidth: 760,
+    width: '95%',
+    maxHeight: '90%',
+    padding: spacing.lg,
+  },
+  sliderContainer: {
+    alignItems: 'center',
+    width: '100%',
+    marginTop: spacing.sm,
+  },
+  sliderTabRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+    width: '100%',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+  },
+  sliderTabBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  sliderTabBtnActive: {
+    backgroundColor: '#7C3AED',
+    borderColor: '#6D28D9',
+  },
+  sliderTabBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  sliderTabBtnTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  sliderMainView: {
+    width: '100%',
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0F172A',
+    borderRadius: 12,
+    overflow: 'hidden',
+    paddingVertical: 8,
+  },
+  sliderImageScroll: {
+    width: '100%',
+    maxHeight: 480,
+  },
+  sliderImageContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sliderImage: {
+    width: '100%',
+    height: 440,
+    maxWidth: 720,
+  },
+  sliderNavBtn: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -20,
+    zIndex: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowOffset: { width: 0, height: 2 },
+    shadowRadius: 4,
+  },
+  sliderNavBtnLeft: {
+    left: 10,
+  },
+  sliderNavBtnRight: {
+    right: 10,
+  },
+  sliderNavBtnDisabled: {
+    opacity: 0.25,
+  },
+  sliderFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    marginTop: 12,
+    paddingHorizontal: 4,
+  },
+  sliderDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sliderDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#CBD5E1',
+  },
+  sliderDotActive: {
+    backgroundColor: '#7C3AED',
+    width: 20,
+  },
+  sliderCounterText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  closeRulesBtn: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: borderRadius.md,
+  },
+  closeRulesBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 12,
   },
 });
