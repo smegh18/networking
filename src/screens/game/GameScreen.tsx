@@ -94,7 +94,10 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
 
   // Elimination Countdown timer (Item 40)
   useEffect(() => {
-    if (!tournament?.weeklyEliminationDeadline) return;
+    if (!tournament?.weeklyEliminationDeadline) {
+      setTimeLeft({ d: 0, h: 0, m: 0, s: 0 });
+      return;
+    }
 
     // Eliminations run on the server (tournamentCycle); this screen only counts down.
     const interval = setInterval(() => {
@@ -248,39 +251,61 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
         </TouchableOpacity>
       )}
 
-      {/* Elimination Countdown Timer (Item 40) */}
-      <View style={styles.eliminationCard}>
-        <View style={styles.eliminationHeader}>
-          <Ionicons name="time" size={18} color="#EF4444" />
-          <Text style={styles.eliminationTitle}>WEEKLY ELIMINATION DEADLINE</Text>
+      {/* Elimination Countdown Timer / Tournament Status Card */}
+      {tournament?.status === 'completed' ? (
+        <View style={[styles.eliminationCard, { borderColor: '#CBD5E1', backgroundColor: '#F8FAFC' }]}>
+          <View style={styles.eliminationHeader}>
+            <Ionicons name="trophy" size={20} color="#D97706" />
+            <Text style={[styles.eliminationTitle, { color: '#B45309' }]}>TOURNAMENT CONCLUDED</Text>
+          </View>
+          <Text style={[styles.eliminationHint, { marginTop: 4, color: colors.textSecondary }]}>
+            🏆 This tournament has ended. Final standings and team rankings are locked.
+          </Text>
         </View>
+      ) : tournament?.weeklyEliminationDeadline ? (
+        <View style={styles.eliminationCard}>
+          <View style={styles.eliminationHeader}>
+            <Ionicons name="time" size={18} color="#EF4444" />
+            <Text style={styles.eliminationTitle}>NEXT ELIMINATION CUTOFF</Text>
+          </View>
 
-        <View style={styles.timerRow}>
-          <View style={styles.timerBlock}>
-            <Text style={styles.timerNumber}>{String(timeLeft.d).padStart(2, '0')}</Text>
-            <Text style={styles.timerLabel}>Days</Text>
+          <View style={styles.timerRow}>
+            <View style={styles.timerBlock}>
+              <Text style={styles.timerNumber}>{String(timeLeft.d).padStart(2, '0')}</Text>
+              <Text style={styles.timerLabel}>Days</Text>
+            </View>
+            <Text style={styles.timerColon}>:</Text>
+            <View style={styles.timerBlock}>
+              <Text style={styles.timerNumber}>{String(timeLeft.h).padStart(2, '0')}</Text>
+              <Text style={styles.timerLabel}>Hours</Text>
+            </View>
+            <Text style={styles.timerColon}>:</Text>
+            <View style={styles.timerBlock}>
+              <Text style={styles.timerNumber}>{String(timeLeft.m).padStart(2, '0')}</Text>
+              <Text style={styles.timerLabel}>Mins</Text>
+            </View>
+            <Text style={styles.timerColon}>:</Text>
+            <View style={styles.timerBlock}>
+              <Text style={styles.timerNumber}>{String(timeLeft.s).padStart(2, '0')}</Text>
+              <Text style={styles.timerLabel}>Secs</Text>
+            </View>
           </View>
-          <Text style={styles.timerColon}>:</Text>
-          <View style={styles.timerBlock}>
-            <Text style={styles.timerNumber}>{String(timeLeft.h).padStart(2, '0')}</Text>
-            <Text style={styles.timerLabel}>Hours</Text>
-          </View>
-          <Text style={styles.timerColon}>:</Text>
-          <View style={styles.timerBlock}>
-            <Text style={styles.timerNumber}>{String(timeLeft.m).padStart(2, '0')}</Text>
-            <Text style={styles.timerLabel}>Mins</Text>
-          </View>
-          <Text style={styles.timerColon}>:</Text>
-          <View style={styles.timerBlock}>
-            <Text style={styles.timerNumber}>{String(timeLeft.s).padStart(2, '0')}</Text>
-            <Text style={styles.timerLabel}>Secs</Text>
-          </View>
+
+          <Text style={styles.eliminationHint}>
+            ⚡ Lowest scoring team at this cutoff will be eliminated! Surviving teams receive divided points and members.
+          </Text>
         </View>
-
-        <Text style={styles.eliminationHint}>
-          ⚡ Lowest scoring team will be eliminated! Surviving teams receive divided points and spin-the-wheel members.
-        </Text>
-      </View>
+      ) : (
+        <View style={[styles.eliminationCard, { borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }]}>
+          <View style={styles.eliminationHeader}>
+            <Ionicons name="hourglass-outline" size={18} color={colors.primary} />
+            <Text style={[styles.eliminationTitle, { color: colors.primary }]}>ELIMINATION DEADLINE</Text>
+          </View>
+          <Text style={[styles.eliminationHint, { marginTop: 4, color: colors.textSecondary }]}>
+            Next elimination cutoff will be scheduled by the tournament admin. Keep scoring points for your team!
+          </Text>
+        </View>
+      )}
 
       {/* Tabs */}
       <View style={styles.tabBar}>

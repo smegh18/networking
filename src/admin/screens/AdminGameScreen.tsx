@@ -244,6 +244,10 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const [savingTournament, setSavingTournament] = useState(false);
   const [deleteTournamentModal, setDeleteTournamentModal] = useState<GameTournament | null>(null);
   const [deletingTournament, setDeletingTournament] = useState(false);
+  const [endTournamentModal, setEndTournamentModal] = useState<GameTournament | null>(null);
+  const [endingTournament, setEndingTournament] = useState(false);
+  const [reopenTournamentModal, setReopenTournamentModal] = useState<GameTournament | null>(null);
+  const [reopeningTournament, setReopeningTournament] = useState(false);
 
   // Create/Edit Team Modal
   const [teamModalVisible, setTeamModalVisible] = useState(false);
@@ -458,7 +462,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           name: tournName.trim(),
           status: tournStatus,
           rules: tournRules.trim(),
-          ...(deadlineIso ? { weeklyEliminationDeadline: deadlineIso } : {}),
+          weeklyEliminationDeadline: deadlineIso || (null as any),
         };
         await updateRecord(`gameTournaments/${editingTournamentModal.id}`, updates);
         if (selectedTournament?.id === editingTournamentModal.id) {
@@ -471,8 +475,8 @@ export const AdminGameScreen: React.FC<Props> = () => {
           id,
           name: tournName.trim(),
           status: tournStatus,
-          weeklyEliminationDeadline: deadlineIso || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-          rules: tournRules.trim() || 'Weekly elimination of lowest score team. Points earned from B2B, Referrals, Visitors, and Twists.',
+          weeklyEliminationDeadline: deadlineIso || (null as any),
+          rules: tournRules.trim() || 'Custom elimination deadline set by admin. Points earned from B2B, Referrals, Visitors, and Twists.',
           createdAt: new Date().toISOString(),
         };
         await createRecord(`gameTournaments/${id}`, newTournament);
@@ -504,9 +508,105 @@ export const AdminGameScreen: React.FC<Props> = () => {
     }
   };
 
+  const handleConfirmEndTournament = async (t: GameTournament) => {
+    try {
+      setEndingTournament(true);
+      const updates = {
+        status: 'completed' as const,
+        endDate: new Date().toISOString(),
+        weeklyEliminationDeadline: null as any,
+      };
+      await updateRecord(`gameTournaments/${t.id}`, updates);
+      if (selectedTournament?.id === t.id) {
+        setSelectedTournament({ ...selectedTournament, ...updates });
+      }
+      setEndTournamentModal(null);
+      setEndingTournament(false);
+      triggerBackgroundSync();
+      Alert.alert('Tournament Concluded 🏆', `"${t.name}" has ended. Final standings and scores are locked.`);
+    } catch (err: any) {
+      setEndingTournament(false);
+      Alert.alert('Error', err?.message || 'Failed to end tournament.');
+    }
+  };
+
+  const handleConfirmReopenTournament = async (t: GameTournament) => {
+    try {
+      setReopeningTournament(true);
+      const updates = {
+        status: 'active' as const,
+        endDate: null as any,
+      };
+      await updateRecord(`gameTournaments/${t.id}`, updates);
+      if (selectedTournament?.id === t.id) {
+        setSelectedTournament({ ...selectedTournament, ...updates });
+      }
+      setReopenTournamentModal(null);
+      setReopeningTournament(false);
+      triggerBackgroundSync();
+      Alert.alert('Tournament Reopened ⚡', `"${t.name}" is now active again.`);
+    } catch (err: any) {
+      setReopeningTournament(false);
+      Alert.alert('Error', err?.message || 'Failed to reopen tournament.');
+    }
+  };
+
+  const renderEndTournamentModal = () => (
+    <AdminModal
+      visible={!!endTournamentModal}
+      title="End Tournament"
+      confirmLabel={endingTournament ? 'Ending...' : 'End Tournament'}
+      confirmColor={colors.error}
+      onConfirm={() => endTournamentModal && handleConfirmEndTournament(endTournamentModal)}
+      onCancel={() => setEndTournamentModal(null)}
+    >
+      <View style={{ gap: spacing.md, paddingVertical: spacing.sm }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Ionicons name="flag" size={28} color={colors.error} />
+          <Text style={{ ...typography.h4, color: colors.text, flex: 1 }}>
+            End "{endTournamentModal?.name}"?
+          </Text>
+        </View>
+        <Text style={{ ...typography.bodySmall, color: colors.textSecondary, lineHeight: 20 }}>
+          Ending this tournament will mark its status as <Text style={{ fontWeight: '700', color: colors.text }}>Completed</Text> and clear any active elimination deadlines.
+          Final team rankings, scores, and twist awards will remain visible to all members.
+        </Text>
+        <View style={{ backgroundColor: '#FEF2F2', padding: 12, borderRadius: borderRadius.md, borderColor: '#FCA5A5', borderWidth: 1 }}>
+          <Text style={{ fontSize: 12, color: '#991B1B', lineHeight: 18 }}>
+            💡 You can reopen this tournament at any time if you wish to resume scoring or make adjustments.
+          </Text>
+        </View>
+      </View>
+    </AdminModal>
+  );
+
+  const renderReopenTournamentModal = () => (
+    <AdminModal
+      visible={!!reopenTournamentModal}
+      title="Reopen Tournament"
+      confirmLabel={reopeningTournament ? 'Reopening...' : 'Reopen Tournament'}
+      confirmColor={colors.success}
+      onConfirm={() => reopenTournamentModal && handleConfirmReopenTournament(reopenTournamentModal)}
+      onCancel={() => setReopenTournamentModal(null)}
+    >
+      <View style={{ gap: spacing.md, paddingVertical: spacing.sm }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Ionicons name="refresh-circle" size={28} color={colors.success} />
+          <Text style={{ ...typography.h4, color: colors.text, flex: 1 }}>
+            Reopen "{reopenTournamentModal?.name}"?
+          </Text>
+        </View>
+        <Text style={{ ...typography.bodySmall, color: colors.textSecondary, lineHeight: 20 }}>
+          Reopening this tournament will switch its status back to <Text style={{ fontWeight: '700', color: colors.success }}>Active</Text>, allowing points, twists, and custom elimination deadlines to be scheduled again.
+        </Text>
+      </View>
+    </AdminModal>
+  );
+
   const openEliminationModal = () => {
-    if (tournament?.weeklyEliminationDeadline) {
-      const d = new Date(tournament.weeklyEliminationDeadline);
+    const target = selectedTournament || tournament;
+    if (target?.weeklyEliminationDeadline) {
+      const d = new Date(target.weeklyEliminationDeadline);
       if (!Number.isNaN(d.getTime())) {
         const yyyy = d.getFullYear();
         const mm = String(d.getMonth() + 1).padStart(2, '0');
@@ -517,12 +617,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
         setDeadlineTime(`${hh}:${min}`);
       }
     } else {
-      const nextDate = new Date();
-      nextDate.setDate(nextDate.getDate() + ((7 - nextDate.getDay()) % 7 || 7));
-      const yyyy = nextDate.getFullYear();
-      const mm = String(nextDate.getMonth() + 1).padStart(2, '0');
-      const dd = String(nextDate.getDate()).padStart(2, '0');
-      setDeadlineDate(`${yyyy}-${mm}-${dd}`);
+      setDeadlineDate('');
       setDeadlineTime('23:59');
     }
     setEliminationModalVisible(true);
@@ -1137,6 +1232,11 @@ export const AdminGameScreen: React.FC<Props> = () => {
       Alert.alert('Date Required', 'Please select a date for the elimination deadline.');
       return;
     }
+    const target = selectedTournament || tournament;
+    if (!target) {
+      Alert.alert('Error', 'No tournament selected.');
+      return;
+    }
     try {
       setSavingDeadline(true);
       const timeStr = deadlineTime || '23:59';
@@ -1145,18 +1245,86 @@ export const AdminGameScreen: React.FC<Props> = () => {
       const d = new Date(year, month - 1, day, hour || 0, minute || 0, 0);
       const iso = d.toISOString();
 
-      await updateGameTournament(tournament?.id || 'bbcn_cup_2026', {
+      await updateRecord(`gameTournaments/${target.id}`, {
         weeklyEliminationDeadline: iso,
       });
+      if (selectedTournament?.id === target.id) {
+        setSelectedTournament({ ...selectedTournament, weeklyEliminationDeadline: iso });
+      }
       await loadTournament();
       setSavingDeadline(false);
       setEliminationModalVisible(false);
       triggerBackgroundSync();
-      Alert.alert('Deadline Updated! ⏰', `Team elimination deadline set to ${d.toLocaleString('en-IN')}`);
+      Alert.alert('Deadline Updated! ⏰', `Custom elimination deadline set to ${d.toLocaleString('en-IN')}`);
     } catch (err: any) {
       setSavingDeadline(false);
       Alert.alert('Update Error', err?.message || 'Failed to update elimination deadline.');
     }
+  };
+
+  // Clear Custom Elimination Deadline
+  const handleClearDeadline = async () => {
+    const target = selectedTournament || tournament;
+    if (!target) return;
+    try {
+      setSavingDeadline(true);
+      await updateRecord(`gameTournaments/${target.id}`, {
+        weeklyEliminationDeadline: null as any,
+      });
+      if (selectedTournament?.id === target.id) {
+        setSelectedTournament({ ...selectedTournament, weeklyEliminationDeadline: null as any });
+      }
+      setDeadlineDate('');
+      await loadTournament();
+      setSavingDeadline(false);
+      setEliminationModalVisible(false);
+      triggerBackgroundSync();
+      Alert.alert('Deadline Cleared ⏰', 'Elimination deadline has been removed. No team elimination is scheduled.');
+    } catch (err: any) {
+      setSavingDeadline(false);
+      Alert.alert('Error', err?.message || 'Failed to clear elimination deadline.');
+    }
+  };
+
+  // Eliminate Lowest Team Now (Instant)
+  const handleEliminateLowestTeamNow = async () => {
+    const target = selectedTournament || tournament;
+    if (!target) return;
+    Alert.alert(
+      'Eliminate Lowest Team Now?',
+      'This will immediately eliminate the active team with the lowest score and distribute its members across surviving teams. Are you sure?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Eliminate Now',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setSavingDeadline(true);
+              const pastIso = new Date(Date.now() - 60000).toISOString();
+              await updateRecord(`gameTournaments/${target.id}`, {
+                weeklyEliminationDeadline: pastIso,
+              });
+              const res = await checkAndProcessEliminationIfDue();
+              setSavingDeadline(false);
+              setEliminationModalVisible(false);
+              triggerBackgroundSync();
+              if (res.processed) {
+                Alert.alert(
+                  'Team Eliminated 🏆',
+                  `Team "${res.eliminatedTeamName}" had the lowest points and has been eliminated. Members distributed across surviving teams.`
+                );
+              } else {
+                Alert.alert('Elimination Info', res.reason || 'No team was eliminated.');
+              }
+            } catch (err: any) {
+              setSavingDeadline(false);
+              Alert.alert('Elimination Error', err?.message || 'Failed to process elimination.');
+            }
+          },
+        },
+      ]
+    );
   };
 
 
@@ -1328,16 +1496,16 @@ export const AdminGameScreen: React.FC<Props> = () => {
     {
       key: 'actions',
       label: 'Actions',
-      width: 160,
+      width: 220,
       render: (t: GameTournament) => (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <TouchableOpacity
             style={{
               flexDirection: 'row',
               alignItems: 'center',
               gap: 4,
               backgroundColor: colors.primary,
-              paddingHorizontal: 10,
+              paddingHorizontal: 8,
               paddingVertical: 5,
               borderRadius: borderRadius.sm,
             }}
@@ -1347,9 +1515,48 @@ export const AdminGameScreen: React.FC<Props> = () => {
             <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>Open</Text>
             <Ionicons name="arrow-forward" size={12} color="#FFFFFF" />
           </TouchableOpacity>
+          {t.status === 'active' ? (
+            <TouchableOpacity
+              onPress={() => setEndTournamentModal(t)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 3,
+                backgroundColor: '#FEE2E2',
+                borderColor: '#FCA5A5',
+                borderWidth: 1,
+                paddingHorizontal: 7,
+                paddingVertical: 4,
+                borderRadius: borderRadius.sm,
+              }}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="flag" size={12} color="#DC2626" />
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#DC2626' }}>End</Text>
+            </TouchableOpacity>
+          ) : t.status === 'completed' ? (
+            <TouchableOpacity
+              onPress={() => setReopenTournamentModal(t)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 3,
+                backgroundColor: '#DCFCE7',
+                borderColor: '#86EFAC',
+                borderWidth: 1,
+                paddingHorizontal: 7,
+                paddingVertical: 4,
+                borderRadius: borderRadius.sm,
+              }}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="refresh" size={12} color="#16A34A" />
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#16A34A' }}>Reopen</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             onPress={() => openEditTournamentModal(t)}
-            style={{ padding: 6 }}
+            style={{ padding: 5 }}
             activeOpacity={0.7}
           >
             <Ionicons name="create-outline" size={16} color={colors.textSecondary} />
@@ -1357,7 +1564,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           {canAdminDelete(adminUser, isGlobalAdmin) && (
             <TouchableOpacity
               onPress={() => setDeleteTournamentModal(t)}
-              style={{ padding: 6 }}
+              style={{ padding: 5 }}
               activeOpacity={0.7}
             >
               <Ionicons name="trash-outline" size={16} color={colors.error} />
@@ -1506,14 +1713,14 @@ export const AdminGameScreen: React.FC<Props> = () => {
 
               <View>
                 <Text style={{ ...typography.bodySmallMedium, marginBottom: spacing.xs, color: colors.text }}>
-                  Weekly Elimination Deadline Date
+                  Elimination Deadline Date (Optional - Custom Only)
                 </Text>
                 <DatePickerField value={tournDeadlineDate} onChange={setTournDeadlineDate} />
               </View>
 
               <View>
                 <Text style={{ ...typography.bodySmallMedium, marginBottom: spacing.xs, color: colors.text }}>
-                  Weekly Elimination Deadline Time
+                  Elimination Deadline Time (Optional)
                 </Text>
                 <TimePickerField value={tournDeadlineTime} onChange={setTournDeadlineTime} />
               </View>
@@ -1548,6 +1755,9 @@ export const AdminGameScreen: React.FC<Props> = () => {
             </Text>
           </View>
         </AdminModal>
+
+        {renderEndTournamentModal()}
+        {renderReopenTournamentModal()}
       </AdminLayout>
     );
   }
@@ -1567,19 +1777,60 @@ export const AdminGameScreen: React.FC<Props> = () => {
       {/* Top Tournament Summary Bar */}
       <View style={styles.topSummaryCard}>
         <View style={{ flex: 1, minWidth: 260 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Ionicons name="trophy" size={24} color="#F59E0B" />
             <Text style={styles.tournamentTitle}>{selectedTournament.name || tournament?.name || 'BBCN Premier League'}</Text>
+            <View
+              style={{
+                backgroundColor: selectedTournament.status === 'active' ? '#DCFCE7' : selectedTournament.status === 'completed' ? '#F3F4F6' : '#FEF3C7',
+                borderColor: selectedTournament.status === 'active' ? '#86EFAC' : selectedTournament.status === 'completed' ? '#D1D5DB' : '#FCD34D',
+                borderWidth: 1,
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+                borderRadius: borderRadius.sm,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: '700',
+                  color: selectedTournament.status === 'active' ? '#16A34A' : selectedTournament.status === 'completed' ? '#4B5563' : '#D97706',
+                  textTransform: 'uppercase',
+                }}
+              >
+                {selectedTournament.status || 'Active'}
+              </Text>
+            </View>
           </View>
           <Text style={styles.tournamentDeadlineText}>
-            ⏰ Weekly Elimination Deadline:{' '}
+            ⏰ Elimination Deadline (Custom):{' '}
             {selectedTournament.weeklyEliminationDeadline
               ? new Date(selectedTournament.weeklyEliminationDeadline).toLocaleString('en-IN')
-              : 'Not set'}
+              : 'None scheduled'}
           </Text>
         </View>
 
         <View style={styles.topButtonsRow}>
+          {selectedTournament.status === 'active' ? (
+            <TouchableOpacity
+              style={[styles.actionBtnPrimary, { backgroundColor: '#DC2626' }]}
+              onPress={() => setEndTournamentModal(selectedTournament)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="flag-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.actionBtnText}>End Tournament</Text>
+            </TouchableOpacity>
+          ) : selectedTournament.status === 'completed' ? (
+            <TouchableOpacity
+              style={[styles.actionBtnPrimary, { backgroundColor: '#059669' }]}
+              onPress={() => setReopenTournamentModal(selectedTournament)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="refresh-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.actionBtnText}>Reopen Tournament</Text>
+            </TouchableOpacity>
+          ) : null}
+
           <TouchableOpacity
             style={[styles.actionBtnPrimary, { backgroundColor: '#7C3AED' }]}
             onPress={() => setRulesModalVisible(true)}
@@ -1590,12 +1841,12 @@ export const AdminGameScreen: React.FC<Props> = () => {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.actionBtnPrimary, { backgroundColor: '#DC2626' }]}
+            style={[styles.actionBtnPrimary, { backgroundColor: '#B91C1C' }]}
             onPress={openEliminationModal}
             activeOpacity={0.8}
           >
             <Ionicons name="timer-outline" size={16} color="#FFFFFF" />
-            <Text style={styles.actionBtnText}>Team Elimination</Text>
+            <Text style={styles.actionBtnText}>Set Elimination</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -2374,13 +2625,13 @@ export const AdminGameScreen: React.FC<Props> = () => {
       {/* MODAL 5: Team Elimination Custom Deadline */}
       <AdminModal
         visible={eliminationModalVisible}
-        title="Team Elimination"
-        confirmLabel={savingDeadline ? 'Saving...' : 'Save Deadline'}
+        title="Custom Elimination Deadline"
+        confirmLabel={savingDeadline ? 'Saving...' : 'Set Deadline'}
         confirmColor={colors.primary}
         onConfirm={handleSaveDeadline}
         onCancel={() => setEliminationModalVisible(false)}
       >
-        <ScrollView style={{ maxHeight: 440 }} keyboardShouldPersistTaps="handled">
+        <ScrollView style={{ maxHeight: 480 }} keyboardShouldPersistTaps="handled">
           <View style={{ padding: spacing.xs, gap: spacing.md }}>
             <View style={styles.deadlineInfoCard}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -2388,14 +2639,37 @@ export const AdminGameScreen: React.FC<Props> = () => {
                 <Text style={styles.deadlineCardTitle}>Current Elimination Deadline</Text>
               </View>
               <Text style={styles.deadlineCardValue}>
-                {tournament?.weeklyEliminationDeadline
-                  ? new Date(tournament.weeklyEliminationDeadline).toLocaleString('en-IN', {
+                {(selectedTournament || tournament)?.weeklyEliminationDeadline
+                  ? new Date((selectedTournament || tournament)!.weeklyEliminationDeadline).toLocaleString('en-IN', {
                       dateStyle: 'medium',
                       timeStyle: 'short',
                     })
-                  : 'Not set'}
+                  : 'None scheduled (auto-elimination disabled)'}
               </Text>
             </View>
+
+            {(selectedTournament || tournament)?.weeklyEliminationDeadline && (
+              <TouchableOpacity
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  backgroundColor: '#FEE2E2',
+                  borderColor: '#FCA5A5',
+                  borderWidth: 1,
+                  paddingVertical: 8,
+                  borderRadius: borderRadius.md,
+                }}
+                onPress={handleClearDeadline}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="close-circle-outline" size={16} color="#DC2626" />
+                <Text style={{ fontSize: 13, fontWeight: '700', color: '#DC2626' }}>
+                  Clear Current Elimination Deadline
+                </Text>
+              </TouchableOpacity>
+            )}
 
             <View>
               <Text style={styles.formFieldLabel}>Select Elimination Date *</Text>
@@ -2407,10 +2681,32 @@ export const AdminGameScreen: React.FC<Props> = () => {
               <TimePickerField value={deadlineTime} onChange={setDeadlineTime} />
             </View>
 
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                backgroundColor: '#FEF2F2',
+                borderColor: '#EF4444',
+                borderWidth: 1,
+                paddingVertical: 10,
+                borderRadius: borderRadius.md,
+                marginTop: spacing.xs,
+              }}
+              onPress={handleEliminateLowestTeamNow}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="flash-outline" size={16} color="#DC2626" />
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#DC2626' }}>
+                Eliminate Lowest Team Now (Instant)
+              </Text>
+            </TouchableOpacity>
+
             <View style={styles.deadlineHelperBox}>
               <Ionicons name="information-circle-outline" size={18} color="#0284C7" />
               <Text style={styles.deadlineHelperText}>
-                Setting this custom deadline schedules the weekly team elimination cutoff. Teams and members can track the countdown timer inside their app.
+                Custom Elimination: Only deadlines explicitly set by the admin will trigger team elimination. No automatic weekly recurring eliminations will run. Once a deadline passes and the lowest team is eliminated, the deadline clears until you set a new one.
               </Text>
             </View>
           </View>
@@ -3116,14 +3412,14 @@ export const AdminGameScreen: React.FC<Props> = () => {
 
             <View>
               <Text style={{ ...typography.bodySmallMedium, marginBottom: spacing.xs, color: colors.text }}>
-                Weekly Elimination Deadline Date
+                Elimination Deadline Date (Optional - Custom Only)
               </Text>
               <DatePickerField value={tournDeadlineDate} onChange={setTournDeadlineDate} />
             </View>
 
             <View>
               <Text style={{ ...typography.bodySmallMedium, marginBottom: spacing.xs, color: colors.text }}>
-                Weekly Elimination Deadline Time
+                Elimination Deadline Time (Optional)
               </Text>
               <TimePickerField value={tournDeadlineTime} onChange={setTournDeadlineTime} />
             </View>
@@ -3158,6 +3454,9 @@ export const AdminGameScreen: React.FC<Props> = () => {
           </Text>
         </View>
       </AdminModal>
+
+      {renderEndTournamentModal()}
+      {renderReopenTournamentModal()}
     </AdminLayout>
   );
 };

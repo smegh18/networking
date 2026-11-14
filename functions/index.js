@@ -1134,17 +1134,17 @@ async function loadTeams() {
 async function processEliminationIfDue(tournamentId) {
   const tRef = RTDB.ref(`gameTournaments/${tournamentId}`);
   const tourney = (await tRef.once('value')).val();
-  if (!tourney || !tourney.weeklyEliminationDeadline) return null;
+  if (!tourney || tourney.status !== 'active' || !tourney.weeklyEliminationDeadline) return null;
   if (Date.now() < new Date(tourney.weeklyEliminationDeadline).getTime()) return null;
 
   const lock = await tRef.child('eliminationLock').transaction((cur) => (cur ? undefined : true));
   if (!lock.committed) return null;
   try {
     const fresh = (await tRef.child('weeklyEliminationDeadline').once('value')).val();
-    if (Date.now() < new Date(fresh).getTime()) return null;
+    if (!fresh || Date.now() < new Date(fresh).getTime()) return null;
 
     await recalculateAndWriteScores(); // eliminate on current totals
-    const active = (await loadTeams()).filter((t) => !t.isEliminated);
+    const active = (await loadTeams()).filter((t) => (!t.tournamentId || t.tournamentId === tournamentId) && !t.isEliminated);
     if (active.length <= 1) return null;
     active.sort((a, b) => (a.points || 0) - (b.points || 0));
     const [eliminated, ...survivors] = active;
@@ -1154,8 +1154,8 @@ async function processEliminationIfDue(tournamentId) {
       [`gameTeams/${eliminated.id}/isEliminated`]: true,
       [`gameTeams/${eliminated.id}/eliminatedAt`]: now,
       [`gameTeams/${eliminated.id}/memberUids`]: [],
-      [`gameTournaments/${tournamentId}/weeklyEliminationDeadline`]:
-        new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      // Clear the deadline so elimination only occurs when admin sets a new custom deadline (no auto weekly cycle)
+      [`gameTournaments/${tournamentId}/weeklyEliminationDeadline`]: null,
       [`gameTournaments/${tournamentId}/lastEliminatedTeamName`]: eliminated.name,
       [`gameTournaments/${tournamentId}/lastEliminatedAt`]: now,
     };
@@ -1203,7 +1203,8 @@ exports.deleteTeamAndRedistribute = functions.region('us-central1').https.onCall
   const teams = await loadTeams();
   const team = teams.find((t) => t.id === teamId);
   if (!team) throw new functions.https.HttpsError('not-found', 'Team not found.');
-  const survivors = teams.filter((t) => t.id !== teamId && !t.isEliminated);
+  const teamTournId = team.tournamentId || 'bbcn_cup_2026';
+  const survivors = teams.filter((t) => t.id !== teamId && (t.tournamentId === teamTournId || (!t.tournamentId && teamTournId === 'bbcn_cup_2026')) && !t.isEliminated);
   const updates = { [`gameTeams/${teamId}`]: null };
   if (team.sponsorUid && !(team.memberUids || []).includes(team.sponsorUid)) {
     updates[`users/${team.sponsorUid}/gameTeamId`] = null;
