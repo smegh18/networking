@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Alert, ScrollView, TouchableOpacity, ActivityIndicator, TextInput as RNTextInput } from 'react-native';
+import { View, Text, StyleSheet, Alert, ScrollView, TouchableOpacity, ActivityIndicator, Platform, ToastAndroid, TextInput as RNTextInput } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,6 +13,8 @@ import { TextInput } from '../../components/ui/TextInput';
 import { Button } from '../../components/ui/Button';
 import { Avatar } from '../../components/ui/Avatar';
 import { Chip } from '../../components/ui/Chip';
+import { Card } from '../../components/ui/Card';
+import { downloadBioSheetPdf } from '../../utils/bioSheetPdf';
 import { useAuthStore } from '../../stores/authStore';
 import { useBusinessConfig } from '../../hooks/useRealtimeData';
 import { useDropdownMaxHeight } from '../../hooks/useKeyboardHeight';
@@ -22,7 +24,6 @@ import type { ProfileStackParamList, User } from '../../types';
 import { normalizeStringArray, normalizeTextLower } from '../../utils/helpers';
 import { getCurrentUser } from '../../services/firebase/auth';
 import { getUser } from '../../services/firebase/userProfile';
-import { createCategoryRequest } from '../../admin/services/adminFirestore';
 
 type Props = StackScreenProps<ProfileStackParamList, 'EditProfile'>;
 
@@ -58,34 +59,10 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
   const [googleBusiness, setGoogleBusiness] = useState('');
   const [sponsoredBy, setSponsoredBy] = useState('');
 
-  // Bio sheet states
-  const [aboutMe, setAboutMe] = useState('');
-  const [yearsInBusiness, setYearsInBusiness] = useState('');
-  const [previousJobs, setPreviousJobs] = useState('');
-  const [spouseName, setSpouseName] = useState('');
-  const [children, setChildren] = useState('');
-  const [pets, setPets] = useState('');
-  const [hobbies, setHobbies] = useState('');
-  const [cityOfResidence, setCityOfResidence] = useState('');
-  const [yearsInCity, setYearsInCity] = useState('');
-  const [burningDesire, setBurningDesire] = useState('');
-  const [secretToSuccess, setSecretToSuccess] = useState('');
-  const [unknownFact, setUnknownFact] = useState('');
-  const [gainsGoals, setGainsGoals] = useState('');
-  const [gainsAccomplishments, setGainsAccomplishments] = useState('');
-  const [gainsInterests, setGainsInterests] = useState('');
-  const [gainsNetworks, setGainsNetworks] = useState('');
-  const [gainsSkills, setGainsSkills] = useState('');
-  const [topsIdealReferral, setTopsIdealReferral] = useState('');
-  const [topsTopProduct, setTopsTopProduct] = useState('');
-  const [topsGoldenGoose, setTopsGoldenGoose] = useState('');
-
   const [isSaving, setIsSaving] = useState(false);
-  const [isSavingBio, setIsSavingBio] = useState(false);
+  const [isDownloadingBio, setIsDownloadingBio] = useState(false);
   const [photoUri, setPhotoUri] = useState('');
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
-  const [categorySearch, setCategorySearch] = useState('');
-  const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
   const serviceInputRef = useRef<RNTextInput | null>(null);
   const dropdownMaxHeight = useDropdownMaxHeight(250);
   const businessCategories = useMemo(
@@ -112,7 +89,6 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
     setBusinessDescription(authUser.businessDescription || '');
     setBusinessAddress(authUser.businessAddress || '');
     setBusinessCategory(authUser.businessCategory || '');
-    setCategorySearch(authUser.businessCategory || '');
     setSelectedServices(
       authUser.services && authUser.services.length > 0 ? [authUser.services[0]] : []
     );
@@ -124,28 +100,6 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
     setGoogleBusiness(authUser.socialLinks?.google || '');
     setSponsoredBy(authUser.sponsoredByName || authUser.sponsoredBy || '');
 
-    const bio = authUser.bioSheet || {};
-    setAboutMe(bio.aboutMe || '');
-    setYearsInBusiness(bio.yearsInBusiness || '');
-    setPreviousJobs(bio.previousJobs || '');
-    setSpouseName(bio.spouseName || '');
-    setChildren(bio.children || '');
-    setPets(bio.pets || '');
-    setHobbies(bio.hobbies || '');
-    setCityOfResidence(bio.cityOfResidence || '');
-    setYearsInCity(bio.yearsInCity || '');
-    setBurningDesire(bio.burningDesire || '');
-    setSecretToSuccess(bio.secretToSuccess || '');
-    setUnknownFact(bio.unknownFact || '');
-    setGainsGoals(bio.gains?.goals || '');
-    setGainsAccomplishments(bio.gains?.accomplishments || '');
-    setGainsInterests(bio.gains?.interests || '');
-    setGainsNetworks(bio.gains?.networks || '');
-    setGainsSkills(bio.gains?.skills || '');
-    setTopsIdealReferral(bio.tops?.idealReferral || '');
-    setTopsTopProduct(bio.tops?.topProduct || '');
-    setTopsGoldenGoose(bio.tops?.goldenGoose || '');
-
     didInitRef.current = true;
   }, [authUser]);
 
@@ -153,17 +107,6 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
     if (!authUser) return;
     setPhotoUri(authUser.photoURL || '');
   }, [authUser?.photoURL]);
-
-  const filteredCategories = useMemo(() => {
-    const q = normalizeTextLower(categorySearch);
-    if (!q) return businessCategories;
-    return businessCategories.filter((cat) => normalizeTextLower(cat).includes(q));
-  }, [businessCategories, categorySearch]);
-  const normalizedCategorySearch = normalizeTag(categorySearch);
-  const canCreateCategory = !!normalizedCategorySearch
-    && !businessCategories.some((cat) => normalizeTextLower(cat) === normalizeTextLower(normalizedCategorySearch));
-
-  const showCategoryDropdown = categoryDropdownOpen && !businessCategory;
 
   const allSubcategoryItems = useMemo(() => {
     const sbc = businessConfig.servicesByCategory || {};
@@ -231,64 +174,11 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
 
   const handleSelectSubcategory = (item: { name: string; category: string }) => {
     handleAddService(item.name);
-    if (item.category && (!businessCategory || selectedServices.length === 0)) {
+    if (item.category) {
       setBusinessCategory(item.category);
-      setCategorySearch(item.category);
     }
     setServiceSearch('');
     setServiceDropdownOpen(false);
-  };
-
-  const handleSelectCategory = (cat: string) => {
-    setBusinessCategory(cat);
-    setCategorySearch(cat);
-    setCategoryDropdownOpen(false);
-  };
-
-  const handleRequestCategory = async () => {
-    if (!normalizedCategorySearch || !canCreateCategory) return;
-
-    try {
-      const uid = getCurrentUser()?.uid;
-      const user = uid ? await getUser(uid) : null;
-
-      if (!uid || !user) {
-        Alert.alert(
-          t('common.error', 'Error'),
-          t('register.sessionExpired', 'Session expired. Please sign in again.')
-        );
-        return;
-      }
-
-      await createCategoryRequest({
-        category: normalizedCategorySearch,
-        requestedById: uid,
-        requestedByName: `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim() || user.name || '',
-        requestedByBusinessName: user.businessName || '',
-        status: 'pending',
-      });
-
-      Alert.alert(
-        t('register.categoryRequestSentTitle'),
-        t('register.categoryRequestSentMessage')
-      );
-
-      // Clear the search but don't set the category since it's not approved yet
-      setCategorySearch('');
-      setCategoryDropdownOpen(false);
-    } catch (err) {
-      console.error('Failed to submit category request:', err);
-      Alert.alert(
-        t('common.error', 'Error'),
-        t('register.categoryRequestFailed', 'Failed to send category request. Please try again.')
-      );
-    }
-  };
-
-  const handleClearCategory = () => {
-    setBusinessCategory('');
-    setCategorySearch('');
-    setCategoryDropdownOpen(false);
   };
 
   const handleAddService = (service: string) => {
@@ -302,21 +192,37 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
 
   const handleRemoveService = (_service?: string) => {
     setSelectedServices([]);
+    setBusinessCategory('');
+  };
+
+  const handleClusterPress = () => {
+    if (Platform.OS === 'android') {
+      ToastAndroid.show(
+        t('editProfile.pleaseSelectCategory', 'Please select category'),
+        ToastAndroid.SHORT
+      );
+    } else {
+      Alert.alert(
+        t('editProfile.businessCluster', 'Business Cluster'),
+        t('editProfile.pleaseSelectCategory', 'Please select category')
+      );
+    }
+    setTimeout(() => {
+      serviceInputRef.current?.focus();
+      setServiceDropdownOpen(true);
+    }, 150);
   };
 
   const handleCreateService = () => {
     if (!canCreateService) return;
     const newService = normalizedServiceSearch;
-    const targetCategory = businessCategory || 'General';
+    const targetCategory = businessCategory || businessCategories[0] || 'General';
     setCustomServicesByCategory((prev) => {
       const current = prev[targetCategory] ?? [];
       if (hasTag(current, newService)) return prev;
       return { ...prev, [targetCategory]: [...current, newService] };
     });
-    if (!businessCategory) {
-      setBusinessCategory(targetCategory);
-      setCategorySearch(targetCategory);
-    }
+    setBusinessCategory(targetCategory);
     handleAddService(newService);
   };
 
@@ -351,58 +257,16 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
     return out;
   };
 
-  const handleSaveBioSheet = async () => {
-    if (!authUser?.uid) {
-      Alert.alert(t('common.error'), t('common.somethingWentWrong', 'Something went wrong'));
-      return;
-    }
-    const now = new Date().toISOString();
-    const bioPayload = {
-      aboutMe: (aboutMe || '').trim(),
-      yearsInBusiness: (yearsInBusiness || '').trim(),
-      previousJobs: (previousJobs || '').trim(),
-      spouseName: (spouseName || '').trim(),
-      children: (children || '').trim(),
-      pets: (pets || '').trim(),
-      hobbies: (hobbies || '').trim(),
-      cityOfResidence: (cityOfResidence || '').trim(),
-      yearsInCity: (yearsInCity || '').trim(),
-      burningDesire: (burningDesire || '').trim(),
-      secretToSuccess: (secretToSuccess || '').trim(),
-      unknownFact: (unknownFact || '').trim(),
-      gains: {
-        goals: (gainsGoals || '').trim(),
-        accomplishments: (gainsAccomplishments || '').trim(),
-        interests: (gainsInterests || '').trim(),
-        networks: (gainsNetworks || '').trim(),
-        skills: (gainsSkills || '').trim(),
-      },
-      tops: {
-        idealReferral: (topsIdealReferral || '').trim(),
-        topProduct: (topsTopProduct || '').trim(),
-        goldenGoose: (topsGoldenGoose || '').trim(),
-      },
-      updatedAt: now,
-    };
-
-    setIsSavingBio(true);
+  const handleDownloadBioSheet = async () => {
+    if (!authUser) return;
+    setIsDownloadingBio(true);
     try {
-      const sanitizedBio = sanitizeForRTDB(bioPayload);
-      await update(ref(rtdb, `users/${authUser.uid}`), {
-        bioSheet: sanitizedBio,
-        updatedAt: now,
-      });
-      setUser({ ...authUser, bioSheet: sanitizedBio, updatedAt: now });
-      Alert.alert(
-        t('common.success', 'Success'),
-        'Member Bio Sheet saved successfully!',
-        [{ text: t('common.ok', 'OK') }]
-      );
+      await downloadBioSheetPdf(authUser);
     } catch (err) {
-      console.error('Failed to save bio sheet:', err);
-      Alert.alert(t('common.error'), 'Failed to save Bio Sheet. Please try again.');
+      console.error('Failed to download bio sheet PDF:', err);
+      Alert.alert(t('common.error'), 'Failed to export Bio Sheet PDF. Please try again.');
     } finally {
-      setIsSavingBio(false);
+      setIsDownloadingBio(false);
     }
   };
 
@@ -415,8 +279,8 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
       Alert.alert(t('common.error'), t('editProfile.requiredFields'));
       return;
     }
-    if (!businessCategory.trim()) {
-      Alert.alert(t('common.error'), t('editProfile.clusterRequired', 'Please select a business cluster'));
+    if (!businessCategory.trim() || selectedServices.length === 0) {
+      Alert.alert(t('common.error'), t('editProfile.pleaseSelectCategory', 'Please select category'));
       return;
     }
 
@@ -446,33 +310,7 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
       },
       sponsoredBy: sponsoredBy.trim(),
       sponsoredByName: sponsoredBy.trim(),
-      bioSheet: {
-        aboutMe: aboutMe.trim(),
-        yearsInBusiness: yearsInBusiness.trim(),
-        previousJobs: previousJobs.trim(),
-        spouseName: spouseName.trim(),
-        children: children.trim(),
-        pets: pets.trim(),
-        hobbies: hobbies.trim(),
-        cityOfResidence: cityOfResidence.trim(),
-        yearsInCity: yearsInCity.trim(),
-        burningDesire: burningDesire.trim(),
-        secretToSuccess: secretToSuccess.trim(),
-        unknownFact: unknownFact.trim(),
-        gains: {
-          goals: gainsGoals.trim(),
-          accomplishments: gainsAccomplishments.trim(),
-          interests: gainsInterests.trim(),
-          networks: gainsNetworks.trim(),
-          skills: gainsSkills.trim(),
-        },
-        tops: {
-          idealReferral: topsIdealReferral.trim(),
-          topProduct: topsTopProduct.trim(),
-          goldenGoose: topsGoldenGoose.trim(),
-        },
-        updatedAt: now,
-      },
+      ...(authUser.bioSheet ? { bioSheet: authUser.bioSheet } : {}),
       updatedAt: now,
     };
 
@@ -640,7 +478,6 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
                 setServiceDropdownOpen(true);
               }}
               onFocus={() => {
-                setCategoryDropdownOpen(false);
                 setServiceDropdownOpen(true);
               }}
               onBlur={() => {
@@ -711,53 +548,23 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
           ) : null}
         </Text>
         <View style={styles.categoryDropdownWrapper}>
-          <View style={styles.categoryInputRow}>
+          <TouchableOpacity
+            style={styles.categoryInputRow}
+            activeOpacity={0.8}
+            onPress={handleClusterPress}
+          >
             <Ionicons name="grid-outline" size={18} color={colors.textTertiary} />
-            <RNTextInput
-              style={styles.categorySearchInput}
-              value={businessCategory || categorySearch}
-              onChangeText={(text) => {
-                if (!businessCategory) {
-                  setCategorySearch(text);
-                  setCategoryDropdownOpen(true);
-                }
-              }}
-              onFocus={() => {
-                if (!businessCategory) setCategoryDropdownOpen(true);
-              }}
-              onBlur={() => {
-                setTimeout(() => setCategoryDropdownOpen(false), 180);
-              }}
-              placeholder={t('editProfile.selectCategory', 'Select business cluster')}
-              placeholderTextColor={colors.textTertiary}
-              editable={!businessCategory}
-            />
-            {businessCategory ? (
-              <TouchableOpacity onPress={handleClearCategory}>
-                <Ionicons name="close-circle" size={20} color={colors.textTertiary} />
-              </TouchableOpacity>
-            ) : (
-              <Ionicons name="chevron-down" size={18} color={colors.textTertiary} />
-            )}
-          </View>
-
-          {showCategoryDropdown && (filteredCategories.length > 0 || canCreateCategory) ? (
-            <ScrollView style={[styles.categoryDropdownList, { maxHeight: dropdownMaxHeight }]} nestedScrollEnabled keyboardShouldPersistTaps="handled">
-              {canCreateCategory ? (
-                <TouchableOpacity style={styles.serviceCreateItem} onPress={handleRequestCategory}>
-                  <Ionicons name="add-circle-outline" size={18} color={colors.primary} />
-                  <Text style={styles.serviceCreateText}>
-                    {t('register.requestCategoryTag', 'Request "{{category}}"', { category: normalizedCategorySearch })}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-              {filteredCategories.map((cat) => (
-                <TouchableOpacity key={cat} style={styles.categoryDropdownItem} onPress={() => handleSelectCategory(cat)}>
-                  <Text style={styles.categoryDropdownItemText}>{cat}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          ) : null}
+            <Text
+              style={[
+                styles.categorySearchInput,
+                !businessCategory && { color: colors.textTertiary },
+              ]}
+              numberOfLines={1}
+            >
+              {businessCategory || t('editProfile.selectCategoryPlaceholder', 'Select category above to autofill cluster')}
+            </Text>
+            <Ionicons name="chevron-down" size={18} color={colors.textTertiary} />
+          </TouchableOpacity>
         </View>
       </Section>
 
@@ -847,164 +654,28 @@ const EditProfileScreen: React.FC<Props> = ({ navigation }) => {
       </Section>
 
       {/* Member Bio Sheet */}
-      <Section title="Member Bio Sheet (B-2-B Profile)">
-        <TextInput
-          label="About Me (Executive Summary)"
-          value={aboutMe}
-          onChangeText={setAboutMe}
-          placeholder="Short overview about who you are and your business..."
-          multiline
-          numberOfLines={3}
-        />
-        <TextInput
-          label="Years in Business"
-          value={yearsInBusiness}
-          onChangeText={setYearsInBusiness}
-          icon="time-outline"
-          placeholder="e.g. 8 years"
-        />
-        <TextInput
-          label="Previous Types of Jobs"
-          value={previousJobs}
-          onChangeText={setPreviousJobs}
-          icon="briefcase-outline"
-          placeholder="e.g. Senior Software Architect, Consultant"
-        />
-        <TextInput
-          label="City of Residence"
-          value={cityOfResidence}
-          onChangeText={setCityOfResidence}
-          icon="home-outline"
-          placeholder="e.g. Surat, Gujarat"
-        />
-        <TextInput
-          label="Years in City"
-          value={yearsInCity}
-          onChangeText={setYearsInCity}
-          icon="calendar-outline"
-          placeholder="e.g. 15 years"
-        />
-        <TextInput
-          label="Spouse / Partner Name"
-          value={spouseName}
-          onChangeText={setSpouseName}
-          icon="heart-outline"
-          placeholder="Spouse / Partner name (optional)"
-        />
-        <TextInput
-          label="Children"
-          value={children}
-          onChangeText={setChildren}
-          icon="people-outline"
-          placeholder="Names / Ages (optional)"
-        />
-        <TextInput
-          label="Pets"
-          value={pets}
-          onChangeText={setPets}
-          icon="paw-outline"
-          placeholder="Pets (optional)"
-        />
-        <TextInput
-          label="Hobbies & Interests"
-          value={hobbies}
-          onChangeText={setHobbies}
-          icon="football-outline"
-          placeholder="e.g. Cricket, Traveling, Classical Music"
-        />
-        <TextInput
-          label="Burning Desire (Core Ambition)"
-          value={burningDesire}
-          onChangeText={setBurningDesire}
-          icon="flame-outline"
-          placeholder="What is your biggest burning desire?"
-        />
-        <TextInput
-          label="Key to Success"
-          value={secretToSuccess}
-          onChangeText={setSecretToSuccess}
-          icon="key-outline"
-          placeholder="What is your personal key or philosophy for success?"
-        />
-        <TextInput
-          label="Something No One Knows About Me"
-          value={unknownFact}
-          onChangeText={setUnknownFact}
-          icon="bulb-outline"
-          placeholder="A fun, surprising fact about yourself..."
-        />
-
-        <Text style={{ ...typography.bodyMedium, fontWeight: '700', color: colors.primary, marginTop: spacing.lg, marginBottom: spacing.sm }}>
-          GAINS Profile
-        </Text>
-        <TextInput
-          label="Goals"
-          value={gainsGoals}
-          onChangeText={setGainsGoals}
-          placeholder="Business and personal goals for this year..."
-          multiline
-        />
-        <TextInput
-          label="Accomplishments"
-          value={gainsAccomplishments}
-          onChangeText={setGainsAccomplishments}
-          placeholder="Key achievements and milestones..."
-          multiline
-        />
-        <TextInput
-          label="Interests"
-          value={gainsInterests}
-          onChangeText={setGainsInterests}
-          placeholder="Areas of personal and professional interest..."
-          multiline
-        />
-        <TextInput
-          label="Networks"
-          value={gainsNetworks}
-          onChangeText={setGainsNetworks}
-          placeholder="Associations, clubs, communities you belong to..."
-          multiline
-        />
-        <TextInput
-          label="Skills"
-          value={gainsSkills}
-          onChangeText={setGainsSkills}
-          placeholder="Core talents and specialized skills..."
-          multiline
-        />
-
-        <Text style={{ ...typography.bodyMedium, fontWeight: '700', color: colors.primary, marginTop: spacing.lg, marginBottom: spacing.sm }}>
-          TOPS Profile (Referral Opportunities)
-        </Text>
-        <TextInput
-          label="Ideal Referral / Client"
-          value={topsIdealReferral}
-          onChangeText={setTopsIdealReferral}
-          placeholder="Who is your target ideal client or referral?"
-          multiline
-        />
-        <TextInput
-          label="Top Product or Service"
-          value={topsTopProduct}
-          onChangeText={setTopsTopProduct}
-          placeholder="What is your best-selling or highest-impact offering?"
-          multiline
-        />
-        <TextInput
-          label="Golden Goose (Dream Referral Partner)"
-          value={topsGoldenGoose}
-          onChangeText={setTopsGoldenGoose}
-          placeholder="Who could refer you business repeatedly?"
-          multiline
-        />
-
-        <Button
-          title="Save Bio Sheet"
-          onPress={handleSaveBioSheet}
-          loading={isSavingBio}
-          icon="checkmark-circle-outline"
-          style={{ marginTop: spacing.xl, marginBottom: spacing.sm }}
-        />
+      <Section title="Member Bio Sheet">
+        <Card style={styles.bioSheetCard}>
+          <View style={styles.bioSheetHeaderRow}>
+            <View style={styles.bioSheetIconWrap}>
+              <Ionicons name="document-text-outline" size={24} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.bioSheetCardTitle}>Download Member Bio Sheet</Text>
+              <Text style={styles.bioSheetCardSubtitle}>
+                Download your profile info in PDF format for 1-to-1 B2B networking meetings.
+              </Text>
+            </View>
+          </View>
+          <Button
+            title="Download Bio Sheet (PDF)"
+            onPress={handleDownloadBioSheet}
+            loading={isDownloadingBio}
+            icon="download-outline"
+            variant="outline"
+            style={{ marginTop: spacing.md }}
+          />
+        </Card>
       </Section>
 
       <Button
@@ -1225,6 +896,37 @@ const styles = StyleSheet.create({
   chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+  },
+  bioSheetCard: {
+    padding: spacing.lg,
+    backgroundColor: colors.card,
+    borderRadius: borderRadius.lg,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  bioSheetHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  bioSheetIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.primary + '15',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bioSheetCardTitle: {
+    ...typography.h4,
+    color: colors.text,
+    fontWeight: '700',
+  },
+  bioSheetCardSubtitle: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    marginTop: 2,
+    lineHeight: 18,
   },
   saveButton: {
     marginTop: spacing.xl,

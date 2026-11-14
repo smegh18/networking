@@ -283,9 +283,14 @@ export interface GameTeam {
   tournamentId?: string;
   name: string;
   color: string;
+  chapterId?: string;
+  chapterName?: string;
+  titleSponsorName?: string;
+  titleSponsorUid?: string;
   sponsorName?: string;
   sponsorUid?: string;
   commissionerUid?: string;
+  commissionerName?: string;
   memberUids: string[];
   memberJoinedAt?: Record<string, string>;
   points: number;

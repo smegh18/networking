@@ -238,7 +238,7 @@ export const MemberPerformanceStats: React.FC<MemberPerformanceStatsProps> = ({
           </View>
 
           <View style={styles.statRow}>
-            <Text style={styles.statLabel}>Revenue Received</Text>
+            <Text style={styles.statLabel}>Business Received</Text>
             <Text style={styles.statValue}>
               {stats.revenueReceivedAmount > 0
                 ? stats.revenueReceivedAmount.toLocaleString('en-IN')

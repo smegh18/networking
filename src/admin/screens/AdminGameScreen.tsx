@@ -61,7 +61,9 @@ import type {
   GameMiscPointsEvent,
   User,
   Ad,
+  Chapter,
 } from '../../types';
+import { getChapterName } from '../../utils/chapter';
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminGame'>;
 
@@ -216,9 +218,12 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const { user: adminUser, isGlobalAdmin, isAdmin } = useAdminAuth();
 
   const [tournament, setTournament] = useState<GameTournament | null>(null);
+  const [selectedTournament, setSelectedTournament] = useState<GameTournament | null>(null);
   const [activeTab, setActiveTab] = useState<'teams' | 'elimination' | 'twists' | 'misc_points'>('teams');
 
   // Realtime collections
+  const { items: allTournaments, loading: tournamentsLoading } = useRealtimeCollection<GameTournament>('gameTournaments');
+  const { items: chapters, loading: chaptersLoading } = useRealtimeCollection<Chapter>('chapters');
   const { items: teams, loading: teamsLoading } = useRealtimeCollection<GameTeam>('gameTeams');
   const { items: twists, loading: twistsLoading } = useRealtimeCollection<GameTwist>('gameTwists');
   const { items: twistEntries, loading: entriesLoading } = useRealtimeCollection<GameTwistEntry>('gameTwistEntries');
@@ -226,18 +231,29 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
   const { items: ads } = useRealtimeCollection<Ad>('ads');
 
-  // Title Sponsor Modal States
-  const [titleSponsorModalVisible, setTitleSponsorModalVisible] = useState(false);
-  const [titleSponsorUid, setTitleSponsorUid] = useState('');
-  const [titleSponsorName, setTitleSponsorName] = useState('');
-  const [titleSponsorAdId, setTitleSponsorAdId] = useState('');
-  const [savingTitleSponsor, setSavingTitleSponsor] = useState(false);
+  // Tournaments List View States
+  const [tournamentSearch, setTournamentSearch] = useState('');
+  const [tournamentStatusFilter, setTournamentStatusFilter] = useState<'all' | 'active' | 'draft' | 'completed'>('all');
+  const [createTournamentModalVisible, setCreateTournamentModalVisible] = useState(false);
+  const [editingTournamentModal, setEditingTournamentModal] = useState<GameTournament | null>(null);
+  const [tournName, setTournName] = useState('');
+  const [tournStatus, setTournStatus] = useState<'active' | 'draft' | 'completed'>('active');
+  const [tournDeadlineDate, setTournDeadlineDate] = useState('');
+  const [tournDeadlineTime, setTournDeadlineTime] = useState('23:59');
+  const [tournRules, setTournRules] = useState('Weekly elimination of lowest score team. Points earned from B2B, Referrals, Visitors, and Twists.');
+  const [savingTournament, setSavingTournament] = useState(false);
+  const [deleteTournamentModal, setDeleteTournamentModal] = useState<GameTournament | null>(null);
+  const [deletingTournament, setDeletingTournament] = useState(false);
 
   // Create/Edit Team Modal
   const [teamModalVisible, setTeamModalVisible] = useState(false);
   const [editingTeam, setEditingTeam] = useState<GameTeam | null>(null);
   const [teamName, setTeamName] = useState('');
   const [teamColor, setTeamColor] = useState('#B91C1C');
+  const [teamChapterId, setTeamChapterId] = useState('');
+  const [teamChapterName, setTeamChapterName] = useState('');
+  const [teamTitleSponsorUid, setTeamTitleSponsorUid] = useState('');
+  const [teamTitleSponsorName, setTeamTitleSponsorName] = useState('');
   const [teamSponsorUid, setTeamSponsorUid] = useState('');
   const [teamSponsorName, setTeamSponsorName] = useState('');
   const [teamCommissionerUid, setTeamCommissionerUid] = useState('');
@@ -343,9 +359,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const loadTournament = async () => {
     const t = await getActiveGameTournament();
     setTournament(t);
-    setTitleSponsorUid(t?.titleSponsorUid || '');
-    setTitleSponsorName(t?.titleSponsorName || '');
-    setTitleSponsorAdId(t?.titleSponsorAdId || '');
     if (t?.weeklyEliminationDeadline) {
       const d = new Date(t.weeklyEliminationDeadline);
       if (!Number.isNaN(d.getTime())) {
@@ -360,76 +373,134 @@ export const AdminGameScreen: React.FC<Props> = () => {
     }
   };
 
-  const openTitleSponsorModal = () => {
-    setTitleSponsorUid(tournament?.titleSponsorUid || '');
-    setTitleSponsorName(tournament?.titleSponsorName || '');
-    setTitleSponsorAdId(tournament?.titleSponsorAdId || '');
-    setTitleSponsorModalVisible(true);
+  // Keep selectedTournament in sync with realtime collection updates
+  useEffect(() => {
+    if (selectedTournament) {
+      const fresh = allTournaments.find((t) => t.id === selectedTournament.id);
+      if (fresh) {
+        setSelectedTournament(fresh);
+      }
+    }
+  }, [allTournaments]);
+
+  useEffect(() => {
+    if (selectedTournament?.weeklyEliminationDeadline) {
+      const d = new Date(selectedTournament.weeklyEliminationDeadline);
+      if (!Number.isNaN(d.getTime())) {
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        const hh = String(d.getHours()).padStart(2, '0');
+        const min = String(d.getMinutes()).padStart(2, '0');
+        setDeadlineDate(`${yyyy}-${mm}-${dd}`);
+        setDeadlineTime(`${hh}:${min}`);
+      }
+    }
+  }, [selectedTournament]);
+
+  const openCreateTournamentModal = () => {
+    setEditingTournamentModal(null);
+    setTournName('');
+    setTournStatus('active');
+    const defaultDate = new Date();
+    defaultDate.setDate(defaultDate.getDate() + 7);
+    const yyyy = defaultDate.getFullYear();
+    const mm = String(defaultDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(defaultDate.getDate()).padStart(2, '0');
+    setTournDeadlineDate(`${yyyy}-${mm}-${dd}`);
+    setTournDeadlineTime('23:59');
+    setTournRules('Weekly elimination of lowest score team. Points earned from B2B, Referrals, Visitors, and Twists.');
+    setCreateTournamentModalVisible(true);
   };
 
-  const handleSelectTitleSponsorMember = (uid: string) => {
-    setTitleSponsorUid(uid);
-    if (!uid) {
-      setTitleSponsorName('');
-      setTitleSponsorAdId('');
-    } else {
-      const selected = allUsers.find((u) => u.uid === uid);
-      if (selected) {
-        setTitleSponsorName(
-          selected.businessName
-            ? `${selected.name} (${selected.businessName})`
-            : selected.name
-        );
+  const openEditTournamentModal = (t: GameTournament) => {
+    setEditingTournamentModal(t);
+    setTournName(t.name || '');
+    setTournStatus(t.status || 'active');
+    if (t.weeklyEliminationDeadline) {
+      const d = new Date(t.weeklyEliminationDeadline);
+      if (!Number.isNaN(d.getTime())) {
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        const hh = String(d.getHours()).padStart(2, '0');
+        const min = String(d.getMinutes()).padStart(2, '0');
+        setTournDeadlineDate(`${yyyy}-${mm}-${dd}`);
+        setTournDeadlineTime(`${hh}:${min}`);
       }
+    } else {
+      setTournDeadlineDate('');
+      setTournDeadlineTime('23:59');
+    }
+    setTournRules(t.rules || '');
+    setCreateTournamentModalVisible(true);
+  };
+
+  const handleSaveTournament = async () => {
+    if (!tournName.trim()) {
+      Alert.alert('Required', 'Please enter a tournament name.');
+      return;
+    }
+    setSavingTournament(true);
+    try {
+      let deadlineIso = '';
+      if (tournDeadlineDate) {
+        const [yyyy, mm, dd] = tournDeadlineDate.split('-').map(Number);
+        const [hh, min] = (tournDeadlineTime || '23:59').split(':').map(Number);
+        const d = new Date(yyyy, mm - 1, dd, hh, min);
+        if (!Number.isNaN(d.getTime())) {
+          deadlineIso = d.toISOString();
+        }
+      }
+
+      if (editingTournamentModal) {
+        const updates: Partial<GameTournament> = {
+          name: tournName.trim(),
+          status: tournStatus,
+          rules: tournRules.trim(),
+          ...(deadlineIso ? { weeklyEliminationDeadline: deadlineIso } : {}),
+        };
+        await updateRecord(`gameTournaments/${editingTournamentModal.id}`, updates);
+        if (selectedTournament?.id === editingTournamentModal.id) {
+          setSelectedTournament({ ...selectedTournament, ...updates });
+        }
+        Alert.alert('Success', `Tournament "${tournName.trim()}" updated.`);
+      } else {
+        const id = `tournament_${Date.now()}`;
+        const newTournament: GameTournament = {
+          id,
+          name: tournName.trim(),
+          status: tournStatus,
+          weeklyEliminationDeadline: deadlineIso || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+          rules: tournRules.trim() || 'Weekly elimination of lowest score team. Points earned from B2B, Referrals, Visitors, and Twists.',
+          createdAt: new Date().toISOString(),
+        };
+        await createRecord(`gameTournaments/${id}`, newTournament);
+        Alert.alert('Tournament Created! 🏆', `"${newTournament.name}" has been created.`);
+        setSelectedTournament(newTournament);
+      }
+      setCreateTournamentModalVisible(false);
+      setEditingTournamentModal(null);
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to save tournament.');
+    } finally {
+      setSavingTournament(false);
     }
   };
 
-  const handleSaveTitleSponsor = async () => {
+  const handleDeleteTournament = async (t: GameTournament) => {
     try {
-      setSavingTitleSponsor(true);
-      const prevTitleSponsorUid = tournament?.titleSponsorUid;
-      const newTitleSponsorUid = titleSponsorUid.trim();
-      const newTitleSponsorName = titleSponsorName.trim();
-      const newTitleSponsorAdId = titleSponsorAdId.trim();
-
-      const tournamentId = tournament?.id || 'bbcn_cup_2026';
-
-      // 1. Update GameTournament in RTDB
-      await updateGameTournament(tournamentId, {
-        titleSponsorUid: newTitleSponsorUid || (null as any),
-        titleSponsorName: newTitleSponsorName || (null as any),
-        titleSponsorAdId: newTitleSponsorAdId || (null as any),
-      });
-
-      // 2. If previous title sponsor is being replaced/removed, reset their gameRole if not a team sponsor
-      if (prevTitleSponsorUid && prevTitleSponsorUid !== newTitleSponsorUid) {
-        const isTeamSponsor = teams.some((t) => t.sponsorUid === prevTitleSponsorUid);
-        await updateRecord(`users/${prevTitleSponsorUid}`, {
-          gameRole: isTeamSponsor ? 'team_sponsor' : 'player',
-        });
+      setDeletingTournament(true);
+      await removeRecord(`gameTournaments/${t.id}`);
+      if (selectedTournament?.id === t.id) {
+        setSelectedTournament(null);
       }
-
-      // 3. If new title sponsor is assigned, update their user record to 'title_sponsor'
-      if (newTitleSponsorUid) {
-        await updateRecord(`users/${newTitleSponsorUid}`, {
-          gameRole: 'title_sponsor',
-        });
-      }
-
-      await loadTournament();
-      setTitleSponsorModalVisible(false);
-      setSavingTitleSponsor(false);
-      triggerBackgroundSync();
-
-      Alert.alert(
-        'Title Sponsor Updated! ⭐',
-        newTitleSponsorUid || newTitleSponsorName
-          ? `"${newTitleSponsorName || 'Title Sponsor'}" is now the Title Sponsor (3.0X multiplier active on all scores).`
-          : 'Title Sponsor has been removed from tournament.'
-      );
+      setDeleteTournamentModal(null);
+      Alert.alert('Tournament Removed', `Tournament "${t.name}" has been deleted.`);
     } catch (err: any) {
-      setSavingTitleSponsor(false);
-      Alert.alert('Error', err?.message || 'Failed to update Title Sponsor.');
+      Alert.alert('Error', err?.message || 'Failed to delete tournament.');
+    } finally {
+      setDeletingTournament(false);
     }
   };
 
@@ -457,21 +528,53 @@ export const AdminGameScreen: React.FC<Props> = () => {
     setEliminationModalVisible(true);
   };
 
+  // Filtered teams for active/selected tournament
+  const currentTournament = selectedTournament;
+
+  const tournamentTeams = useMemo(() => {
+    if (!currentTournament) return [];
+    return teams.filter(
+      (t) => t.tournamentId === currentTournament.id || (!t.tournamentId && currentTournament.id === 'bbcn_cup_2026')
+    );
+  }, [teams, currentTournament]);
+
   // Ranked active teams
   const rankedTeams = useMemo(() => {
-    const list = [...teams];
-    return list.sort((a, b) => {
-      if (a.isEliminated && !b.isEliminated) return 1;
-      if (!a.isEliminated && b.isEliminated) return -1;
+    return [...tournamentTeams].sort((a, b) => {
+      if (a.isEliminated !== b.isEliminated) return a.isEliminated ? 1 : -1;
       return (b.points || 0) - (a.points || 0);
     });
-  }, [teams]);
+  }, [tournamentTeams]);
+
+  // Filtered twists for active/selected tournament
+  const tournamentTwists = useMemo(() => {
+    if (!currentTournament) return [];
+    return twists.filter(
+      (tw) => tw.tournamentId === currentTournament.id || (!tw.tournamentId && currentTournament.id === 'bbcn_cup_2026')
+    );
+  }, [twists, currentTournament]);
+
+  const tournamentTwistIds = useMemo(() => new Set(tournamentTwists.map((t) => t.id)), [tournamentTwists]);
+
+  const tournamentTwistEntries = useMemo(() => {
+    return twistEntries.filter((e) => tournamentTwistIds.has(e.twistId));
+  }, [twistEntries, tournamentTwistIds]);
+
+  const tournamentTeamIds = useMemo(() => new Set(tournamentTeams.map((t) => t.id)), [tournamentTeams]);
+
+  const tournamentMiscPoints = useMemo(() => {
+    return miscPoints.filter((m) => !m.teamId || tournamentTeamIds.has(m.teamId));
+  }, [miscPoints, tournamentTeamIds]);
 
   // Open Create Team Modal
   const openCreateTeamModal = () => {
     setEditingTeam(null);
     setTeamName('');
     setTeamColor('#B91C1C');
+    setTeamChapterId('');
+    setTeamChapterName('');
+    setTeamTitleSponsorUid('');
+    setTeamTitleSponsorName('');
     setTeamSponsorUid('');
     setTeamSponsorName('');
     setTeamCommissionerUid('');
@@ -483,29 +586,58 @@ export const AdminGameScreen: React.FC<Props> = () => {
     setEditingTeam(team);
     setTeamName(team.name || '');
     setTeamColor(team.color || '#B91C1C');
+    setTeamChapterId(team.chapterId || '');
+    const chName = team.chapterName || (team.chapterId ? getChapterName(team.chapterId, chapters) : '');
+    setTeamChapterName(chName);
+    setTeamTitleSponsorUid(team.titleSponsorUid || '');
+    setTeamTitleSponsorName(team.titleSponsorName || '');
     setTeamSponsorUid(team.sponsorUid || '');
     setTeamSponsorName(team.sponsorName || '');
     setTeamCommissionerUid(team.commissionerUid || '');
     setTeamModalVisible(true);
   };
 
-  // Sponsor options from allUsers for searchable dropdown
-  const memberOptions = useMemo(() => [
-    { key: '', label: 'None (No Sponsor)' },
-    ...allUsers.map((u) => ({
+  // Chapter options for team creation
+  const chapterOptions = useMemo(() => [
+    { key: '', label: 'Select Chapter *' },
+    ...chapters.map((c) => ({
+      key: c.id,
+      label: c.name,
+    })),
+  ], [chapters]);
+
+  // Members strictly from the selected team's chapter
+  const chapterMembers = useMemo(() => {
+    if (!teamChapterId) return [];
+    return allUsers.filter((u) => u.chapterId === teamChapterId);
+  }, [allUsers, teamChapterId]);
+
+  // Title Sponsor options (from chapter only)
+  const titleSponsorOptions = useMemo(() => [
+    { key: '', label: 'None (No Title Sponsor)' },
+    ...chapterMembers.map((u) => ({
       key: u.uid,
       label: `${u.name}${u.businessName ? ` (${u.businessName})` : ''}`,
     })),
-  ], [allUsers]);
+  ], [chapterMembers]);
 
-  // Commissioner options from allUsers for searchable dropdown
+  // Team Sponsor options (from chapter only)
+  const teamSponsorOptions = useMemo(() => [
+    { key: '', label: 'None (No Team Sponsor)' },
+    ...chapterMembers.map((u) => ({
+      key: u.uid,
+      label: `${u.name}${u.businessName ? ` (${u.businessName})` : ''}`,
+    })),
+  ], [chapterMembers]);
+
+  // Commissioner options (from chapter only)
   const commissionerOptions = useMemo(() => [
     { key: '', label: 'None (No Commissioner)' },
-    ...allUsers.map((u) => ({
+    ...chapterMembers.map((u) => ({
       key: u.uid,
       label: `${u.name}${u.businessName ? ` (${u.businessName})` : ''}`,
     })),
-  ], [allUsers]);
+  ], [chapterMembers]);
 
   // Active advertisement banner options for Title Sponsor
   const adOptions = useMemo(() => [
@@ -515,6 +647,49 @@ export const AdminGameScreen: React.FC<Props> = () => {
       label: `${a.title || a.businessName || 'Ad'}${a.businessName ? ` (${a.businessName})` : ''} - [${a.sponsorType || a.placement || 'Banner'}]`,
     })),
   ], [ads]);
+
+  // Handle Chapter selection
+  const handleSelectChapter = (chId: string) => {
+    setTeamChapterId(chId);
+    const found = chapters.find((c) => c.id === chId);
+    setTeamChapterName(found ? found.name : '');
+    // Reset sponsors & commissioner if they don't belong to the newly selected chapter
+    if (teamTitleSponsorUid) {
+      const u = allUsers.find((x) => x.uid === teamTitleSponsorUid);
+      if (!u || u.chapterId !== chId) {
+        setTeamTitleSponsorUid('');
+        setTeamTitleSponsorName('');
+      }
+    }
+    if (teamSponsorUid) {
+      const u = allUsers.find((x) => x.uid === teamSponsorUid);
+      if (!u || u.chapterId !== chId) {
+        setTeamSponsorUid('');
+        setTeamSponsorName('');
+      }
+    }
+    if (teamCommissionerUid) {
+      const u = allUsers.find((x) => x.uid === teamCommissionerUid);
+      if (!u || u.chapterId !== chId) {
+        setTeamCommissionerUid('');
+      }
+    }
+  };
+
+  // When title sponsor is selected from dropdown
+  const handleSelectTitleSponsor = (uid: string) => {
+    setTeamTitleSponsorUid(uid);
+    if (!uid) {
+      setTeamTitleSponsorName('');
+    } else {
+      const selected = allUsers.find((u) => u.uid === uid);
+      if (selected) {
+        setTeamTitleSponsorName(selected.businessName ? `${selected.name} (${selected.businessName})` : selected.name);
+      } else {
+        setTeamTitleSponsorName('');
+      }
+    }
+  };
 
   // When sponsor is selected from dropdown
   const handleSelectSponsor = (uid: string) => {
@@ -537,12 +712,20 @@ export const AdminGameScreen: React.FC<Props> = () => {
       Alert.alert('Required', 'Please enter a team name.');
       return;
     }
+    if (!teamChapterId.trim()) {
+      Alert.alert('Required', 'Please select a Chapter. All members, sponsors, and commissioner must be from the same chapter.');
+      return;
+    }
 
     try {
       if (editingTeam) {
         const updatedTeam: Partial<GameTeam> = {
           name: teamName.trim(),
           color: teamColor,
+          chapterId: teamChapterId.trim(),
+          chapterName: teamChapterName.trim() || undefined,
+          titleSponsorName: teamTitleSponsorName.trim() || undefined,
+          titleSponsorUid: teamTitleSponsorUid.trim() || undefined,
           sponsorName: teamSponsorName.trim() || undefined,
           sponsorUid: teamSponsorUid.trim() || undefined,
           commissionerUid: teamCommissionerUid.trim() || undefined,
@@ -550,10 +733,19 @@ export const AdminGameScreen: React.FC<Props> = () => {
 
         await updateRecord(`gameTeams/${editingTeam.id}`, updatedTeam);
 
-        // If sponsorUid is assigned, update user's gameRole to 'team_sponsor'
+        if (teamTitleSponsorUid.trim()) {
+          await updateRecord(`users/${teamTitleSponsorUid.trim()}`, {
+            gameRole: 'title_sponsor',
+          });
+        }
         if (teamSponsorUid.trim()) {
           await updateRecord(`users/${teamSponsorUid.trim()}`, {
             gameRole: 'team_sponsor',
+          });
+        }
+        if (teamCommissionerUid.trim()) {
+          await updateRecord(`users/${teamCommissionerUid.trim()}`, {
+            gameRole: 'commissioner',
           });
         }
 
@@ -565,9 +757,13 @@ export const AdminGameScreen: React.FC<Props> = () => {
         const teamId = `team_${Date.now()}`;
         const newTeam: GameTeam = {
           id: teamId,
-          tournamentId: tournament?.id || 'bbcn_cup_2026',
+          tournamentId: currentTournament?.id || 'bbcn_cup_2026',
           name: teamName.trim(),
           color: teamColor,
+          chapterId: teamChapterId.trim(),
+          chapterName: teamChapterName.trim() || undefined,
+          titleSponsorName: teamTitleSponsorName.trim() || undefined,
+          titleSponsorUid: teamTitleSponsorUid.trim() || undefined,
           sponsorName: teamSponsorName.trim() || undefined,
           sponsorUid: teamSponsorUid.trim() || undefined,
           commissionerUid: teamCommissionerUid.trim() || undefined,
@@ -579,23 +775,38 @@ export const AdminGameScreen: React.FC<Props> = () => {
 
         await createRecord(`gameTeams/${teamId}`, newTeam);
 
-        // If sponsorUid is assigned, update user's gameRole to 'team_sponsor'
+        if (teamTitleSponsorUid.trim()) {
+          await updateRecord(`users/${teamTitleSponsorUid.trim()}`, {
+            gameRole: 'title_sponsor',
+          });
+        }
         if (teamSponsorUid.trim()) {
           await updateRecord(`users/${teamSponsorUid.trim()}`, {
             gameRole: 'team_sponsor',
           });
         }
+        if (teamCommissionerUid.trim()) {
+          await updateRecord(`users/${teamCommissionerUid.trim()}`, {
+            gameRole: 'commissioner',
+          });
+        }
 
         setTeamModalVisible(false);
         setTeamName('');
+        setTeamChapterId('');
+        setTeamChapterName('');
+        setTeamTitleSponsorUid('');
+        setTeamTitleSponsorName('');
         setTeamSponsorUid('');
         setTeamSponsorName('');
         setTeamCommissionerUid('');
 
-        // Open manage members modal immediately so admin can enroll members
         openManageMembersModal(newTeam);
         triggerBackgroundSync();
-        Alert.alert('Team Created! 🎉', `Team "${newTeam.name}" has been created. You can now select and enroll members below.`);
+        Alert.alert(
+          'Team Created! 🎉',
+          `Team "${newTeam.name}" has been created for chapter "${newTeam.chapterName || 'Selected Chapter'}". You can now enroll members from this chapter below.`
+        );
       }
     } catch {
       Alert.alert('Error', editingTeam ? 'Failed to update team.' : 'Failed to create team.');
@@ -635,11 +846,15 @@ export const AdminGameScreen: React.FC<Props> = () => {
     return allUsers.filter((u) => currentModalTeam.memberUids.includes(u.uid));
   }, [allUsers, currentModalTeam]);
 
-  // Available members to add to selected team (filtered by search query)
+  // Available members to add to selected team (filtered strictly by team's chapter)
   const availableMembersToAdd = useMemo(() => {
     const q = memberSearchQuery.trim().toLowerCase();
     const enrolledUids = new Set(currentModalTeam?.memberUids || []);
+    const teamChapter = currentModalTeam?.chapterId;
+
     const filtered = allUsers.filter((u) => {
+      // Must belong to the team's chapter (if team has chapterId)
+      if (teamChapter && u.chapterId !== teamChapter) return false;
       if (enrolledUids.has(u.uid)) return false;
       if (!q) return true;
       const name = (u.name || '').toLowerCase();
@@ -1027,80 +1242,344 @@ export const AdminGameScreen: React.FC<Props> = () => {
     }
   };
 
+  // Filtered tournaments list for Tournaments section
+  const filteredTournaments = useMemo(() => {
+    let list = [...allTournaments];
+    if (tournamentStatusFilter !== 'all') {
+      list = list.filter((t) => t.status === tournamentStatusFilter);
+    }
+    if (tournamentSearch.trim()) {
+      const q = tournamentSearch.trim().toLowerCase();
+      list = list.filter((t) => (t.name || '').toLowerCase().includes(q));
+    }
+    return list.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+  }, [allTournaments, tournamentStatusFilter, tournamentSearch]);
+
+  const tournamentColumns = [
+    {
+      key: 'name',
+      label: 'Tournament Name',
+      sortable: true,
+      render: (t: GameTournament) => (
+        <TouchableOpacity
+          onPress={() => setSelectedTournament(t)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="trophy" size={18} color="#F59E0B" />
+          <Text style={{ ...typography.bodySmallMedium, fontWeight: '700', color: colors.primary }}>
+            {t.name || 'Unnamed Tournament'}
+          </Text>
+        </TouchableOpacity>
+      ),
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      width: 120,
+      render: (t: GameTournament) => {
+        const st = t.status || 'draft';
+        const badgeColor = st === 'active' ? colors.success : st === 'completed' ? colors.textSecondary : colors.warning;
+        const badgeLabel = st === 'active' ? 'Active' : st === 'completed' ? 'Completed' : 'Draft';
+        return <AdminStatusBadge label={badgeLabel} color={badgeColor} />;
+      },
+    },
+    {
+      key: 'teamsCount',
+      label: 'Teams',
+      width: 110,
+      render: (t: GameTournament) => {
+        const count = teams.filter((tm) => tm.tournamentId === t.id || (!tm.tournamentId && t.id === 'bbcn_cup_2026')).length;
+        return (
+          <View style={{ backgroundColor: '#EFF6FF', borderColor: '#BFDBFE', borderWidth: 1, paddingHorizontal: 8, paddingVertical: 2, borderRadius: borderRadius.sm, alignSelf: 'flex-start' }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>{count} Teams</Text>
+          </View>
+        );
+      },
+    },
+    {
+      key: 'weeklyEliminationDeadline',
+      label: 'Elimination Deadline',
+      width: 180,
+      render: (t: GameTournament) => (
+        <Text style={{ ...typography.caption, color: colors.textSecondary }}>
+          {t.weeklyEliminationDeadline
+            ? new Date(t.weeklyEliminationDeadline).toLocaleDateString('en-IN', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : 'Not set'}
+        </Text>
+      ),
+    },
+    {
+      key: 'createdAt',
+      label: 'Created',
+      width: 120,
+      render: (t: GameTournament) => (
+        <Text style={{ ...typography.caption, color: colors.textTertiary }}>
+          {t.createdAt ? new Date(t.createdAt).toLocaleDateString('en-IN') : 'N/A'}
+        </Text>
+      ),
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      width: 160,
+      render: (t: GameTournament) => (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              backgroundColor: colors.primary,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: borderRadius.sm,
+            }}
+            onPress={() => setSelectedTournament(t)}
+            activeOpacity={0.8}
+          >
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>Open</Text>
+            <Ionicons name="arrow-forward" size={12} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => openEditTournamentModal(t)}
+            style={{ padding: 6 }}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="create-outline" size={16} color={colors.textSecondary} />
+          </TouchableOpacity>
+          {canAdminDelete(adminUser, isGlobalAdmin) && (
+            <TouchableOpacity
+              onPress={() => setDeleteTournamentModal(t)}
+              style={{ padding: 6 }}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="trash-outline" size={16} color={colors.error} />
+            </TouchableOpacity>
+          )}
+        </View>
+      ),
+    },
+  ];
+
+  if (!selectedTournament) {
+    return (
+      <AdminLayout title="BBCN Tournament Game" activeScreen="AdminGame">
+        <View style={styles.sectionHeaderRow}>
+          <View>
+            <Text style={styles.sectionTitle}>Tournaments</Text>
+            <Text style={styles.sectionSubtitle}>
+              Create and manage BBL tournaments, track team leaderboards, and schedule elimination cutoffs.
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.primaryBtn}
+            onPress={openCreateTournamentModal}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="add" size={16} color="#FFFFFF" />
+            <Text style={styles.primaryBtnText}>Create Tournament</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* KPI Cards Row */}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.lg }}>
+          <AdminKPICard
+            title="Total Tournaments"
+            value={allTournaments.length}
+            icon="trophy-outline"
+            iconColor={colors.primary}
+            iconBg={colors.primaryFaded}
+          />
+          <AdminKPICard
+            title="Active Tournaments"
+            value={allTournaments.filter((t) => t.status === 'active').length}
+            icon="play-circle-outline"
+            iconColor={colors.success}
+            iconBg="#DCFCE7"
+          />
+          <AdminKPICard
+            title="Completed"
+            value={allTournaments.filter((t) => t.status === 'completed').length}
+            icon="checkmark-done-circle-outline"
+            iconColor={colors.textSecondary}
+            iconBg="#F1F5F9"
+          />
+          <AdminKPICard
+            title="Total Teams"
+            value={teams.length}
+            icon="people-outline"
+            iconColor="#7C3AED"
+            iconBg="#F3E8FF"
+          />
+        </View>
+
+        {/* Tournaments Search & Filter Bar */}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md, flexWrap: 'wrap', gap: spacing.sm }}>
+          <View style={styles.searchBox}>
+            <Ionicons name="search" size={16} color={colors.textTertiary} />
+            <TextInput
+              style={styles.searchInput}
+              value={tournamentSearch}
+              onChangeText={setTournamentSearch}
+              placeholder="Search tournaments by name..."
+              placeholderTextColor={colors.textTertiary}
+            />
+            {tournamentSearch ? (
+              <TouchableOpacity onPress={() => setTournamentSearch('')}>
+                <Ionicons name="close-circle" size={16} color={colors.textTertiary} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {(['all', 'active', 'draft', 'completed'] as const).map((st) => (
+              <TouchableOpacity
+                key={st}
+                style={[
+                  styles.tab,
+                  tournamentStatusFilter === st && styles.tabActive,
+                  { paddingHorizontal: 12, paddingVertical: 6 },
+                ]}
+                onPress={() => setTournamentStatusFilter(st)}
+              >
+                <Text
+                  style={[
+                    styles.tabText,
+                    tournamentStatusFilter === st && styles.tabTextActive,
+                    { textTransform: 'capitalize' },
+                  ]}
+                >
+                  {st}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        {/* Tournaments Data Table */}
+        <AdminDataTable
+          columns={tournamentColumns}
+          data={filteredTournaments}
+          keyExtractor={(item) => item.id}
+          loading={tournamentsLoading}
+          emptyMessage="No tournaments found. Click '+ Create Tournament' above."
+        />
+
+        {/* Create / Edit Tournament Modal */}
+        <AdminModal
+          visible={createTournamentModalVisible}
+          title={editingTournamentModal ? 'Edit Tournament' : 'Create Tournament'}
+          confirmLabel={savingTournament ? 'Saving...' : editingTournamentModal ? 'Save Changes' : 'Create Tournament'}
+          confirmColor={colors.primary}
+          onConfirm={handleSaveTournament}
+          onCancel={() => {
+            setCreateTournamentModalVisible(false);
+            setEditingTournamentModal(null);
+          }}
+        >
+          <ScrollView style={{ maxHeight: 440 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+            <View style={{ gap: spacing.md, paddingBottom: spacing.md }}>
+              <AdminFormField
+                label="Tournament Name *"
+                value={tournName}
+                onChangeText={setTournName}
+                placeholder="e.g. BBCN Premier League 2026"
+              />
+
+              <AdminDropdownField
+                label="Status *"
+                value={tournStatus}
+                options={[
+                  { key: 'active', label: 'Active (Live)' },
+                  { key: 'draft', label: 'Draft' },
+                  { key: 'completed', label: 'Completed' },
+                ]}
+                onSelect={(val) => setTournStatus(val as any)}
+              />
+
+              <View>
+                <Text style={{ ...typography.bodySmallMedium, marginBottom: spacing.xs, color: colors.text }}>
+                  Weekly Elimination Deadline Date
+                </Text>
+                <DatePickerField value={tournDeadlineDate} onChange={setTournDeadlineDate} />
+              </View>
+
+              <View>
+                <Text style={{ ...typography.bodySmallMedium, marginBottom: spacing.xs, color: colors.text }}>
+                  Weekly Elimination Deadline Time
+                </Text>
+                <TimePickerField value={tournDeadlineTime} onChange={setTournDeadlineTime} />
+              </View>
+
+              <AdminFormField
+                label="Rules / Description"
+                value={tournRules}
+                onChangeText={setTournRules}
+                placeholder="Tournament rules and guidelines..."
+                multiline
+                numberOfLines={3}
+              />
+            </View>
+          </ScrollView>
+        </AdminModal>
+
+        {/* Delete Tournament Modal */}
+        <AdminModal
+          visible={!!deleteTournamentModal}
+          title="Delete Tournament"
+          confirmLabel={deletingTournament ? 'Deleting...' : 'Delete Tournament'}
+          confirmColor={colors.error}
+          onConfirm={() => deleteTournamentModal && handleDeleteTournament(deleteTournamentModal)}
+          onCancel={() => setDeleteTournamentModal(null)}
+        >
+          <View style={{ gap: spacing.sm, paddingVertical: spacing.sm }}>
+            <Text style={{ ...typography.bodyMedium, color: colors.text }}>
+              Are you sure you want to delete <Text style={{ fontWeight: '700' }}>"{deleteTournamentModal?.name}"</Text>?
+            </Text>
+            <Text style={{ ...typography.caption, color: colors.error }}>
+              This will remove the tournament configuration from the system.
+            </Text>
+          </View>
+        </AdminModal>
+      </AdminLayout>
+    );
+  }
+
   return (
-    <AdminLayout title="BBCN Tournament Game" activeScreen="AdminGame">
+    <AdminLayout title={`BBCN Tournament: ${selectedTournament.name}`} activeScreen="AdminGame">
+      {/* Back to Tournaments button */}
+      <TouchableOpacity
+        style={styles.backToTournamentsBtn}
+        onPress={() => setSelectedTournament(null)}
+        activeOpacity={0.7}
+      >
+        <Ionicons name="arrow-back" size={16} color={colors.primary} />
+        <Text style={styles.backToTournamentsText}>Back to All Tournaments</Text>
+      </TouchableOpacity>
+
       {/* Top Tournament Summary Bar */}
       <View style={styles.topSummaryCard}>
         <View style={{ flex: 1, minWidth: 260 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Ionicons name="trophy" size={24} color="#F59E0B" />
-            <Text style={styles.tournamentTitle}>{tournament?.name || 'BBCN Premier League'}</Text>
+            <Text style={styles.tournamentTitle}>{selectedTournament.name || tournament?.name || 'BBCN Premier League'}</Text>
           </View>
           <Text style={styles.tournamentDeadlineText}>
             ⏰ Weekly Elimination Deadline:{' '}
-            {tournament?.weeklyEliminationDeadline
-              ? new Date(tournament.weeklyEliminationDeadline).toLocaleString('en-IN')
+            {selectedTournament.weeklyEliminationDeadline
+              ? new Date(selectedTournament.weeklyEliminationDeadline).toLocaleString('en-IN')
               : 'Not set'}
           </Text>
-
-          {/* Title Sponsor Status Badge */}
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-                backgroundColor: tournament?.titleSponsorUid || tournament?.titleSponsorName ? '#FEF3C7' : '#F8FAFC',
-                borderColor: tournament?.titleSponsorUid || tournament?.titleSponsorName ? '#F59E0B' : '#E2E8F0',
-                borderWidth: 1,
-                borderRadius: borderRadius.full,
-                paddingHorizontal: 10,
-                paddingVertical: 3,
-              }}
-            >
-              <Ionicons
-                name="sparkles"
-                size={13}
-                color={tournament?.titleSponsorUid || tournament?.titleSponsorName ? '#D97706' : '#94A3B8'}
-              />
-              <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: '700',
-                  color: tournament?.titleSponsorUid || tournament?.titleSponsorName ? '#B45309' : '#64748B',
-                }}
-              >
-                Title Sponsor: {tournament?.titleSponsorName || 'Not Configured'}
-              </Text>
-              {(tournament?.titleSponsorUid || tournament?.titleSponsorName) && (
-                <View
-                  style={{
-                    backgroundColor: '#D97706',
-                    borderRadius: borderRadius.full,
-                    paddingHorizontal: 6,
-                    paddingVertical: 1,
-                    marginLeft: 2,
-                  }}
-                >
-                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#FFFFFF' }}>3.0X</Text>
-                </View>
-              )}
-            </View>
-          </View>
         </View>
 
         <View style={styles.topButtonsRow}>
-          <TouchableOpacity
-            style={[styles.actionBtnPrimary, { backgroundColor: '#D97706' }]}
-            onPress={openTitleSponsorModal}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="sparkles" size={16} color="#FFFFFF" />
-            <Text style={styles.actionBtnText}>
-              {tournament?.titleSponsorUid || tournament?.titleSponsorName ? 'Edit Title Sponsor' : 'Add Title Sponsor'}
-            </Text>
-          </TouchableOpacity>
-
           <TouchableOpacity
             style={[styles.actionBtnPrimary, { backgroundColor: '#7C3AED' }]}
             onPress={() => setRulesModalVisible(true)}
@@ -1146,7 +1625,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           onPress={() => setActiveTab('teams')}
         >
           <Text style={[styles.tabText, activeTab === 'teams' && styles.tabTextActive]}>
-            Teams ({teams.length})
+            Teams ({tournamentTeams.length})
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -1206,8 +1685,51 @@ export const AdminGameScreen: React.FC<Props> = () => {
                 width: 80,
                 render: (item: GameTeam) => <Text style={{ fontWeight: '800' }}>#{rankedTeams.findIndex((t) => t.id === item.id) + 1}</Text>,
               },
-              { key: 'name', label: 'Team Name', sortable: true, width: 180 },
-              { key: 'sponsorName', label: 'Team Sponsor', width: 160 },
+              {
+                key: 'name',
+                label: 'Team Name',
+                sortable: true,
+                width: 180,
+                render: (item: GameTeam) => (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: item.color || colors.primary }} />
+                    <Text style={{ fontWeight: '700', color: colors.text }}>{item.name}</Text>
+                  </View>
+                ),
+              },
+              {
+                key: 'chapterName',
+                label: 'Chapter',
+                width: 140,
+                render: (item: GameTeam) => {
+                  const chName = item.chapterName || (item.chapterId ? getChapterName(item.chapterId, chapters) : 'General');
+                  return (
+                    <View style={{ backgroundColor: '#F1F5F9', paddingHorizontal: 8, paddingVertical: 3, borderRadius: borderRadius.sm, alignSelf: 'flex-start' }}>
+                      <Text style={{ fontSize: 12, color: colors.textSecondary, fontWeight: '600' }} numberOfLines={1}>
+                        {chName}
+                      </Text>
+                    </View>
+                  );
+                },
+              },
+              {
+                key: 'titleSponsorName',
+                label: 'Title Sponsor',
+                width: 160,
+                render: (item: GameTeam) => (
+                  <Text
+                    style={{
+                      ...typography.captionMedium,
+                      color: item.titleSponsorUid || item.titleSponsorName ? '#B45309' : colors.textTertiary,
+                      fontWeight: item.titleSponsorUid || item.titleSponsorName ? '700' : '400',
+                    }}
+                    numberOfLines={1}
+                  >
+                    {item.titleSponsorName ? `⭐ ${item.titleSponsorName}` : 'None'}
+                  </Text>
+                ),
+              },
+              { key: 'sponsorName', label: 'Team Sponsor', width: 150 },
               {
                 key: 'commissionerUid',
                 label: 'Commissioner',
@@ -1592,12 +2114,80 @@ export const AdminGameScreen: React.FC<Props> = () => {
               onChangeText={setTeamName}
               placeholder="e.g. Royal Brahmins XI"
             />
+            <AdminDropdownField
+              label="Chapter *"
+              value={teamChapterId}
+              options={chapterOptions}
+              onSelect={handleSelectChapter}
+            />
+            {teamChapterName ? (
+              <View
+                style={{
+                  backgroundColor: '#EFF6FF',
+                  borderColor: '#BFDBFE',
+                  borderWidth: 1,
+                  padding: spacing.xs,
+                  paddingHorizontal: spacing.sm,
+                  borderRadius: borderRadius.sm,
+                  marginTop: -spacing.xs,
+                }}
+              >
+                <Text style={{ fontSize: 12, color: colors.primary, fontWeight: '700' }}>
+                  ✓ Team Chapter: {teamChapterName}
+                </Text>
+                <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 2 }}>
+                  All members, sponsors, and commissioner must belong to this chapter.
+                </Text>
+              </View>
+            ) : (
+              <View
+                style={{
+                  backgroundColor: '#FFFBEB',
+                  borderColor: '#FDE68A',
+                  borderWidth: 1,
+                  padding: spacing.xs,
+                  paddingHorizontal: spacing.sm,
+                  borderRadius: borderRadius.sm,
+                  marginTop: -spacing.xs,
+                }}
+              >
+                <Text style={{ fontSize: 12, color: '#B45309', fontWeight: '500' }}>
+                  ⚠️ Select a Chapter above first to choose Title Sponsor, Team Sponsor, and Commissioner.
+                </Text>
+              </View>
+            )}
+
             <AdminSearchableDropdown
-              label="Team Sponsor (Select Member)"
+              label="Title Sponsor (3.0X Points - Select Member from Chapter)"
+              value={teamTitleSponsorUid}
+              options={titleSponsorOptions}
+              onSelect={handleSelectTitleSponsor}
+              placeholder={teamChapterId ? "Type to search and select Title Sponsor..." : "Select Chapter first..."}
+            />
+            {teamTitleSponsorName ? (
+              <View
+                style={{
+                  backgroundColor: '#FEF3C7',
+                  borderColor: '#FDE68A',
+                  borderWidth: 1,
+                  padding: spacing.xs,
+                  paddingHorizontal: spacing.sm,
+                  borderRadius: borderRadius.sm,
+                  marginTop: -spacing.xs,
+                }}
+              >
+                <Text style={{ fontSize: 12, color: '#B45309', fontWeight: '700' }}>
+                  ⭐ Title Sponsor: {teamTitleSponsorName} (3.0X Multiplier)
+                </Text>
+              </View>
+            ) : null}
+
+            <AdminSearchableDropdown
+              label="Team Sponsor (2.0X Points - Select Member from Chapter)"
               value={teamSponsorUid}
-              options={memberOptions}
+              options={teamSponsorOptions}
               onSelect={handleSelectSponsor}
-              placeholder="Type to search and select sponsor..."
+              placeholder={teamChapterId ? "Type to search and select Team Sponsor..." : "Select Chapter first..."}
             />
             {teamSponsorName ? (
               <View
@@ -1611,17 +2201,18 @@ export const AdminGameScreen: React.FC<Props> = () => {
                   marginTop: -spacing.xs,
                 }}
               >
-                <Text style={{ fontSize: 12, color: colors.success, fontWeight: '600' }}>
-                  ✓ Selected Sponsor: {teamSponsorName}
+                <Text style={{ fontSize: 12, color: colors.success, fontWeight: '700' }}>
+                  ✓ Selected Sponsor: {teamSponsorName} (2.0X Multiplier)
                 </Text>
               </View>
             ) : null}
+
             <AdminSearchableDropdown
-              label="Commissioner (Optional)"
+              label="Commissioner (1.5X Points - Select Member from Chapter)"
               value={teamCommissionerUid}
               options={commissionerOptions}
               onSelect={setTeamCommissionerUid}
-              placeholder="Type to search and select commissioner..."
+              placeholder={teamChapterId ? "Type to search and select Commissioner..." : "Select Chapter first..."}
             />
           </View>
         </ScrollView>
@@ -1865,6 +2456,30 @@ export const AdminGameScreen: React.FC<Props> = () => {
               />
             </View>
           )}
+
+          {/* Chapter requirement banner */}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              backgroundColor: '#EFF6FF',
+              borderColor: '#BFDBFE',
+              borderWidth: 1,
+              padding: spacing.xs,
+              paddingHorizontal: spacing.sm,
+              borderRadius: borderRadius.sm,
+              marginBottom: spacing.sm,
+            }}
+          >
+            <Ionicons name="business" size={14} color={colors.primary} />
+            <Text style={{ fontSize: 12, color: colors.primary, fontWeight: '700' }}>
+              Chapter: {currentModalTeam?.chapterName || (currentModalTeam?.chapterId ? getChapterName(currentModalTeam.chapterId, chapters) : 'All Chapters')}
+            </Text>
+            <Text style={{ fontSize: 11, color: colors.textSecondary, marginLeft: 'auto' }}>
+              Members restricted to this chapter
+            </Text>
+          </View>
 
           {/* Sub tabs: Current Roster vs Add Members */}
           <View style={styles.rosterTabBar}>
@@ -2467,85 +3082,81 @@ export const AdminGameScreen: React.FC<Props> = () => {
         onCancel={() => setEntryToDelete(null)}
       />
 
-      {/* MODAL 12: Configure Tournament Title Sponsor (3.0X Points) */}
+      {/* Create / Edit Tournament Modal */}
       <AdminModal
-        visible={titleSponsorModalVisible}
-        title="⭐ Configure Tournament Title Sponsor"
-        confirmLabel={savingTitleSponsor ? 'Saving...' : 'Save Title Sponsor'}
-        confirmColor="#D97706"
-        onConfirm={handleSaveTitleSponsor}
-        onCancel={() => setTitleSponsorModalVisible(false)}
+        visible={createTournamentModalVisible}
+        title={editingTournamentModal ? 'Edit Tournament' : 'Create Tournament'}
+        confirmLabel={savingTournament ? 'Saving...' : editingTournamentModal ? 'Save Changes' : 'Create Tournament'}
+        confirmColor={colors.primary}
+        onConfirm={handleSaveTournament}
+        onCancel={() => {
+          setCreateTournamentModalVisible(false);
+          setEditingTournamentModal(null);
+        }}
       >
-        <ScrollView
-          style={{ maxHeight: 460 }}
-          nestedScrollEnabled
-          keyboardShouldPersistTaps="handled"
-        >
+        <ScrollView style={{ maxHeight: 440 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
           <View style={{ gap: spacing.md, paddingBottom: spacing.md }}>
-            <View
-              style={{
-                backgroundColor: '#FEF3C7',
-                borderColor: '#FDE68A',
-                borderWidth: 1,
-                borderRadius: borderRadius.md,
-                padding: spacing.sm,
-              }}
-            >
-              <Text style={{ ...typography.captionMedium, color: '#92400E', fontWeight: '700' }}>
-                ⭐ Title Sponsor Multiplier: 3.0X
+            <AdminFormField
+              label="Tournament Name *"
+              value={tournName}
+              onChangeText={setTournName}
+              placeholder="e.g. BBCN Premier League 2026"
+            />
+
+            <AdminDropdownField
+              label="Status *"
+              value={tournStatus}
+              options={[
+                { key: 'active', label: 'Active (Live)' },
+                { key: 'draft', label: 'Draft' },
+                { key: 'completed', label: 'Completed' },
+              ]}
+              onSelect={(val) => setTournStatus(val as any)}
+            />
+
+            <View>
+              <Text style={{ ...typography.bodySmallMedium, marginBottom: spacing.xs, color: colors.text }}>
+                Weekly Elimination Deadline Date
               </Text>
-              <Text style={{ ...typography.captionSmall, color: '#B45309', marginTop: 2 }}>
-                The Title Sponsor receives a 3.0X multiplier on all tournament points (B2B, Deals, Referrals, Visitors, Attendance). Their brand banner is also highlighted prominently on the tournament game screen.
-              </Text>
+              <DatePickerField value={tournDeadlineDate} onChange={setTournDeadlineDate} />
             </View>
 
-            <AdminSearchableDropdown
-              label="Select Member for Title Sponsor"
-              value={titleSponsorUid}
-              options={memberOptions}
-              onSelect={handleSelectTitleSponsorMember}
-              placeholder="Search member by name or business..."
-            />
+            <View>
+              <Text style={{ ...typography.bodySmallMedium, marginBottom: spacing.xs, color: colors.text }}>
+                Weekly Elimination Deadline Time
+              </Text>
+              <TimePickerField value={tournDeadlineTime} onChange={setTournDeadlineTime} />
+            </View>
 
             <AdminFormField
-              label="Title Sponsor Display / Company Name *"
-              value={titleSponsorName}
-              onChangeText={setTitleSponsorName}
-              placeholder="e.g. Acme Corporation / John Doe"
+              label="Rules / Description"
+              value={tournRules}
+              onChangeText={setTournRules}
+              placeholder="Tournament rules and guidelines..."
+              multiline
+              numberOfLines={3}
             />
-
-            <AdminSearchableDropdown
-              label="Link Sponsor Ad / Banner (Optional)"
-              value={titleSponsorAdId}
-              options={adOptions}
-              onSelect={setTitleSponsorAdId}
-              placeholder="Select an active ad banner..."
-            />
-
-            {titleSponsorUid || titleSponsorName ? (
-              <TouchableOpacity
-                onPress={() => {
-                  setTitleSponsorUid('');
-                  setTitleSponsorName('');
-                  setTitleSponsorAdId('');
-                }}
-                style={{
-                  alignSelf: 'flex-start',
-                  paddingVertical: 6,
-                  paddingHorizontal: 12,
-                  backgroundColor: '#FEE2E2',
-                  borderRadius: borderRadius.sm,
-                  marginTop: 4,
-                }}
-                activeOpacity={0.7}
-              >
-                <Text style={{ fontSize: 12, color: colors.error, fontWeight: '700' }}>
-                  🗑️ Remove Title Sponsor from Tournament
-                </Text>
-              </TouchableOpacity>
-            ) : null}
           </View>
         </ScrollView>
+      </AdminModal>
+
+      {/* Delete Tournament Modal */}
+      <AdminModal
+        visible={!!deleteTournamentModal}
+        title="Delete Tournament"
+        confirmLabel={deletingTournament ? 'Deleting...' : 'Delete Tournament'}
+        confirmColor={colors.error}
+        onConfirm={() => deleteTournamentModal && handleDeleteTournament(deleteTournamentModal)}
+        onCancel={() => setDeleteTournamentModal(null)}
+      >
+        <View style={{ gap: spacing.sm, paddingVertical: spacing.sm }}>
+          <Text style={{ ...typography.bodyMedium, color: colors.text }}>
+            Are you sure you want to delete <Text style={{ fontWeight: '700' }}>"{deleteTournamentModal?.name}"</Text>?
+          </Text>
+          <Text style={{ ...typography.caption, color: colors.error }}>
+            This will remove the tournament configuration from the system.
+          </Text>
+        </View>
       </AdminModal>
     </AdminLayout>
   );
@@ -2554,6 +3165,24 @@ export const AdminGameScreen: React.FC<Props> = () => {
 export default AdminGameScreen;
 
 const styles = StyleSheet.create({
+  backToTournamentsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    marginBottom: spacing.md,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: '#EFF6FF',
+    borderRadius: borderRadius.md,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  backToTournamentsText: {
+    ...typography.captionMedium,
+    color: colors.primary,
+    fontWeight: '700',
+  },
   topSummaryCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: borderRadius.lg,

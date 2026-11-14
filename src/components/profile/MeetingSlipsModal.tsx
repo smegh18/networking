@@ -200,7 +200,7 @@ export const MeetingSlipsModal: React.FC<MeetingSlipsModalProps> = ({
           dateStr: rawDate,
           formattedDate: formatSlipDate(rawDate),
           primaryText: otherPerson,
-          secondaryText: `${isGiven ? 'Business Given' : 'Revenue Received'} • ₹${amt}${b.name ? ` (${b.name})` : ''}`,
+          secondaryText: `${isGiven ? 'Business Given' : 'Business Received'} • ₹${amt}${b.name ? ` (${b.name})` : ''}`,
           meta: `Chapter: ${b.chapterName || 'General'}`,
           amount: b.amount,
           status: b.status || 'approved',

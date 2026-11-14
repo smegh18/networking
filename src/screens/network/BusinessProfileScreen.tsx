@@ -166,7 +166,11 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
       </Section>
 
       <Section title="Member Bio Sheet">
-        <BioSheetView user={user} isCurrentUser={authUser?.uid === user.uid} />
+        <BioSheetView
+          user={user}
+          chapterName={chapterName}
+          isCurrentUser={authUser?.uid === user.uid}
+        />
       </Section>
 
       <Section title={t('profile.socialLinks')}>

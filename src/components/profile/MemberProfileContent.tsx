@@ -23,6 +23,7 @@ import { Button } from '../ui/Button';
 import { MemberPerformanceStats } from './MemberPerformanceStats';
 import { MeetingSlipsModal, TimePeriod } from './MeetingSlipsModal';
 import { BioSheetView } from './BioSheetView';
+import { downloadBioSheetPdf } from '../../utils/bioSheetPdf';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import { shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import { buildMemberPointsSummary } from '../../utils/memberPoints';
@@ -678,6 +679,7 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
           {renderBusinessSections()}
           <BioSheetView
             user={user}
+            chapterName={chapterName}
             onEditBioSheet={onEditProfile}
             isCurrentUser={user.uid === authUser?.uid}
           />
@@ -688,6 +690,7 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
           {activeTab === 'bio' ? (
             <BioSheetView
               user={user}
+              chapterName={chapterName}
               onEditBioSheet={onEditProfile}
               isCurrentUser={user.uid === authUser?.uid}
             />
@@ -706,6 +709,13 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
                       style={styles.editButton}
                     />
                   ) : null}
+                  <Button
+                    title="Download Bio Sheet (PDF)"
+                    onPress={() => downloadBioSheetPdf(user, chapterName)}
+                    icon="download-outline"
+                    variant="outline"
+                    fullWidth
+                  />
                   {onOpenSettings ? (
                     <Button
                       title={t('profile.settings')}
@@ -734,6 +744,13 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
                   style={styles.editButton}
                 />
               ) : null}
+              <Button
+                title="Download Bio Sheet (PDF)"
+                onPress={() => downloadBioSheetPdf(user, chapterName)}
+                icon="download-outline"
+                variant="outline"
+                fullWidth
+              />
               {onOpenSettings ? (
                 <Button
                   title={t('profile.settings')}

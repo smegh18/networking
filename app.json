@@ -114,7 +114,8 @@
       "@react-native-community/datetimepicker",
       "./plugins/withAdiRegistration",
       "expo-font",
-      "expo-updates"
+      "expo-updates",
+      "expo-sharing"
     ],
     "extra": {
       "googlePlacesApiKey": "AIzaSyBW17GibxjFB5Vv9OyvX69suaDtF2X67ic",

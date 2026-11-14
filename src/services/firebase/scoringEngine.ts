@@ -47,9 +47,8 @@ export function resolveTournamentRole(
   team?: GameTeam | null,
   tournament?: GameTournament | null
 ): TournamentRole {
-  // The tournament's titleSponsorUid is the single source of truth: stale gameRole /
-  // leadershipRole 'title_sponsor' on other users must not also earn 3X.
-  const titleUid = tournament?.titleSponsorUid;
+  // Team's titleSponsorUid or tournament's titleSponsorUid decides 3X:
+  const titleUid = team?.titleSponsorUid || tournament?.titleSponsorUid;
   const flaggedTitle = user.gameRole === 'title_sponsor' || user.leadershipRole === 'title_sponsor';
   if (titleUid ? titleUid === user.uid : flaggedTitle) {
     return 'title_sponsor';
