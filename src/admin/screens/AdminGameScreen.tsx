@@ -260,7 +260,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const [teamTitleSponsorName, setTeamTitleSponsorName] = useState('');
   const [teamSponsorUid, setTeamSponsorUid] = useState('');
   const [teamSponsorName, setTeamSponsorName] = useState('');
-  const [teamCommissionerUid, setTeamCommissionerUid] = useState('');
 
   // Assign Multi-team Commissioner Modal (Item 35)
   const [commModalVisible, setCommModalVisible] = useState(false);
@@ -672,7 +671,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
     setTeamTitleSponsorName('');
     setTeamSponsorUid('');
     setTeamSponsorName('');
-    setTeamCommissionerUid('');
     setTeamModalVisible(true);
   };
 
@@ -688,7 +686,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
     setTeamTitleSponsorName(team.titleSponsorName || '');
     setTeamSponsorUid(team.sponsorUid || '');
     setTeamSponsorName(team.sponsorName || '');
-    setTeamCommissionerUid(team.commissionerUid || '');
     setTeamModalVisible(true);
   };
 
@@ -725,15 +722,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
     })),
   ], [chapterMembers]);
 
-  // Commissioner options (from chapter only)
-  const commissionerOptions = useMemo(() => [
-    { key: '', label: 'None (No Commissioner)' },
-    ...chapterMembers.map((u) => ({
-      key: u.uid,
-      label: `${u.name}${u.businessName ? ` (${u.businessName})` : ''}`,
-    })),
-  ], [chapterMembers]);
-
   // Active advertisement banner options for Title Sponsor
   const adOptions = useMemo(() => [
     { key: '', label: 'None (No linked Ad banner)' },
@@ -748,7 +736,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
     setTeamChapterId(chId);
     const found = chapters.find((c) => c.id === chId);
     setTeamChapterName(found ? found.name : '');
-    // Reset sponsors & commissioner if they don't belong to the newly selected chapter
+    // Reset sponsors if they don't belong to the newly selected chapter
     if (teamTitleSponsorUid) {
       const u = allUsers.find((x) => x.uid === teamTitleSponsorUid);
       if (!u || u.chapterId !== chId) {
@@ -761,12 +749,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
       if (!u || u.chapterId !== chId) {
         setTeamSponsorUid('');
         setTeamSponsorName('');
-      }
-    }
-    if (teamCommissionerUid) {
-      const u = allUsers.find((x) => x.uid === teamCommissionerUid);
-      if (!u || u.chapterId !== chId) {
-        setTeamCommissionerUid('');
       }
     }
   };
@@ -808,7 +790,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
       return;
     }
     if (!teamChapterId.trim()) {
-      Alert.alert('Required', 'Please select a Chapter. All members, sponsors, and commissioner must be from the same chapter.');
+      Alert.alert('Required', 'Please select a Chapter. All members and sponsors must be from the same chapter.');
       return;
     }
 
@@ -823,7 +805,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
           titleSponsorUid: teamTitleSponsorUid.trim() || undefined,
           sponsorName: teamSponsorName.trim() || undefined,
           sponsorUid: teamSponsorUid.trim() || undefined,
-          commissionerUid: teamCommissionerUid.trim() || undefined,
         };
 
         await updateRecord(`gameTeams/${editingTeam.id}`, updatedTeam);
@@ -836,11 +817,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
         if (teamSponsorUid.trim()) {
           await updateRecord(`users/${teamSponsorUid.trim()}`, {
             gameRole: 'team_sponsor',
-          });
-        }
-        if (teamCommissionerUid.trim()) {
-          await updateRecord(`users/${teamCommissionerUid.trim()}`, {
-            gameRole: 'commissioner',
           });
         }
 
@@ -861,7 +837,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
           titleSponsorUid: teamTitleSponsorUid.trim() || undefined,
           sponsorName: teamSponsorName.trim() || undefined,
           sponsorUid: teamSponsorUid.trim() || undefined,
-          commissionerUid: teamCommissionerUid.trim() || undefined,
           memberUids: [],
           points: 0,
           isEliminated: false,
@@ -880,11 +855,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
             gameRole: 'team_sponsor',
           });
         }
-        if (teamCommissionerUid.trim()) {
-          await updateRecord(`users/${teamCommissionerUid.trim()}`, {
-            gameRole: 'commissioner',
-          });
-        }
 
         setTeamModalVisible(false);
         setTeamName('');
@@ -894,7 +864,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
         setTeamTitleSponsorName('');
         setTeamSponsorUid('');
         setTeamSponsorName('');
-        setTeamCommissionerUid('');
 
         openManageMembersModal(newTeam);
         triggerBackgroundSync();
@@ -2387,7 +2356,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
                   ✓ Team Chapter: {teamChapterName}
                 </Text>
                 <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 2 }}>
-                  All members, sponsors, and commissioner must belong to this chapter.
+                  All members and sponsors must belong to this chapter. Assign commissioners with Assign Multi-Team Commissioner.
                 </Text>
               </View>
             ) : (
@@ -2403,7 +2372,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
                 }}
               >
                 <Text style={{ fontSize: 12, color: '#B45309', fontWeight: '500' }}>
-                  ⚠️ Select a Chapter above first to choose Title Sponsor, Team Sponsor, and Commissioner.
+                  ⚠️ Select a Chapter above first to choose Title Sponsor and Team Sponsor.
                 </Text>
               </View>
             )}
@@ -2458,13 +2427,6 @@ export const AdminGameScreen: React.FC<Props> = () => {
               </View>
             ) : null}
 
-            <AdminSearchableDropdown
-              label="Commissioner (1.5X Points - Select Member from Chapter)"
-              value={teamCommissionerUid}
-              options={commissionerOptions}
-              onSelect={setTeamCommissionerUid}
-              placeholder={teamChapterId ? "Type to search and select Commissioner..." : "Select Chapter first..."}
-            />
           </View>
         </ScrollView>
       </AdminModal>
