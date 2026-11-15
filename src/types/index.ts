@@ -439,12 +439,8 @@ export type RootStackParamList = {
 
 export type AuthStackParamList = {
   Welcome: undefined;
-  Login: { mode?: 'register' };
   PhoneLogin: { mode?: 'register' } | undefined;
-  OTPVerification: { email: string };
   Register: { email?: string; phone?: string };
-  SetupPin: undefined;
-  BiometricSetup: undefined;
   LanguageSelect: undefined;
   AdminLogin: undefined;
 };

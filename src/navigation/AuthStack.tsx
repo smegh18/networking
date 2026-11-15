@@ -2,9 +2,7 @@ import React from 'react';
 import { createStackNavigator } from '@react-navigation/stack';
 import { AuthStackParamList } from '../types';
 import WelcomeScreen from '../screens/auth/WelcomeScreen';
-import LoginScreen from '../screens/auth/LoginScreen';
 import PhoneLoginScreen from '../screens/auth/PhoneLoginScreen';
-import OTPVerificationScreen from '../screens/auth/OTPVerificationScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
 import LanguageSelectScreen from '../screens/auth/LanguageSelectScreen';
 import AdminLoginScreen from '../screens/auth/AdminLoginScreen';
@@ -21,9 +19,7 @@ export const AuthStack: React.FC<{ initialRouteName?: keyof AuthStackParamList }
       }}
     >
       <Stack.Screen name="Welcome" component={WelcomeScreen} />
-      <Stack.Screen name="Login" component={LoginScreen} />
       <Stack.Screen name="PhoneLogin" component={PhoneLoginScreen} />
-      <Stack.Screen name="OTPVerification" component={OTPVerificationScreen} />
       <Stack.Screen name="Register" component={RegisterScreen} />
       <Stack.Screen name="LanguageSelect" component={LanguageSelectScreen} />
       <Stack.Screen name="AdminLogin" component={AdminLoginScreen} />

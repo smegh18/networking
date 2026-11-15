@@ -14,7 +14,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const EMAIL_STORAGE_KEY = 'netconnect_signin_email';
 
 const sendEmailOtpCallable = httpsCallable<{ email: string }, { success: boolean }>(functions, 'sendEmailOtp');
-const verifyEmailOtpCallable = httpsCallable<{ email: string; code: string }, { token: string }>(functions, 'verifyEmailOtp');
 const verifyEmailOtpAndAttachCallable = httpsCallable<{ email: string; code: string; idToken?: string }, { email: string }>(
   functions,
   'verifyEmailOtpAndAttach',
@@ -31,8 +30,6 @@ const deleteIncompleteRegistrationCallable = httpsCallable<void, { success: bool
   functions,
   'deleteIncompleteRegistration'
 );
-const setPinCallable = httpsCallable<{ pin: string }, { success: boolean }>(functions, 'setPin');
-const loginWithPinCallable = httpsCallable<{ phone: string; pin: string }, { customToken: string }>(functions, 'loginWithPin');
 
 /**
  * Send a 6-digit OTP to the user's email (via Cloud Function).
@@ -47,27 +44,6 @@ export async function sendOTPEmail(email: string): Promise<void> {
     throw new Error(code === 'unavailable' ? 'Network error. Check your connection and that the app is using the correct Firebase project.' : msg);
   }
   await AsyncStorage.setItem(EMAIL_STORAGE_KEY, normalized);
-}
-
-/**
- * Verify the email OTP and sign in with a custom token.
- * Returns the signed-in Firebase user.
- * On native: uses React Native Firebase for auth.
- */
-export async function verifyEmailOtpAndSignIn(email: string, code: string): Promise<FirebaseUser> {
-  const normalized = email.trim().toLowerCase();
-  const codeDigits = code.replace(/\D/g, '');
-  const { data } = await verifyEmailOtpCallable({ email: normalized, code: codeDigits });
-  const token = (data as { token: string }).token;
-  if (Platform.OS !== 'web') {
-    const authNative = require('@react-native-firebase/auth').default;
-    const userCred = await authNative().signInWithCustomToken(token);
-    await AsyncStorage.setItem(EMAIL_STORAGE_KEY, normalized);
-    return userCred.user as unknown as FirebaseUser;
-  }
-  const credential = await signInWithCustomToken(auth, token);
-  await AsyncStorage.setItem(EMAIL_STORAGE_KEY, normalized);
-  return credential.user;
 }
 
 /**
@@ -124,23 +100,6 @@ export async function syncMyAccount(): Promise<void> {
   } catch {
     // Non-fatal; auth/profile sync can be retried later.
   }
-}
-
-export async function setPin(pin: string): Promise<boolean> {
-  const result = await setPinCallable({ pin });
-  return result.data.success;
-}
-
-export async function loginWithPin(phone: string, pin: string): Promise<void> {
-  const normalizedPhone = phone.replace(/\D/g, '');
-  const phoneE164 = normalizedPhone.length === 10 ? `+91${normalizedPhone}` : normalizedPhone;
-  
-  const result = await loginWithPinCallable({ phone: phoneE164, pin });
-  const { customToken } = result.data;
-  if (!customToken) {
-    throw new Error('Failed to generate authentication token.');
-  }
-  await signInWithCustomToken(auth, customToken);
 }
 
 /**

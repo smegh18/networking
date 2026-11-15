@@ -92,8 +92,6 @@ async function findRtdbUidByPhone(value, { loginOnly = false } = {}) {
 }
 
 const MAX_OTP_ATTEMPTS = 5;
-const MAX_PIN_FAILURES = 5;
-const PIN_LOCK_MS = 15 * 60 * 1000;
 
 /** Checks an email OTP; burns the code after MAX_OTP_ATTEMPTS wrong tries (6 digits is brute-forceable). */
 async function checkEmailOtp(otpRef, code) {
@@ -149,62 +147,6 @@ exports.sendEmailOtp = functions.region('us-central1').https.onCall(async (data,
   });
 
   return { success: true };
-});
-
-/**
- * Callable: verifyEmailOtp
- * Body: { email: string, code: string }
- * Verifies the OTP, then gets or creates the Firebase Auth user by email and returns a custom token.
- */
-exports.verifyEmailOtp = functions.region('us-central1').https.onCall(async (data, context) => {
-  const email = (data && data.email) ? String(data.email).trim().toLowerCase() : '';
-  const code = (data && data.code) ? String(data.code).trim().replace(/\D/g, '') : '';
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new functions.https.HttpsError('invalid-argument', 'Valid email is required.');
-  }
-  if (code.length !== OTP_LENGTH) {
-    throw new functions.https.HttpsError('invalid-argument', 'Invalid or expired code.');
-  }
-
-  const docId = sanitizeEmailForDocId(email);
-  const otpRef = FIRESTORE.collection('emailOtps').doc(docId);
-  await checkEmailOtp(otpRef, code);
-  await otpRef.delete();
-
-  // If a profile already exists in RTDB for this email, prefer that UID so Auth + RTDB stay aligned.
-  const rtdbUid = await findRtdbUidByEmail(email, { loginOnly: true });
-
-  let uid = '';
-  if (rtdbUid) {
-    uid = rtdbUid;
-    try {
-      const record = await AUTH.getUser(uid);
-      if (!record.email) {
-        await AUTH.updateUser(uid, { email, emailVerified: true });
-      }
-    } catch (e) {
-      if (e && e.code === 'auth/user-not-found') {
-        await AUTH.createUser({ uid, email, emailVerified: true });
-      } else {
-        throw new functions.https.HttpsError('internal', 'Auth error.');
-      }
-    }
-  } else {
-    try {
-      const userRecord = await AUTH.getUserByEmail(email);
-      uid = userRecord.uid;
-    } catch (e) {
-      if (e && e.code === 'auth/user-not-found') {
-        const newUser = await AUTH.createUser({ email, emailVerified: true });
-        uid = newUser.uid;
-      } else {
-        throw new functions.https.HttpsError('internal', 'Auth error.');
-      }
-    }
-  }
-
-  const token = await AUTH.createCustomToken(uid);
-  return { token };
 });
 
 /**
@@ -315,86 +257,6 @@ exports.checkIdentifiers = functions.region('us-central1').https.onCall(async (d
     phoneUid: phoneAuthUid || rtdbPhoneUid || '',
     hasPinSetup,
   };
-});
-
-/**
- * Callable: setPin
- * Body: { pin: string }
- * Sets a 4-digit PIN for the currently authenticated user.
- */
-exports.setPin = functions.region('us-central1').https.onCall(async (data, context) => {
-  const uid = context.auth && context.auth.uid;
-  if (!uid) throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated to set a PIN.');
-
-  const pin = data && data.pin ? String(data.pin) : '';
-  if (!pin || pin.length !== 4) throw new functions.https.HttpsError('invalid-argument', 'PIN must be 4 digits.');
-
-  if (!/^\d{4}$/.test(pin)) throw new functions.https.HttpsError('invalid-argument', 'PIN must be 4 digits.');
-
-  // Salted scrypt hash stored in Firestore, which clients cannot read (firestore.rules denies all).
-  // The old sha256(pin+uid) in world-readable RTDB could be cracked offline or overwritten.
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(pin, salt, 32).toString('hex');
-  await FIRESTORE.collection('pinHashes').doc(uid).set({ salt, hash, updatedAt: Date.now() });
-  await FIRESTORE.collection('pinAttempts').doc(uid).delete();
-  await RTDB.ref(`users/${uid}`).update({ pinHash: null, hasPinSetup: true });
-
-  return { success: true };
-});
-
-/**
- * Callable: loginWithPin
- * Body: { phone: string, pin: string }
- * Verifies the PIN for a phone number and returns a Custom Auth Token.
- */
-exports.loginWithPin = functions.region('us-central1').https.onCall(async (data) => {
-  const phone = data && data.phone ? String(data.phone) : '';
-  const pin = data && data.pin ? String(data.pin) : '';
-  const phoneTail = getPhoneTail(phone);
-
-  if (!phoneTail || !pin || pin.length !== 4) {
-    throw new functions.https.HttpsError('invalid-argument', 'Phone and 4-digit PIN are required.');
-  }
-
-  const uid = await findRtdbUidByPhone(phoneTail, { loginOnly: true });
-  if (!uid) {
-    throw new functions.https.HttpsError('not-found', 'User not found for this phone number.');
-  }
-
-  // Lock out after repeated failures: a 4-digit PIN has only 10,000 values.
-  const attemptsRef = FIRESTORE.collection('pinAttempts').doc(uid);
-  const attemptsSnap = await attemptsRef.get();
-  const { failures = 0, lockedUntil = 0 } = attemptsSnap.exists ? attemptsSnap.data() : {};
-  if (lockedUntil > Date.now()) {
-    throw new functions.https.HttpsError('resource-exhausted', 'Too many wrong PINs. Try again in 15 minutes or sign in with OTP.');
-  }
-
-  // Legacy RTDB hashes are ignored on purpose: anyone could have written them. Those users set a new PIN.
-  const pinSnap = await FIRESTORE.collection('pinHashes').doc(uid).get();
-  if (!pinSnap.exists) {
-    throw new functions.https.HttpsError('failed-precondition', 'No PIN is setup for this account.');
-  }
-  const { salt, hash } = pinSnap.data();
-  const computed = crypto.scryptSync(pin, salt, 32);
-  const stored = Buffer.from(hash, 'hex');
-  if (stored.length !== computed.length || !crypto.timingSafeEqual(stored, computed)) {
-    const nextFailures = failures + 1;
-    await attemptsRef.set(
-      nextFailures >= MAX_PIN_FAILURES
-        ? { failures: 0, lockedUntil: Date.now() + PIN_LOCK_MS }
-        : { failures: nextFailures, lockedUntil: 0 },
-    );
-    throw new functions.https.HttpsError('unauthenticated', 'Invalid PIN.');
-  }
-  await attemptsRef.delete();
-
-  try {
-    const customToken = await AUTH.createCustomToken(uid);
-    return { customToken };
-  } catch (error) {
-    console.error('[loginWithPin] Error creating custom token:', error);
-    throw new functions.https.HttpsError('internal', 'Failed to generate authentication token.');
-  }
 });
 
 /**

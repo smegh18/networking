@@ -1,3 +1,5 @@
+import { signOut } from '../../services/firebase/auth';
+import { useAuthStore } from '../../stores/authStore';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -428,11 +430,14 @@ const AdminEventFormScreen: React.FC<Props> = ({ navigation, route }) => {
             {
               text: 'Logout',
               style: 'destructive',
-              onPress: () =>
-                navigation.reset({
-                  index: 0,
-                  routes: [{ name: 'Login' as any }],
-                }),
+              // Sign out like AdminLayout; the root navigator then shows the Welcome screen.
+              onPress: async () => {
+                try {
+                  await signOut();
+                } finally {
+                  useAuthStore.getState().clearAuth();
+                }
+              },
             },
           ])
         }
