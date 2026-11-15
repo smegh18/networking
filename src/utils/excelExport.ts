@@ -130,11 +130,10 @@ export function generateExcelXml<T>(options: ExportExcelOptions<T>): string {
         xml += `    <Cell ss:StyleID="TotalStyle"><Data ss:Type="String">TOTAL / SUMMARY</Data></Cell>\n`;
       } else if (col.includeInTotal) {
         const formulaType = col.totalFormula || 'SUM';
-        // Excel R1C1 notation formula for relative column
-        // e.g. =SUM(R4C:R[n]C)
-        const colLetter = getColumnLetter(colIdx + 1);
-        const a1Formula = `=${formulaType}(${colLetter}${startRowIdx}:${colLetter}${endRowIdx})`;
-        xml += `    <Cell ss:StyleID="TotalStyle" ss:Formula="${a1Formula}"><Data ss:Type="Number">0</Data></Cell>\n`;
+        // SpreadsheetML ss:Formula only understands R1C1: rows start..end of this same column.
+        // (An A1 formula like =SUM(B4:B10) is not evaluated, so totals showed 0.)
+        const r1c1Formula = `=${formulaType}(R${startRowIdx}C:R${endRowIdx}C)`;
+        xml += `    <Cell ss:StyleID="TotalStyle" ss:Formula="${r1c1Formula}"><Data ss:Type="Number">0</Data></Cell>\n`;
       } else {
         xml += `    <Cell ss:StyleID="TotalStyle"><Data ss:Type="String">-</Data></Cell>\n`;
       }

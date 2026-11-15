@@ -100,6 +100,41 @@ const visitorInvites = {
   },
 };
 
+const asks = {
+  $id: {
+    '.write': `${SIGNED_IN} && ${any(
+      ADMIN,
+      all('!data.exists()', me("newData.child('askerUid').val()"), "newData.child('status').val() === 'pending'"),
+      all('data.exists()', 'newData.exists()', me("data.child('askerUid').val()"), same('askerUid'),
+        "newData.child('status').val() === data.child('status').val() || newData.child('status').val() === 'closed'"),
+    )}`,
+    // approving an ask's business deal closes it; done by the deal's approver, not the asker
+    status: { '.write': `${SIGNED_IN} && newData.val() === 'closed'` },
+  },
+};
+
+const categoryRequests = {
+  $id: {
+    '.write': `${SIGNED_IN} && ${any(
+      ADMIN,
+      all('!data.exists()', me("newData.child('requestedById').val()"), "newData.child('status').val() === 'pending'"),
+    )}`,
+  },
+};
+
+const notifications = {
+  '.indexOn': ['userId'],
+  $id: {
+    '.write': `${SIGNED_IN} && ${any(
+      ADMIN,
+      // member flows notify other members (incl. 'system' type from registration and business entries)
+      all('!data.exists()', 'newData.exists()'),
+      // only the recipient marks read or deletes
+      all('data.exists()', me("data.child('userId').val()"), "!newData.exists() || newData.child('userId').val() === data.child('userId').val()"),
+    )}`,
+  },
+};
+
 const events = {
   $eventId: {
     '.write': `${SIGNED_IN} && ${any(ADMIN, "!data.exists() && newData.child('status').val() === 'pending'")}`,
@@ -146,7 +181,9 @@ const rules = {
     },
     chapters: adminOnly,
     ads: adminOnly,
-    notifications: { '.indexOn': ['userId'], '.write': SIGNED_IN },
+    notifications,
+    asks,
+    categoryRequests,
     $other: { '.write': SIGNED_IN },
   },
 };

@@ -1221,7 +1221,7 @@ exports.deleteTeamAndRedistribute = functions.region('us-central1').https.onCall
 });
 
 
-const { findDuplicateStubs } = require('./lib/duplicateStubs');
+const { findDuplicateStubs, findReversedAskReferrals } = require('./lib/duplicateStubs');
 
 /**
  * Admin: links members stuck on an empty duplicate profile to their real one.
@@ -1229,9 +1229,20 @@ const { findDuplicateStubs } = require('./lib/duplicateStubs');
  */
 exports.repairDuplicateProfiles = functions.region('us-central1').https.onCall(async (data, context) => {
   await requireAdmin(context);
-  const users = (await RTDB.ref('users').once('value')).val() || {};
+  const [usersSnap, referralsSnap, asksSnap] = await Promise.all([
+    RTDB.ref('users').once('value'), RTDB.ref('referrals').once('value'), RTDB.ref('asks').once('value'),
+  ]);
+  const users = usersSnap.val() || {};
   const matches = findDuplicateStubs(users);
-  if (data && data.dryRun) return { dryRun: true, matches };
+  const referralFixes = findReversedAskReferrals(referralsSnap.val() || {}, asksSnap.val() || {});
+  if (data && data.dryRun) return { dryRun: true, matches, referralFixes: referralFixes.length };
+
+  // Old ask-board referrals stored giver and receiver backwards; put them right.
+  const refUpdates = {};
+  referralFixes.forEach((f) => {
+    Object.entries(f.update).forEach(([k, v]) => { refUpdates[`referrals/${f.id}/${k}`] = v; });
+  });
+  if (Object.keys(refUpdates).length) await RTDB.ref().update(refUpdates);
 
   const repaired = [];
   for (const m of matches) {
@@ -1245,5 +1256,5 @@ exports.repairDuplicateProfiles = functions.region('us-central1').https.onCall(a
     await RTDB.ref(`users/${m.stubKey}`).remove();
     repaired.push(m);
   }
-  return { dryRun: false, matches: repaired };
+  return { dryRun: false, matches: repaired, referralFixes: referralFixes.length };
 });

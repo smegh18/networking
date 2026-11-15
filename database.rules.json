@@ -98,7 +98,22 @@
       ".indexOn": [
         "userId"
       ],
-      ".write": "auth != null"
+      "$id": {
+        ".write": "auth != null && ((root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')) || ((!data.exists()) && (newData.exists())) || ((data.exists()) && ((data.child('userId').val() === auth.uid || (root.child('authLinks').child(auth.uid).exists() && data.child('userId').val() === root.child('authLinks').child(auth.uid).val()))) && (!newData.exists() || newData.child('userId').val() === data.child('userId').val()))"
+      }
+    },
+    "asks": {
+      "$id": {
+        ".write": "auth != null && ((root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')) || ((!data.exists()) && ((newData.child('askerUid').val() === auth.uid || (root.child('authLinks').child(auth.uid).exists() && newData.child('askerUid').val() === root.child('authLinks').child(auth.uid).val()))) && (newData.child('status').val() === 'pending')) || ((data.exists()) && (newData.exists()) && ((data.child('askerUid').val() === auth.uid || (root.child('authLinks').child(auth.uid).exists() && data.child('askerUid').val() === root.child('authLinks').child(auth.uid).val()))) && (newData.child('askerUid').val() === data.child('askerUid').val()) && (newData.child('status').val() === data.child('status').val() || newData.child('status').val() === 'closed'))",
+        "status": {
+          ".write": "auth != null && newData.val() === 'closed'"
+        }
+      }
+    },
+    "categoryRequests": {
+      "$id": {
+        ".write": "auth != null && ((root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')) || ((!data.exists()) && ((newData.child('requestedById').val() === auth.uid || (root.child('authLinks').child(auth.uid).exists() && newData.child('requestedById').val() === root.child('authLinks').child(auth.uid).val()))) && (newData.child('status').val() === 'pending'))"
+      }
     },
     "$other": {
       ".write": "auth != null"

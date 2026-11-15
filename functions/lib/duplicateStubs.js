@@ -32,3 +32,24 @@ function findDuplicateStubs(users) {
 }
 
 module.exports = { findDuplicateStubs };
+
+/**
+ * Pure: ask-board referrals saved before the fix stored the contact as receiver and the giver as
+ * contact. Returns the corrected fields for each: receiver = the ask's poster, contact = old receiver.
+ */
+function findReversedAskReferrals(referrals, asks) {
+  const fixes = [];
+  for (const [id, r] of Object.entries(referrals || {})) {
+    const ask = r && r.askId ? (asks || {})[r.askId] : null;
+    if (!ask || !ask.askerUid) continue;
+    const reversed = r.contactName && r.contactName === r.giverName && r.receiverId !== ask.askerUid;
+    if (!reversed) continue;
+    fixes.push({
+      id,
+      update: { receiverId: ask.askerUid, receiverName: ask.askerName || 'Member', contactName: r.receiverName || '' },
+    });
+  }
+  return fixes;
+}
+
+module.exports.findReversedAskReferrals = findReversedAskReferrals;

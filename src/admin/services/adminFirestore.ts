@@ -370,10 +370,12 @@ export async function deleteUserDoc(uid: string): Promise<void> {
 export async function repairDuplicateProfiles(dryRun: boolean): Promise<{
   dryRun: boolean;
   matches: Array<{ stubKey: string; realKey: string; name: string; phone: string }>;
+  /** Old ask-board referrals with giver/receiver stored backwards (fixed on the real run). */
+  referralFixes: number;
 }> {
   const callable = httpsCallable<
     { dryRun: boolean },
-    { dryRun: boolean; matches: Array<{ stubKey: string; realKey: string; name: string; phone: string }> }
+    { dryRun: boolean; matches: Array<{ stubKey: string; realKey: string; name: string; phone: string }>; referralFixes: number }
   >(functions, 'repairDuplicateProfiles');
   const { data } = await callable({ dryRun });
   return data;
@@ -413,7 +415,7 @@ export async function createChapter(
 ): Promise<string> {
   const newRef = push(ref(rtdb, 'chapters'));
   const chapterId = newRef.key!;
-  await set(newRef, { ...chapter, createdAt: toISO() });
+  await set(newRef, { ...dropUndefined(chapter), createdAt: toISO() });
 
   // Req 24: Make dummy profile by default in each chapter while creating a chapter
   try {
@@ -451,7 +453,7 @@ export async function createChapter(
 }
 
 export async function updateChapter(id: string, data: Partial<Chapter>): Promise<void> {
-  await update(ref(rtdb, `chapters/${id}`), data);
+  await update(ref(rtdb, `chapters/${id}`), dropUndefined(data));
 }
 
 export async function deleteChapter(id: string): Promise<void> {
@@ -522,7 +524,15 @@ export async function updateEventAdmin(
   eventId: string,
   data: Partial<Event>,
 ): Promise<void> {
-  await update(ref(rtdb, `events/${eventId}`), { ...data, updatedAt: toISO() });
+  const updates: Record<string, unknown> = { ...dropUndefined(data), updatedAt: toISO() };
+  if (data.date !== undefined || data.time !== undefined) {
+    const current = (await get(ref(rtdb, `events/${eventId}`))).val() as Event | null;
+    // Rescheduled: clear sent reminders so members are reminded about the new time.
+    if (current && ((data.date !== undefined && data.date !== current.date) || (data.time !== undefined && data.time !== current.time))) {
+      updates.remindersSent = null;
+    }
+  }
+  await update(ref(rtdb, `events/${eventId}`), updates);
 }
 
 export async function deleteEvent(eventId: string): Promise<void> {
@@ -753,6 +763,10 @@ export async function sendNotificationToChapter(
   chapterId: string,
   notification: { type: AppNotification['type']; title: string; body: string; data?: Record<string, string> },
 ): Promise<void> {
+  const president = presidentChapterScope();
+  if (president && president !== chapterId) {
+    throw new Error('Presidents can only notify their own chapter.');
+  }
   const usersSnap = await get(ref(rtdb, 'users'));
   const users = snapToArray<User>(usersSnap, 'uid');
   const chapterUsers = users.filter((u) => u.chapterId === chapterId);
@@ -774,11 +788,20 @@ export async function sendNotificationToChapter(
   }
 }
 
+/** A chapter president's chapter id (they may only reach their own chapter), else null. */
+function presidentChapterScope(): string | null {
+  const user = useAuthStore.getState().user;
+  const isGlobalAdmin = user?.role === 'superadmin' || (user?.role === 'admin' && user?.leadershipRole !== 'president');
+  return !isGlobalAdmin && user?.leadershipRole === 'president' ? user.chapterId || '' : null;
+}
+
 export async function sendBroadcastNotification(
   notification: { type: AppNotification['type']; title: string; body: string; data?: Record<string, string> },
 ): Promise<void> {
   const usersSnap = await get(ref(rtdb, 'users'));
-  const users = snapToArray<User>(usersSnap, 'uid');
+  // A president's "everyone" means everyone in their chapter.
+  const president = presidentChapterScope();
+  const users = snapToArray<User>(usersSnap, 'uid').filter((u) => president === null || u.chapterId === president);
   const now = toISO();
 
   const updates: Record<string, any> = {};

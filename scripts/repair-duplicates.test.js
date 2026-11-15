@@ -19,3 +19,15 @@ const found = findDuplicateStubs(users).map((m) => `${m.stubKey}->${m.realKey}`)
 assert.deepStrictEqual(found, ['authA->u_100', 'authG->u_106']);
 assert.deepStrictEqual(findDuplicateStubs({}), []);
 console.log('repair duplicates: 2 checks pass (7 cases)');
+
+// Reversed ask-board referrals
+const { findReversedAskReferrals } = require('../functions/lib/duplicateStubs');
+const asks = { ask1: { askerUid: 'asker', askerName: 'Asha' } };
+const fixes = findReversedAskReferrals({
+  old: { askId: 'ask1', giverId: 'g', giverName: 'Gita', receiverId: 'contactUid', receiverName: 'Ravi Plumber', contactName: 'Gita' },
+  fixed: { askId: 'ask1', giverId: 'g', giverName: 'Gita', receiverId: 'asker', receiverName: 'Asha', contactName: 'Ravi Plumber' },
+  direct: { giverId: 'g', giverName: 'Gita', receiverId: 'x', contactName: 'Gita' },
+  gone: { askId: 'deleted', giverName: 'Gita', contactName: 'Gita' },
+}, asks);
+assert.deepStrictEqual(fixes, [{ id: 'old', update: { receiverId: 'asker', receiverName: 'Asha', contactName: 'Ravi Plumber' } }]);
+console.log('reversed ask referrals: 1 check pass (4 cases)');

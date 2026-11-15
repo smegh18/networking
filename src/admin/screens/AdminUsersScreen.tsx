@@ -79,20 +79,25 @@ ${message}`) : Alert.alert(title, message);
   const handleRepairDuplicates = async () => {
     setRepairingDuplicates(true);
     try {
-      const { matches } = await repairDuplicateProfiles(true);
-      if (matches.length === 0) {
-        notify("No duplicates found", "Every member signs in to their own profile.");
+      const { matches, referralFixes } = await repairDuplicateProfiles(true);
+      if (matches.length === 0 && referralFixes === 0) {
+        notify("Nothing to fix", "Every member signs in to their own profile and all ask-board referrals are correct.");
         return;
       }
       const list = matches.map((m) => `• ${m.name || m.phone}`).join("\n");
-      const title = `Fix ${matches.length} duplicate profile(s)?`;
-      const body = `These members are signed in to an empty copy of their profile. Their login will be linked to the real profile and the empty copy removed:
-
-${list}`;
+      const title = `Fix ${matches.length} duplicate profile(s) and ${referralFixes} reversed referral(s)?`;
+      const body = [
+        matches.length
+          ? `These members are signed in to an empty copy of their profile. Their login will be linked to the real profile and the empty copy removed:\n\n${list}`
+          : '',
+        referralFixes
+          ? `${referralFixes} ask-board referral(s) saved before the fix have giver and receiver reversed and will be corrected.`
+          : '',
+      ].filter(Boolean).join("\n\n");
       const runFix = async () => {
         try {
           const res = await repairDuplicateProfiles(false);
-          notify("Done", `Linked ${res.matches.length} member(s) to their real profile.`);
+          notify("Done", `Linked ${res.matches.length} member(s) to their real profile and corrected ${res.referralFixes} ask-board referral(s).`);
         } catch (err: any) {
           notify("Error", err?.message || "Failed to fix duplicate profiles.");
         }
@@ -768,7 +773,7 @@ ${body}`)) await runFix();
                 disabled={repairingDuplicates}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel="Fix members stuck on an empty duplicate profile"
+                accessibilityLabel="Fix duplicate profiles and reversed ask-board referrals"
               >
                 <Ionicons name="git-merge-outline" size={18} color="#fff" />
                 <Text style={styles.addText}>{repairingDuplicates ? "Checking…" : "Fix duplicate profiles"}</Text>

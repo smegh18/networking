@@ -56,6 +56,9 @@ const ok = async (name, p, expect) => {
     meetings: { m1: { requesterId: 'giver', requesteeId: 'recv', status: 'pending' } },
     referrals: { r1: { giverId: 'giver', receiverId: 'recv', status: 'pending' } },
     visitorInvites: { v1: { inviterUid: 'giver', status: 'pending', name: 'V' } },
+    asks: { a1: { askerUid: 'giver', status: 'approved', service: 'Plumbing' } },
+    categoryRequests: { c1: { requestedById: 'giver', status: 'pending', category: 'X' } },
+    notifications: { n1: { userId: 'recv', type: 'referral', read: false } },
   }, 'owner');
 
   // Unauthenticated
@@ -118,7 +121,7 @@ const ok = async (name, p, expect) => {
   await ok('member self-approves twist', req('PATCH', 'gameTwistEntries/tw1', { status: 'approved' }, 'pending'), false);
   await ok('member submits pre-approved twist', req('PUT', 'gameTwistEntries/tw3', { memberUid: 'alice', status: 'pending', pointsAwarded: 9999 }, 'pending'), false);
   await ok('admin approves twist', req('PATCH', 'gameTwistEntries/tw1', { status: 'approved', pointsAwarded: 50 }, 'admin1'), true);
-  await ok('member writes notification', req('POST', 'notifications', { userId: 'alice' }, 'pending'), true);
+  await ok('member writes notification', req('POST', 'notifications', { userId: 'alice', type: 'referral' }, 'pending'), true);
   await ok('member writes team points', req('PATCH', 'gameTeams/team1', { points: 99999 }, 'pending'), false);
   await ok('member edits team roster', req('PUT', 'gameTeams/team1/memberUids', ['pending'], 'pending'), false);
   await ok('admin edits team roster', req('PUT', 'gameTeams/team1/memberUids', ['alice', 'pending'], 'admin1'), true);
@@ -150,6 +153,21 @@ const ok = async (name, p, expect) => {
   await ok('inviter marks own visitor attended', req('PATCH', 'visitorInvites/v1', { status: 'attended' }, 'giver'), false);
   await ok('invite created as attended', req('PUT', 'visitorInvites/v3', { inviterUid: 'giver', status: 'attended' }, 'giver'), false);
   await ok('admin marks visitor attended', req('PATCH', 'visitorInvites/v1', { status: 'attended' }, 'admin1'), true);
+
+  // Phase 4: asks, category requests, notifications
+  await ok('asker posts pending ask', req('PUT', 'asks/a2', { askerUid: 'giver', status: 'pending' }, 'giver'), true);
+  await ok('ask posted pre-approved', req('PUT', 'asks/a3', { askerUid: 'giver', status: 'approved' }, 'giver'), false);
+  await ok('ask posted as someone else', req('PUT', 'asks/a4', { askerUid: 'recv', status: 'pending' }, 'giver'), false);
+  await ok('stranger edits ask', req('PATCH', 'asks/a1', { service: 'hack' }, 'other'), false);
+  await ok('asker edits own ask text', req('PATCH', 'asks/a1', { service: 'Plumbing & tiling' }, 'giver'), true);
+  await ok('asker self-approves pending ask', req('PATCH', 'asks/a2', { status: 'approved' }, 'giver'), false);
+  await ok('deal approver closes ask', req('PUT', 'asks/a1/status', 'closed', 'recv'), true);
+  await ok('member requests category', req('PUT', 'categoryRequests/c2', { requestedById: 'giver', status: 'pending' }, 'giver'), true);
+  await ok('member approves own category', req('PATCH', 'categoryRequests/c1', { status: 'approved' }, 'giver'), false);
+  await ok('recipient marks notification read', req('PATCH', 'notifications/n1', { read: true }, 'recv'), true);
+  await ok('stranger marks notification read', req('PATCH', 'notifications/n1', { read: true }, 'other'), false);
+  await ok('stranger deletes notification', req('DELETE', 'notifications/n1', undefined, 'other'), false);
+  await ok('recipient deletes notification', req('DELETE', 'notifications/n1', undefined, 'recv'), true);
 
   console.log('\nALL RULE CHECKS PASSED');
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });
