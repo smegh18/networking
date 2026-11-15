@@ -935,7 +935,7 @@ exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun
 // ── Tournament scoring & elimination (server is the only writer of points) ──────────────────
 // The scoring rules live in src/services/firebase/scoringEngine.ts; functions/engine is its
 // compiled copy (npm run build:engine). Clients only compute scores for display.
-const { computeTournamentScores } = require('./engine/scoringEngine');
+const { computeTournamentScores, isTeamInTournament, LEGACY_TOURNAMENT_ID } = require('./engine/scoringEngine');
 
 const SCORE_PATHS = {
   teams: 'gameTeams', users: 'users', meetings: 'meetings', business1: 'business',
@@ -983,7 +983,12 @@ function redistributeTeam(team, survivors, updates, now) {
     });
     updates[`gameTeams/${t.id}/memberUids`] = roster;
   });
-  if (!survivors.length) members.forEach((uid) => { updates[`users/${uid}/gameTeamId`] = null; });
+  if (!survivors.length) {
+    members.forEach((uid) => {
+      updates[`users/${uid}/gameTeamId`] = null;
+      updates[`users/${uid}/gameJoinedAt`] = null;
+    });
+  }
   return { pointsPerTeam, distributed };
 }
 
@@ -1006,7 +1011,8 @@ async function processEliminationIfDue(tournamentId) {
     if (!fresh || Date.now() < new Date(fresh).getTime()) return null;
 
     await recalculateAndWriteScores(); // eliminate on current totals
-    const active = (await loadTeams()).filter((t) => (!t.tournamentId || t.tournamentId === tournamentId) && !t.isEliminated);
+    // Only this tournament's teams compete (legacy teams without tournamentId belong to the legacy cup only).
+    const active = (await loadTeams()).filter((t) => !t.isEliminated && isTeamInTournament(t, tournamentId));
     if (active.length <= 1) return null;
     active.sort((a, b) => (a.points || 0) - (b.points || 0));
     const [eliminated, ...survivors] = active;
@@ -1058,15 +1064,21 @@ exports.recalculateScores = functions.region('us-central1').https.onCall(async (
   return runTournamentCycle();
 });
 
-/** Admin: delete a team and redistribute its members and points across active teams. */
+/**
+ * Admin: delete a team. By default its members and points are redistributed across the active teams of
+ * the same tournament; with { redistribute: false } members become unassigned and its points are dropped.
+ */
 exports.deleteTeamAndRedistribute = functions.region('us-central1').https.onCall(async (data, context) => {
   await requireAdmin(context);
   const teamId = data && data.teamId ? String(data.teamId) : '';
   const teams = await loadTeams();
   const team = teams.find((t) => t.id === teamId);
   if (!team) throw new functions.https.HttpsError('not-found', 'Team not found.');
-  const teamTournId = team.tournamentId || 'bbcn_cup_2026';
-  const survivors = teams.filter((t) => t.id !== teamId && (t.tournamentId === teamTournId || (!t.tournamentId && teamTournId === 'bbcn_cup_2026')) && !t.isEliminated);
+  const redistribute = !(data && data.redistribute === false);
+  const teamTournId = team.tournamentId || LEGACY_TOURNAMENT_ID;
+  const survivors = redistribute
+    ? teams.filter((t) => t.id !== teamId && !t.isEliminated && isTeamInTournament(t, teamTournId))
+    : [];
   const updates = { [`gameTeams/${teamId}`]: null };
   if (team.sponsorUid && !(team.memberUids || []).includes(team.sponsorUid)) {
     updates[`users/${team.sponsorUid}/gameTeamId`] = null;

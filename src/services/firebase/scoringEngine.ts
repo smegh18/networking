@@ -532,6 +532,14 @@ export interface TeamScoreBreakdown {
   awardedEntries: AwardedPointEntry[];
 }
 
+/** Tournament that owns teams created before teams carried a tournamentId. */
+export const LEGACY_TOURNAMENT_ID = 'bbcn_cup_2026';
+
+/** Whether a team belongs to a tournament (teams without tournamentId belong to the legacy one). */
+export function isTeamInTournament(team: Pick<GameTeam, 'tournamentId'>, tournamentId: string): boolean {
+  return team.tournamentId ? team.tournamentId === tournamentId : tournamentId === LEGACY_TOURNAMENT_ID;
+}
+
 export interface RawTournamentData {
   teams: Record<string, GameTeam>;
   users: Record<string, User>;

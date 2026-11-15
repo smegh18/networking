@@ -38,6 +38,7 @@ import {
   reviewGameTwistEntry,
   checkAndProcessEliminationIfDue,
   deleteAndRedistributeTeam,
+  removeTeamsAndUnassignMembers,
   JAY_THAKAR_EMAIL,
   JAY_THAKAR_NAME,
 } from '../../services/firebase/game';
@@ -48,6 +49,7 @@ import {
   generateTournamentWorkbookXml,
   OFFICIAL_BBL_TEAMS,
   ROLE_MULTIPLIERS,
+  isTeamInTournament,
   type AwardedPointEntry,
   type TeamScoreBreakdown,
   type MemberScoreBreakdown,
@@ -298,6 +300,9 @@ export const AdminGameScreen: React.FC<Props> = () => {
   // Delete Team & Remove Member Modal States
   const [deleteTeamModal, setDeleteTeamModal] = useState<GameTeam | null>(null);
   const [deletingTeam, setDeletingTeam] = useState(false);
+  // Delete team: redistribute members/points across the tournament (default) or delete only
+  const [deleteTeamRedistribute, setDeleteTeamRedistribute] = useState(true);
+  const [removingLeftoverTeams, setRemovingLeftoverTeams] = useState(false);
   const [removeMemberTarget, setRemoveMemberTarget] = useState<{
     teamId: string;
     memberUid: string;
@@ -494,6 +499,8 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const handleDeleteTournament = async (t: GameTournament) => {
     try {
       setDeletingTournament(true);
+      // Its teams go too, so they don't linger in team counts, scoring or eliminations.
+      await removeTeamsAndUnassignMembers(teams.filter((team) => isTeamInTournament(team, t.id)));
       await removeRecord(`gameTournaments/${t.id}`);
       if (selectedTournament?.id === t.id) {
         setSelectedTournament(null);
@@ -627,10 +634,26 @@ export const AdminGameScreen: React.FC<Props> = () => {
 
   const tournamentTeams = useMemo(() => {
     if (!currentTournament) return [];
-    return teams.filter(
-      (t) => t.tournamentId === currentTournament.id || (!t.tournamentId && currentTournament.id === 'bbcn_cup_2026')
-    );
+    return teams.filter((t) => isTeamInTournament(t, currentTournament.id));
   }, [teams, currentTournament]);
+
+  // Teams whose tournament no longer exists (left behind when a tournament was deleted)
+  const leftoverTeams = useMemo(
+    () => teams.filter((t) => !allTournaments.some((tour) => isTeamInTournament(t, tour.id))),
+    [teams, allTournaments],
+  );
+
+  const handleRemoveLeftoverTeams = async () => {
+    try {
+      setRemovingLeftoverTeams(true);
+      await removeTeamsAndUnassignMembers(leftoverTeams);
+      Alert.alert('Cleaned up', `Removed ${leftoverTeams.length} team(s) left over from deleted tournaments.`);
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to remove leftover teams.');
+    } finally {
+      setRemovingLeftoverTeams(false);
+    }
+  };
 
   // Ranked active teams
   const rankedTeams = useMemo(() => {
@@ -917,6 +940,8 @@ export const AdminGameScreen: React.FC<Props> = () => {
     const teamChapter = currentModalTeam?.chapterId;
 
     const filtered = allUsers.filter((u) => {
+      // Inactive (deactivated in admin) users can't join a team
+      if (u.isActive === false) return false;
       // Must belong to the team's chapter (if team has chapterId)
       if (teamChapter && u.chapterId !== teamChapter) return false;
       if (enrolledUids.has(u.uid)) return false;
@@ -986,12 +1011,14 @@ export const AdminGameScreen: React.FC<Props> = () => {
     const teamToDelete = deleteTeamModal;
     setDeletingTeam(true);
     try {
-      const res = await deleteAndRedistributeTeam(teamToDelete.id);
+      const res = await deleteAndRedistributeTeam(teamToDelete.id, deleteTeamRedistribute);
       setDeleteTeamModal(null);
       await triggerBackgroundSync();
       Alert.alert(
-        'Team Deleted & Members Distributed! 🔄',
-        `Team "${teamToDelete.name}" was deleted. ${res.distributedMembers.length} member(s) and ${res.pointsPerTeam} points per team were distributed across surviving teams.`,
+        deleteTeamRedistribute ? 'Team Deleted & Members Distributed! 🔄' : 'Team Deleted',
+        deleteTeamRedistribute
+          ? `Team "${teamToDelete.name}" was deleted. ${res.distributedMembers.length} member(s) and ${res.pointsPerTeam} points per team were distributed across surviving teams.`
+          : `Team "${teamToDelete.name}" was deleted. Its members are now unassigned and can be added to other teams.`,
       );
     } catch (err: any) {
       console.error('Failed to delete team:', err);
@@ -1589,12 +1616,30 @@ export const AdminGameScreen: React.FC<Props> = () => {
           />
           <AdminKPICard
             title="Total Teams"
-            value={teams.length}
+            value={teams.length - leftoverTeams.length}
             icon="people-outline"
             iconColor="#7C3AED"
             iconBg="#F3E8FF"
           />
         </View>
+
+        {leftoverTeams.length > 0 && (
+          <View style={styles.leftoverBanner}>
+            <Text style={styles.leftoverText}>
+              {leftoverTeams.length} team(s) belong to tournaments that were deleted ({leftoverTeams.map((t) => t.name).join(', ')}).
+              They are not counted above. Remove them to keep scores and eliminations clean.
+            </Text>
+            <TouchableOpacity
+              style={styles.secondaryBtn}
+              onPress={handleRemoveLeftoverTeams}
+              disabled={removingLeftoverTeams}
+              accessibilityRole="button"
+              accessibilityLabel="Remove teams left over from deleted tournaments"
+            >
+              <Text style={styles.secondaryBtnText}>{removingLeftoverTeams ? 'Removing...' : 'Remove leftover teams'}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Tournaments Search & Filter Bar */}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md, flexWrap: 'wrap', gap: spacing.sm }}>
@@ -2088,7 +2133,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
                     </TouchableOpacity>
                     {(canAdminDelete(adminUser, isGlobalAdmin) || isAdmin) && (
                       <TouchableOpacity
-                        onPress={() => setDeleteTeamModal(item)}
+                        onPress={() => (setDeleteTeamRedistribute(true), setDeleteTeamModal(item))}
                         style={{ padding: 4 }}
                         activeOpacity={0.7}
                       >
@@ -2101,6 +2146,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
             ]}
             data={rankedTeams}
             keyExtractor={(item) => item.id}
+            paginate={false}
             loading={teamsLoading}
             emptyMessage="No teams found. Click '+ Create Team' above."
           />
@@ -3065,13 +3111,41 @@ export const AdminGameScreen: React.FC<Props> = () => {
       {/* MODAL 8: Delete Team Confirmation */}
       <AdminModal
         visible={!!deleteTeamModal}
-        title="Delete Team & Redistribute Members"
-        message={`Are you sure you want to delete team "${deleteTeamModal?.name}"? Its members and points will be redistributed across surviving teams, same as team elimination.`}
-        confirmLabel={deletingTeam ? 'Deleting & Redistributing...' : 'Delete & Redistribute'}
+        title="Delete Team"
+        message={`How should team "${deleteTeamModal?.name}" be deleted?`}
+        confirmLabel={
+          deletingTeam
+            ? 'Deleting...'
+            : deleteTeamRedistribute ? 'Delete & Redistribute' : 'Delete Only'
+        }
         confirmColor={colors.error}
         onConfirm={confirmDeleteTeam}
         onCancel={() => setDeleteTeamModal(null)}
-      />
+      >
+        <View style={{ gap: spacing.sm }}>
+          {[
+            { value: true, title: 'Delete & redistribute members', hint: 'Members and points are spread across the remaining teams, like an elimination.' },
+            { value: false, title: 'Delete only', hint: 'Members become unassigned (add them to teams later). The team\'s points are dropped.' },
+          ].map((opt) => {
+            const selected = deleteTeamRedistribute === opt.value;
+            return (
+              <TouchableOpacity
+                key={opt.title}
+                onPress={() => setDeleteTeamRedistribute(opt.value)}
+                accessibilityRole="radio"
+                accessibilityState={{ selected }}
+                style={[styles.deleteOption, selected && styles.deleteOptionSelected]}
+              >
+                <Ionicons name={selected ? 'radio-button-on' : 'radio-button-off'} size={18} color={selected ? colors.error : colors.textSecondary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.deleteOptionTitle}>{opt.title}</Text>
+                  <Text style={styles.deleteOptionHint}>{opt.hint}</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </AdminModal>
 
       {/* MODAL 9: Remove Member Confirmation */}
       <AdminModal
@@ -3426,6 +3500,19 @@ export const AdminGameScreen: React.FC<Props> = () => {
 export default AdminGameScreen;
 
 const styles = StyleSheet.create({
+  leftoverBanner: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm,
+    backgroundColor: '#FFFBEB', borderColor: '#FDE68A', borderWidth: 1, borderRadius: borderRadius.md,
+    padding: spacing.sm, marginBottom: spacing.md,
+  },
+  leftoverText: { flex: 1, minWidth: 220, fontSize: 13, color: '#92400E' },
+  deleteOption: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.sm,
+    borderWidth: 1, borderColor: colors.border, borderRadius: borderRadius.md,
+  },
+  deleteOptionSelected: { borderColor: colors.error, backgroundColor: '#FEF2F2' },
+  deleteOptionTitle: { fontSize: 14, fontWeight: '600', color: colors.text },
+  deleteOptionHint: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
   backToTournamentsBtn: {
     flexDirection: 'row',
     alignItems: 'center',

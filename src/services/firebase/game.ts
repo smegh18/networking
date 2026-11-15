@@ -265,7 +265,7 @@ const recalculateScoresCallable = httpsCallable<void, { eliminated: string[]; ch
   'recalculateScores',
 );
 const deleteTeamCallable = httpsCallable<
-  { teamId: string },
+  { teamId: string; redistribute?: boolean },
   {
     deletedTeam: { id: string; name: string };
     survivingTeams: Array<{ id: string; name: string }>;
@@ -274,10 +274,33 @@ const deleteTeamCallable = httpsCallable<
   }
 >(functions, 'deleteTeamAndRedistribute');
 
-/** Admin only: deletes a team and redistributes its members and points on the server. */
-export async function deleteAndRedistributeTeam(teamId: string) {
-  const { data } = await deleteTeamCallable({ teamId });
+/**
+ * Admin only: deletes a team on the server. redistribute=true spreads its members and points across the
+ * tournament's active teams; false leaves its members unassigned and drops its points.
+ */
+export async function deleteAndRedistributeTeam(teamId: string, redistribute = true) {
+  const { data } = await deleteTeamCallable({ teamId, redistribute });
   return data;
+}
+
+/**
+ * Admin only: removes teams outright (e.g. when their tournament is deleted). Members whose current
+ * team is one of these become unassigned; no points are redistributed.
+ */
+export async function removeTeamsAndUnassignMembers(teamsToRemove: GameTeam[]): Promise<void> {
+  if (!rtdb || teamsToRemove.length === 0) return;
+  const ids = new Set(teamsToRemove.map((t) => t.id));
+  const usersSnap = await get(ref(rtdb, 'users'));
+  const users = (usersSnap.val() || {}) as Record<string, { gameTeamId?: string }>;
+  const updates: Record<string, null> = {};
+  teamsToRemove.forEach((t) => { updates[`gameTeams/${t.id}`] = null; });
+  Object.entries(users).forEach(([uid, u]) => {
+    if (u?.gameTeamId && ids.has(u.gameTeamId)) {
+      updates[`users/${uid}/gameTeamId`] = null;
+      updates[`users/${uid}/gameJoinedAt`] = null;
+    }
+  });
+  await update(ref(rtdb), updates);
 }
 
 /** Admin only: asks the server to run a due elimination and rewrite scores now. */

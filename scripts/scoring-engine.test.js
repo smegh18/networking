@@ -37,3 +37,10 @@ const t2 = result.teams.find((t) => t.teamId === 't2');
 assert.strictEqual(t2.totalPoints, m.u3.totalPoints + 500, 'elimination bonus is kept');
 assert.strictEqual(result.updates['gameTeams/t2/points'], t2.totalPoints);
 console.log('scoring engine: 7 checks pass');
+
+const { isTeamInTournament } = require('../functions/engine/scoringEngine');
+assert.strictEqual(isTeamInTournament({ tournamentId: 'cup2' }, 'cup2'), true);
+assert.strictEqual(isTeamInTournament({ tournamentId: 'cup2' }, 'bbcn_cup_2026'), false);
+assert.strictEqual(isTeamInTournament({}, 'bbcn_cup_2026'), true, 'legacy team without tournamentId');
+assert.strictEqual(isTeamInTournament({}, 'cup2'), false);
+console.log('team-in-tournament: 4 checks pass');
