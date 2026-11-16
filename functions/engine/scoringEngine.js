@@ -500,18 +500,18 @@ function computeTournamentScores(raw, now = Date.now()) {
         const isCrossTeam = !isIntercity &&
             !isCrossChapter &&
             !!(req && rec && req.teamId && rec.teamId && req.teamId !== rec.teamId);
-        let meetingLabel = 'Standard 1-on-1';
+        let meetingLabel = 'Standard B-2-B';
         let basePts = exports.B2B_STANDARD_POINTS;
         if (isIntercity) {
-            meetingLabel = 'Intercity 1-on-1';
+            meetingLabel = 'Intercity B-2-B';
             basePts = exports.B2B_INTERCITIES_POINTS;
         }
         else if (isCrossChapter) {
-            meetingLabel = 'Cross Chapter 1-on-1';
+            meetingLabel = 'Cross Chapter B-2-B';
             basePts = exports.B2B_CROSS_CHAPTER_POINTS;
         }
         else if (isCrossTeam) {
-            meetingLabel = 'Cross Team 1-on-1';
+            meetingLabel = 'Cross Team B-2-B';
             basePts = exports.B2B_CROSS_TEAM_POINTS;
         }
         if (req && req.teamId && actTime >= req.joinedAtTimestamp) {
