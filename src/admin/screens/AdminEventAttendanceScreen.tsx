@@ -1,3 +1,4 @@
+import { AdminDatePickerField } from '../components/ui/AdminDatePickerField';
 import React, { useMemo, useState, useEffect } from 'react';
 import { Alert, Platform, StyleSheet, Text, TouchableOpacity, View, Image, TextInput, Modal, TouchableWithoutFeedback } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -81,61 +82,6 @@ function computeStatusFromRecordedAt(event: Event, recordedAtIso: string): Event
   if (!startMs || Number.isNaN(recordedMs)) return 'present';
   const diff = recordedMs - startMs;
   return diff > LATE_THRESHOLD_MINUTES * 60 * 1000 ? 'late' : 'present';
-}
-
-function DatePickerField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [show, setShow] = useState(false);
-  const initialDate = value ? new Date(value + 'T00:00:00') : new Date();
-
-  if (isWeb) {
-    return (
-      <View style={styles.pickerContainer}>
-        <Ionicons name="calendar-outline" size={18} color={value ? colors.primary : colors.textTertiary} style={styles.pickerIcon} />
-        <input
-          type="date"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          style={{
-            flex: 1,
-            border: 'none',
-            outline: 'none',
-            backgroundColor: 'transparent',
-            fontSize: 16,
-            color: value ? '#0F172A' : '#9CA3AF',
-            fontFamily: 'inherit',
-            padding: '12px 16px 12px 0',
-            cursor: 'pointer',
-          }}
-        />
-      </View>
-    );
-  }
-
-  const handleChange = (event: DateTimePickerEvent, date?: Date) => {
-    if (event.type === 'dismissed' || !date) {
-      setShow(false);
-      return;
-    }
-    setShow(Platform.OS === 'ios');
-    onChange(date.toISOString().split('T')[0]);
-  };
-
-  return (
-    <View>
-      <TouchableOpacity onPress={() => setShow(true)} activeOpacity={0.8} style={styles.pickerContainer}>
-        <Ionicons name="calendar-outline" size={18} color={value ? colors.primary : colors.textTertiary} style={styles.pickerIcon} />
-        <Text style={{ flex: 1, color: value ? colors.text : colors.textTertiary }}>{value || 'YYYY-MM-DD'}</Text>
-      </TouchableOpacity>
-      {show ? (
-        <DateTimePicker
-          value={initialDate}
-          mode="date"
-          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-          onChange={handleChange}
-        />
-      ) : null}
-    </View>
-  );
 }
 
 function TimePickerField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
@@ -813,7 +759,7 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
               }}
             />
             <Text style={styles.editLabel}>Recorded date</Text>
-            <DatePickerField
+            <AdminDatePickerField
               value={editDate}
               onChange={(value) => {
                 setEditDate(value);

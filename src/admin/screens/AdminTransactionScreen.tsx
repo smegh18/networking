@@ -24,6 +24,8 @@ import { useAdminAuth } from '../hooks/useAdminAuth';
 import { canAdminDelete } from '../utils/adminRBAC';
 import { downloadExcelSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
 import AdminDropdownField from '../components/ui/AdminDropdownField';
+import { AdminTimeFilterBar } from '../components/ui/AdminTimeFilterBar';
+import { getTimeFilterRange, isWithinTimeRange, type TimeFilterOption } from '../utils/timeFilter';
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminTransactions'>;
 
@@ -43,6 +45,15 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
   const [selectedState, setSelectedState] = useState('');
   const [selectedCity, setSelectedCity] = useState('');
   const [selectedChapter, setSelectedChapter] = useState('');
+
+  // Same time filter as the Chapters screen; applies to the table, totals and tab counts.
+  const [timeFilter, setTimeFilter] = useState<TimeFilterOption>('all');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+  const periodTransactions = useMemo(() => {
+    const range = getTimeFilterRange(timeFilter, customStartDate, customEndDate);
+    return transactions.filter((t) => isWithinTimeRange(t.date || t.createdAt, range));
+  }, [transactions, timeFilter, customStartDate, customEndDate]);
 
   const availableStates = useMemo(() => {
     const states = new Set<string>();
@@ -78,7 +89,7 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
   }, [chapters]);
 
   const filteredTransactions = useMemo(() => {
-    let result = [...transactions].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    let result = [...periodTransactions].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
     if (activeTab === 'pending') {
       result = result.filter((t) => t.status === 'pending');
@@ -133,7 +144,7 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
     }
 
     return result;
-  }, [transactions, activeTab, search, selectedState, selectedCity, selectedChapter, chapters, users, adminUser, isGlobalAdmin]);
+  }, [periodTransactions, activeTab, search, selectedState, selectedCity, selectedChapter, chapters, users, adminUser, isGlobalAdmin]);
 
   const stats = useMemo(() => {
     let totalBusiness = 0;
@@ -166,7 +177,7 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
       });
     }
     
-    transactions.forEach(t => {
+    periodTransactions.forEach(t => {
       if (t.status === 'approved') {
         const amt = Number(t.amount) || 0;
         if (!isFiltered) {
@@ -190,23 +201,23 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
       businessGiven,
       businessReceived,
     };
-  }, [transactions, selectedState, selectedCity, selectedChapter, chapters, users, adminUser, isGlobalAdmin]);
+  }, [periodTransactions, selectedState, selectedCity, selectedChapter, chapters, users, adminUser, isGlobalAdmin]);
 
   const tabs = useMemo(
     () => [
-      { key: 'all', label: 'All', count: transactions.length },
+      { key: 'all', label: 'All', count: periodTransactions.length },
       {
         key: 'pending',
         label: 'Pending',
-        count: transactions.filter((t) => t.status === 'pending').length,
+        count: periodTransactions.filter((t) => t.status === 'pending').length,
       },
       {
         key: 'approved',
         label: 'Approved',
-        count: transactions.filter((t) => t.status === 'approved').length,
+        count: periodTransactions.filter((t) => t.status === 'approved').length,
       },
     ],
-    [transactions]
+    [periodTransactions]
   );
 
   const formatAmount = (amount: number) => {
@@ -387,6 +398,14 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
 
   return (
     <AdminLayout title="Business Transactions" activeScreen="AdminTransactions">
+      <AdminTimeFilterBar
+        value={timeFilter}
+        onChange={setTimeFilter}
+        customStart={customStartDate}
+        customEnd={customEndDate}
+        onCustomStartChange={setCustomStartDate}
+        onCustomEndChange={setCustomEndDate}
+      />
       <View style={styles.kpiRow}>
         <AdminKPICard
           title="Total Business"

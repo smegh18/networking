@@ -1,3 +1,5 @@
+import { AdminTimeFilterBar } from '../components/ui/AdminTimeFilterBar';
+import { getTimeFilterRange, isWithinTimeRange, type TimeFilterOption } from '../utils/timeFilter';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -31,7 +33,6 @@ import type { Chapter, Business, Meeting, Referral, VisitorInvite, User } from '
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminChapters'>;
 
-type TimeFilterOption = 'all' | 'this_month' | 'last_month' | 'this_quarter' | 'this_year' | 'custom';
 
 interface ChapterAggregatedRow extends Chapter {
   b2bCount: number;
@@ -90,50 +91,14 @@ const AdminChaptersScreen: React.FC<Props> = () => {
     }
   };
 
-  // Determine active date range based on filter
-  const dateRange = useMemo(() => {
-    const now = new Date();
-    if (timeFilter === 'this_month') {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-      const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59).toISOString();
-      return { start, end };
-    }
-    if (timeFilter === 'last_month') {
-      const start = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString();
-      const end = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59).toISOString();
-      return { start, end };
-    }
-    if (timeFilter === 'this_quarter') {
-      const currentQuarter = Math.floor(now.getMonth() / 3);
-      const start = new Date(now.getFullYear(), currentQuarter * 3, 1).toISOString();
-      const end = new Date(now.getFullYear(), (currentQuarter + 1) * 3, 0, 23, 59, 59).toISOString();
-      return { start, end };
-    }
-    if (timeFilter === 'this_year') {
-      const start = new Date(now.getFullYear(), 0, 1).toISOString();
-      const end = new Date(now.getFullYear(), 11, 31, 23, 59, 59).toISOString();
-      return { start, end };
-    }
-    if (timeFilter === 'custom') {
-      return {
-        start: customStartDate ? new Date(customStartDate).toISOString() : '',
-        end: customEndDate ? new Date(customEndDate + 'T23:59:59').toISOString() : '',
-      };
-    }
-    return { start: '', end: '' };
-  }, [timeFilter, customStartDate, customEndDate]);
+  // Active date range (shared with Business Transactions); never throws on partial custom dates
+  const dateRange = useMemo(
+    () => getTimeFilterRange(timeFilter, customStartDate, customEndDate),
+    [timeFilter, customStartDate, customEndDate],
+  );
 
-  const isWithinFilter = (dateStr?: string): boolean => {
-    if (!dateStr || !dateRange.start) return true;
-    try {
-      const d = new Date(dateStr).toISOString();
-      if (dateRange.start && d < dateRange.start) return false;
-      if (dateRange.end && d > dateRange.end) return false;
-      return true;
-    } catch {
-      return true;
-    }
-  };
+  const isWithinFilter = (dateStr?: string): boolean => isWithinTimeRange(dateStr, dateRange);
+
 
   // Build aggregated chapter rows with B2B, Referrals, Business, Visitors
   const aggregatedChapters = useMemo<ChapterAggregatedRow[]>(() => {
@@ -382,15 +347,6 @@ const AdminChaptersScreen: React.FC<Props> = () => {
     },
   ];
 
-  const timeFilterLabels: Record<TimeFilterOption, string> = {
-    all: 'All Time',
-    this_month: 'This Month',
-    last_month: 'Last Month',
-    this_quarter: 'This Quarter',
-    this_year: 'This Year',
-    custom: 'Custom Range',
-  };
-
   return (
     <AdminLayout title="Chapters" activeScreen="AdminChapters">
       {/* Top Header Row with Actions */}
@@ -428,49 +384,14 @@ const AdminChaptersScreen: React.FC<Props> = () => {
       </View>
 
       {/* Time and Date Filter Bar (Requirement 38) */}
-      <View style={styles.filterBar}>
-        <View style={styles.filterGroup}>
-          <Ionicons name="time-outline" size={16} color={colors.textSecondary} />
-          <Text style={styles.filterLabel}>Time Filter:</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPills}>
-            {(['all', 'this_month', 'last_month', 'this_quarter', 'this_year', 'custom'] as TimeFilterOption[]).map(
-              (key) => (
-                <TouchableOpacity
-                  key={key}
-                  style={[styles.pill, timeFilter === key && styles.pillActive]}
-                  onPress={() => setTimeFilter(key)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.pillText, timeFilter === key && styles.pillTextActive]}>
-                    {timeFilterLabels[key]}
-                  </Text>
-                </TouchableOpacity>
-              )
-            )}
-          </ScrollView>
-        </View>
-
-        {timeFilter === 'custom' && (
-          <View style={styles.customDateRow}>
-            <View style={styles.customDateItem}>
-              <AdminFormField
-                label="From Date"
-                value={customStartDate}
-                onChangeText={setCustomStartDate}
-                placeholder="YYYY-MM-DD"
-              />
-            </View>
-            <View style={styles.customDateItem}>
-              <AdminFormField
-                label="To Date"
-                value={customEndDate}
-                onChangeText={setCustomEndDate}
-                placeholder="YYYY-MM-DD"
-              />
-            </View>
-          </View>
-        )}
-      </View>
+      <AdminTimeFilterBar
+        value={timeFilter}
+        onChange={setTimeFilter}
+        customStart={customStartDate}
+        customEnd={customEndDate}
+        onCustomStartChange={setCustomStartDate}
+        onCustomEndChange={setCustomEndDate}
+      />
 
       {/* Data Table */}
       <AdminDataTable
@@ -619,64 +540,6 @@ const styles = StyleSheet.create({
     ...typography.captionMedium,
     color: '#FFFFFF',
     fontWeight: '700',
-  },
-  filterBar: {
-    backgroundColor: colors.surface,
-    padding: spacing.md,
-    borderRadius: borderRadius.md,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-  },
-  filterGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  filterLabel: {
-    ...typography.bodySmall,
-    fontWeight: '600',
-    color: colors.text,
-  },
-  filterPills: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  pill: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
-    borderRadius: borderRadius.full,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  pillActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  pillText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-  },
-  pillTextActive: {
-    color: colors.textInverse,
-    fontWeight: '700',
-  },
-  customDateRow: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginTop: spacing.sm,
-    paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderLight,
-  },
-  customDateItem: {
-    flex: 1,
-  },
-  dateInputLabel: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    marginBottom: 2,
   },
   actionRow: {
     flexDirection: 'row',
