@@ -21,6 +21,8 @@ let appStateSub: { remove: () => void } | null = null;
 let fallbackUnsub: (() => void) | null = null;
 let inFlight: Promise<void> | null = null;
 let warned = false;
+let errorWarned = false;
+let usingFallback = false;
 
 function emit(users: User[]) {
   current = users;
@@ -40,7 +42,8 @@ async function readCache(): Promise<CachedDirectory | null> {
 }
 
 function startFallback() {
-  if (fallbackUnsub) return;
+  if (fallbackUnsub || subscribers.size === 0) return;
+  usingFallback = true;
   if (!warned) {
     warned = true;
     console.warn('directory unavailable, falling back to users');
@@ -61,18 +64,23 @@ async function check(): Promise<void> {
     if (!needsDirectoryFetch(cachedVersion, serverVersion)) return;
     const data = await fetchRecord<DirectoryMap>(DIRECTORY_PATH);
     if (!data || Object.keys(data).length === 0) {
-      if (current === null) startFallback();
+      if (current === null || usingFallback) startFallback();
       return;
     }
     fallbackUnsub?.();
     fallbackUnsub = null;
+    usingFallback = false;
     emit(mapSnapshotToArray<User>(data, 'uid'));
     if (typeof serverVersion === 'number') {
       cachedVersion = serverVersion;
       AsyncStorage.setItem(CACHE_KEY, JSON.stringify({ version: serverVersion, data })).catch(() => {});
     }
-  } catch {
-    if (current === null) startFallback();
+  } catch (error) {
+    if (!errorWarned) {
+      errorWarned = true;
+      console.warn('directory check failed', error);
+    }
+    if (current === null || usingFallback) startFallback();
   }
 }
 
