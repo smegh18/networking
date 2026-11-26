@@ -50,3 +50,8 @@ export function pickBusinessTotals(
     cityBusiness: (city && totals?.byCity?.[cityKey(city)]) || 0,
   };
 }
+
+// True when the device cache cannot be trusted: nothing cached, server version unknown, or they differ.
+export function needsDirectoryFetch(cachedVersion: number | null, serverVersion: number | null): boolean {
+  return cachedVersion === null || serverVersion === null || cachedVersion !== serverVersion;
+}

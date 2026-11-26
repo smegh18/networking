@@ -17,6 +17,10 @@ assert.strictEqual(m.cityKey('St. Louis/X'), require('../functions/lib/derived')
 assert.deepStrictEqual(m.pickBusinessTotals(null, 'c1', 'Pune'), { bbcTotal: 0, chapterBusiness: 0, cityBusiness: 0 });
 assert.deepStrictEqual(m.pickBusinessTotals({ bbcTotal: 9, byChapter: { c1: 4 } }, 'c1', 'Pune'), { bbcTotal: 9, chapterBusiness: 4, cityBusiness: 0 });
 assert.deepStrictEqual(m.pickBusinessTotals({ bbcTotal: 9, byCity: { [m.cityKey('Pune')]: 7 } }, undefined, 'Pune'), { bbcTotal: 9, chapterBusiness: 0, cityBusiness: 7 });
+assert.strictEqual(m.needsDirectoryFetch(null, 5), true);
+assert.strictEqual(m.needsDirectoryFetch(5, 5), false);
+assert.strictEqual(m.needsDirectoryFetch(5, 6), true);
+assert.strictEqual(m.needsDirectoryFetch(5, null), true);
 console.log('member-data: helper checks pass');
 
 if (process.argv[2]) {
