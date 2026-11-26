@@ -208,6 +208,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
 
   // selectedMember always holds the FULL profile (phone is needed). Stale loads are discarded.
   const pickSeq = useRef(0);
+  const [pickPending, setPickPending] = useState(false);
   const loadFullMember = async (card: User): Promise<User> => {
     try {
       const full = await getUser(card.uid);
@@ -217,15 +218,17 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
     }
   };
 
-  const preselectDone = useRef(false);
+  const preselectDone = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!preselectedUserId || preselectDone.current) return;
+    if (!preselectedUserId || preselectDone.current === preselectedUserId) return;
     const found = members.find((m) => m.uid === preselectedUserId);
     if (!found) return;
-    preselectDone.current = true;
+    preselectDone.current = preselectedUserId;
     const seq = ++pickSeq.current;
+    setPickPending(true);
     loadFullMember(found).then((full) => {
       if (seq !== pickSeq.current) return;
+      setPickPending(false);
       setSelectedMember(full);
       setMemberSearch(normalizeText(full.name));
     });
@@ -261,10 +264,12 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const handleSelectMember = async (member: User) => {
     const seq = ++pickSeq.current;
+    setPickPending(true);
     setMemberSearch(normalizeText(member.name));
     setDropdownOpen(false);
     const full = await loadFullMember(member);
     if (seq !== pickSeq.current) return;
+    setPickPending(false);
     setSelectedMember(full);
     if (full.phone) setContactNumber(full.phone);
     if (errors.member) setErrors((prev) => ({ ...prev, member: undefined }));
@@ -273,6 +278,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const handleClearMember = () => {
     pickSeq.current++;
+    setPickPending(false);
     setSelectedMember(null);
     setMemberSearch('');
     setDropdownOpen(true);
@@ -298,6 +304,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
   };
 
   const handleSubmit = async () => {
+    if (pickPending) return; // member profile still loading
     if (!validate()) return;
 
     setIsSubmitting(true);
@@ -437,6 +444,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
                 setMemberSearch(text);
                 if (!selectedMember) {
                   pickSeq.current++; // typing again cancels a pending pick
+                  setPickPending(false);
                   setDropdownOpen(true);
                 }
               }}
@@ -560,7 +568,7 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
           <Button
             title={isGiveReferralMode ? t('referrals.giveReferral', 'Give Referral') : t('meetings.sendInvite')}
             onPress={handleSubmit}
-            loading={isSubmitting}
+            loading={isSubmitting || pickPending}
             fullWidth
             icon={isGiveReferralMode ? 'hand-right-outline' : 'send-outline'}
             style={styles.submitButton}
