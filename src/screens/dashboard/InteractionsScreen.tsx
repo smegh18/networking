@@ -9,7 +9,6 @@ import { Card } from '../../components/ui/Card';
 import { Avatar } from '../../components/ui/Avatar';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
-import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useMyRecords } from '../../hooks/useMemberData';
 import { colors, typography, spacing, borderRadius, layout, breakpoints, shadows } from '../../theme';
 import type { DashboardStackParamList, Meeting, Chapter } from '../../types';

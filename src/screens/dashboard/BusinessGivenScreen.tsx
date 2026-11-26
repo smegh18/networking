@@ -116,6 +116,8 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
     // WhatsApp share modal state (Requirement 23)
     const [whatsAppItem, setWhatsAppItem] = useState<Business | null>(null);
     const [selectedTemplateId, setSelectedTemplateId] = useState<string>('tyfcb');
+    // Other party's number, loaded when the modal opens and keyed to the item it was loaded for.
+    const [whatsAppPhone, setWhatsAppPhone] = useState<{ itemId: string; phone: string } | null>(null);
 
     // Show business entries involving the current user, filtered by tab
     const userBusiness = useMemo(() => {
@@ -313,19 +315,24 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
         // Default to TYFCB for received, given_slip for given
         setSelectedTemplateId(activeTab === 'received' ? 'tyfcb' : 'given_slip');
         setWhatsAppItem(item);
+        setWhatsAppPhone(null);
+        // Target contact: if activeTab is received, contact giver; if given, contact receiver
+        const targetUid = activeTab === 'received' ? item.givenById : item.givenToId;
+        if (!targetUid) return;
+        getUser(targetUid)
+            .then((u) => setWhatsAppPhone({ itemId: item.id, phone: u?.socialLinks?.whatsapp || u?.phone || '' }))
+            .catch(() => {});
     };
 
-    const handleSendWhatsAppMessage = async (item: Business, templateId: string) => {
+    const handleSendWhatsAppMessage = (item: Business, templateId: string) => {
         const tmpl = BUSINESS_TEMPLATES.find((t) => t.id === templateId) || BUSINESS_TEMPLATES[0];
         const message = tmpl.getMessage(item, currentUser?.name || 'BBCN Member');
 
-        // Target contact phone: if activeTab is received, contact giver; if given, contact receiver
-        const targetUid = activeTab === 'received' ? item.givenById : item.givenToId;
-        const targetUser = targetUid ? await getUser(targetUid).catch(() => null) : null;
-        const targetPhone = targetUser?.socialLinks?.whatsapp || targetUser?.phone || '';
+        // Not loaded (yet) or failed: empty phone, as when the member was not found.
+        const targetPhone = whatsAppPhone?.itemId === item.id ? whatsAppPhone.phone : '';
 
         setWhatsAppItem(null);
-        await openWhatsAppShare(targetPhone, message);
+        openWhatsAppShare(targetPhone, message);
     };
 
     const renderBusinessItem = ({ item }: { item: Business }) => {
