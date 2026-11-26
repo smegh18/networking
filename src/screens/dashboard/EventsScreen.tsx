@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, Modal, TextInput, ScrollView, Alert, ActivityIndicator } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
@@ -12,7 +12,6 @@ import { useAuthStore } from '../../stores/authStore';
 import { colors, typography, spacing, borderRadius, layout, shadows } from '../../theme';
 import { isEventVisibleToChapter } from '../../utils/eventAudience';
 import { updateRecord, createRecord } from '../../services/firebase/realtimeDb';
-import { checkAndDispatchEventReminders } from '../../utils/eventReminders';
 import type { DashboardStackParamList, Event } from '../../types';
 
 type Props = StackScreenProps<DashboardStackParamList, 'Events'>;
@@ -32,11 +31,6 @@ const EventsScreen: React.FC<Props> = ({ navigation }) => {
   const [eventTime, setEventTime] = useState('');
   const [eventLocation, setEventLocation] = useState('');
   const [eventDescription, setEventDescription] = useState('');
-
-  // Auto-check and dispatch reminders when events screen is loaded (Item 28)
-  useEffect(() => {
-    checkAndDispatchEventReminders().catch(() => {});
-  }, []);
 
   const sortedEvents = useMemo(
     () => events

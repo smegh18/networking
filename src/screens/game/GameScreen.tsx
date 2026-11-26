@@ -18,6 +18,7 @@ import { Header } from '../../components/layout/Header';
 import { Card } from '../../components/ui/Card';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useMyRecords, useDirectory } from '../../hooks/useMemberData';
 import { colors, typography, spacing, borderRadius, shadows } from '../../theme';
 import {
   getActiveGameTournament,
@@ -25,10 +26,7 @@ import {
   JAY_THAKAR_NAME,
 } from '../../services/firebase/game';
 import { setRecord, updateRecord } from '../../services/firebase/realtimeDb';
-import {
-  recalculateTournamentScores,
-  ROLE_MULTIPLIERS,
-} from '../../services/firebase/tournamentScoring';
+import { ROLE_MULTIPLIERS } from '../../services/firebase/tournamentScoring';
 import type {
   GameTournament,
   GameTeam,
@@ -36,7 +34,6 @@ import type {
   GameTwistEntry,
   GameMiscPointsEvent,
   Ad,
-  User,
 } from '../../types';
 
 const BBL_POINT_STRUCTURE_IMAGES = [
@@ -67,10 +64,10 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
   // Realtime collections
   const { items: teams, loading: teamsLoading } = useRealtimeCollection<GameTeam>('gameTeams');
   const { items: twists, loading: twistsLoading } = useRealtimeCollection<GameTwist>('gameTwists');
-  const { items: twistEntries, loading: entriesLoading } = useRealtimeCollection<GameTwistEntry>('gameTwistEntries');
-  const { items: miscPoints } = useRealtimeCollection<GameMiscPointsEvent>('gameMiscPoints');
+  const { items: twistEntries } = useMyRecords<GameTwistEntry>('gameTwistEntries');
+  const { items: miscPoints } = useMyRecords<GameMiscPointsEvent>('gameMiscPoints');
   const { items: ads } = useRealtimeCollection<Ad>('ads');
-  const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
+  const { items: allUsers } = useDirectory();
 
   // Submit Twist Entry Modal (Items 41, 45)
   const [selectedTwist, setSelectedTwist] = useState<GameTwist | null>(null);
@@ -82,14 +79,6 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
 
   useEffect(() => {
     getActiveGameTournament().then(setTournament);
-    // Background recalculate on mount
-    recalculateTournamentScores().catch(() => {});
-
-    // Periodic background recalculation every 30 seconds
-    const scoreTimer = setInterval(() => {
-      recalculateTournamentScores().catch(() => {});
-    }, 30000);
-    return () => clearInterval(scoreTimer);
   }, []);
 
   // Elimination Countdown timer (Item 40)
