@@ -60,3 +60,6 @@ test_auth.js
 functions/change_pass.js
 functions/test_auth.js
 functions/update_admin_pass.js
+
+# database backups (member data, never commit)
+backups/

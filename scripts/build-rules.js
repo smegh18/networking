@@ -21,6 +21,7 @@ const adminOnly = { '.write': `${SIGNED_IN} && ${ADMIN}` };
 const PRIVILEGED_USER_FIELDS = ['role', 'leadershipRole', 'isActive', 'gameRole', 'gamePoints', 'gameTeamId', 'gameJoinedAt'];
 
 const users = {
+  '.indexOn': ['phone', 'email', 'sponsoredByUid'], // checkIdentifiers login lookup; my inductions
   $uid: {
     '.write': `${SIGNED_IN} && ${any(
       ADMIN,
@@ -65,6 +66,7 @@ const businessNode = {
 };
 
 const meetings = {
+  '.indexOn': ['requesterId', 'requesteeId'],
   $id: {
     '.write': `${SIGNED_IN} && ${any(
       ADMIN,
@@ -78,6 +80,8 @@ const meetings = {
 };
 
 const referrals = {
+  // askId: closing an ask queries its referrals; unindexed, that downloads the whole node
+  '.indexOn': ['askId', 'giverId', 'receiverId'],
   $id: {
     '.write': `${SIGNED_IN} && ${any(
       ADMIN,
@@ -92,6 +96,7 @@ const referrals = {
 };
 
 const visitorInvites = {
+  '.indexOn': ['inviterUid'],
   $id: {
     '.write': `${SIGNED_IN} && ${any(
       ADMIN,
@@ -104,6 +109,7 @@ const visitorInvites = {
 };
 
 const asks = {
+  '.indexOn': ['askerUid'],
   $id: {
     '.write': `${SIGNED_IN} && ${any(
       ADMIN,
@@ -163,7 +169,7 @@ const rules = {
     '.read': SIGNED_IN,
     authLinks: { '.write': false },
     users,
-    business: businessNode,
+    business: { '.indexOn': ['givenById', 'givenToId', 'referredById', 'referralId'], ...businessNode },
     businesses: businessNode,
     meetings,
     referrals,
@@ -171,9 +177,10 @@ const rules = {
     events,
     gameTeams: adminOnly,
     gameTournaments: adminOnly,
-    gameMiscPoints: adminOnly,
+    gameMiscPoints: { '.indexOn': ['memberUid'], ...adminOnly },
     gameTwists: adminOnly,
     gameTwistEntries: {
+      '.indexOn': ['memberUid'],
       $entryId: {
         '.write': `${SIGNED_IN} && ${any(ADMIN, all(
           'newData.exists()',
@@ -188,6 +195,11 @@ const rules = {
     notifications,
     asks,
     categoryRequests,
+    // Server-maintained read models (Cloud Functions write them with the Admin SDK): without these
+    // entries they would fall under $other and any member could overwrite them.
+    directory: { '.write': false },
+    stats: { '.write': false },
+    meta: { '.write': false },
     $other: { '.write': SIGNED_IN },
   },
 };

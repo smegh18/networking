@@ -31,3 +31,16 @@ const fixes = findReversedAskReferrals({
 }, asks);
 assert.deepStrictEqual(fixes, [{ id: 'old', update: { receiverId: 'asker', receiverName: 'Asha', contactName: 'Ravi Plumber' } }]);
 console.log('reversed ask referrals: 1 check pass (4 cases)');
+
+const { isAbandonedRegistration } = require('../functions/lib/duplicateStubs');
+const old = '2026-01-01T00:00:00.000Z';
+const cutoff = Date.parse('2026-06-01');
+assert.strictEqual(isAbandonedRegistration({ profileComplete: false, createdAt: old }, cutoff), true);
+assert.strictEqual(isAbandonedRegistration({ createdAt: old }, cutoff), false); // legacy member, no flag
+assert.strictEqual(isAbandonedRegistration({ profileComplete: true, createdAt: old }, cutoff), false);
+assert.strictEqual(isAbandonedRegistration({ profileComplete: false, createdAt: old, businessName: 'X' }, cutoff), false);
+assert.strictEqual(isAbandonedRegistration({ profileComplete: false, createdAt: old, role: 'admin' }, cutoff), false);
+assert.strictEqual(isAbandonedRegistration({ profileComplete: false, createdAt: '2026-06-02' }, cutoff), false); // too recent
+assert.strictEqual(isAbandonedRegistration({ profileComplete: false }, cutoff), false); // no date
+assert.strictEqual(isAbandonedRegistration(null, cutoff), false);
+console.log('abandoned registration: 8 checks pass');

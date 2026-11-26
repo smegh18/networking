@@ -53,3 +53,16 @@ function findReversedAskReferrals(referrals, asks) {
 }
 
 module.exports.findReversedAskReferrals = findReversedAskReferrals;
+
+/**
+ * Pure: should cleanupIncompleteRegistrations delete this profile? Only an explicit unfinished
+ * sign-up: old records without `profileComplete` are real members and must never match.
+ */
+function isAbandonedRegistration(user, cutoffMs) {
+  if (!user || user.profileComplete !== false || user.businessName) return false;
+  if (user.role === 'admin' || user.role === 'superadmin') return false;
+  const createdMs = new Date(user.createdAt).getTime();
+  return !isNaN(createdMs) && createdMs <= cutoffMs;
+}
+
+module.exports.isAbandonedRegistration = isAbandonedRegistration;

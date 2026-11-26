@@ -91,6 +91,66 @@ async function findRtdbUidByPhone(value, { loginOnly = false } = {}) {
   return '';
 }
 
+const { buildCard, buildDirectory, buildBusinessStats } = require('./lib/derived');
+
+// Fast path for the normal login case: indexed exact match on the stored primary phone/email
+// (10-digit phone, lower-case email). Callers fall back to the full scan for the wider matching.
+async function quickFindUid(field, value) {
+  if (!value) return '';
+  try {
+    const snap = await RTDB.ref('users').orderByChild(field).equalTo(value).limitToFirst(1).once('value');
+    return snap.exists() ? Object.keys(snap.val())[0] : '';
+  } catch (e) {
+    console.error('[quickFindUid] query failed, using full scan:', field, e);
+    return ''; // login must never break on the shortcut
+  }
+}
+
+/** Rewrites stats/business (dashboard totals). `users` defaults to the directory, which is smaller. */
+async function writeBusinessStats(users) {
+  // shortcut: full recompute per change, last writer wins on concurrent writes (the 12-hourly rebuild
+  // repairs it); switch to incremental counters if business writes become frequent.
+  const val = (path) => RTDB.ref(path).once('value').then((snap) => snap.val() || {});
+  const [u, business, chapters] = await Promise.all([users || val('directory'), val('business'), val('chapters')]);
+  await RTDB.ref('stats/business').set({
+    ...buildBusinessStats(u, business, chapters),
+    updatedAt: admin.database.ServerValue.TIMESTAMP,
+  });
+}
+
+/** Keeps directory/{uid} in step with users/{uid}; bumps the version apps use to refresh their cached copy. */
+async function syncDirectory(uid, before, after) {
+  const prev = before ? buildCard(before) : null;
+  const next = after ? buildCard(after) : null;
+  if (JSON.stringify(prev) === JSON.stringify(next)) return;
+  await RTDB.ref().update({
+    [`directory/${uid}`]: next,
+    'meta/versions/directory': admin.database.ServerValue.TIMESTAMP,
+  });
+  // Totals depend on who counts as a live member and on each member's city.
+  const statKey = (c) => c && JSON.stringify([c.isActive !== false && c.profileComplete !== false, (c.location && c.location.city) || '']);
+  if (statKey(prev) !== statKey(next)) await writeBusinessStats();
+}
+
+/** Full repair of the directory and totals from the users node (also the first-time backfill). */
+async function rebuildDerived(users) {
+  const next = buildDirectory(users);
+  const current = (await RTDB.ref('directory').once('value')).val() || {};
+  const updates = {};
+  for (const uid of new Set([...Object.keys(next), ...Object.keys(current)])) {
+    if (JSON.stringify(next[uid] || null) !== JSON.stringify(current[uid] ? buildCard(current[uid]) : null)) {
+      updates[`directory/${uid}`] = next[uid] || null;
+    }
+  }
+  const changed = Object.keys(updates).length;
+  if (changed) {
+    updates['meta/versions/directory'] = admin.database.ServerValue.TIMESTAMP;
+    await RTDB.ref().update(updates);
+  }
+  await writeBusinessStats(users);
+  return changed;
+}
+
 const MAX_OTP_ATTEMPTS = 5;
 
 /** Checks an email OTP; burns the code after MAX_OTP_ATTEMPTS wrong tries (6 digits is brute-forceable). */
@@ -238,8 +298,14 @@ exports.checkIdentifiers = functions.region('us-central1').https.onCall(async (d
     }
   }
 
-  const rtdbEmailUid = email ? await findRtdbUidByEmail(email) : '';
-  const rtdbPhoneUid = phoneTail ? await findRtdbUidByPhone(phoneTail) : '';
+  const quickEmailUid = await quickFindUid('email', email);
+  const quickPhoneUid = await quickFindUid('phone', phoneTail);
+  const rtdbEmailUid = quickEmailUid && quickEmailUid !== excludeUid
+    ? quickEmailUid
+    : (email ? await findRtdbUidByEmail(email) : '');
+  const rtdbPhoneUid = quickPhoneUid && quickPhoneUid !== excludeUid
+    ? quickPhoneUid
+    : (phoneTail ? await findRtdbUidByPhone(phoneTail) : '');
 
   const emailInUse = !!((emailAuthUid && emailAuthUid !== excludeUid) || (rtdbEmailUid && rtdbEmailUid !== excludeUid));
   const phoneInUse = !!((phoneAuthUid && phoneAuthUid !== excludeUid) || (rtdbPhoneUid && rtdbPhoneUid !== excludeUid));
@@ -284,7 +350,7 @@ exports.syncMyAccount = functions.region('us-central1').https.onCall(async (_dat
       name: authUser.displayName || '',
       profileComplete: false,
       chapterId: DEFAULT_CHAPTER_ID,
-      isActive: true,
+      isActive: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       _authSync: { source: 'syncMyAccount', at: admin.database.ServerValue.TIMESTAMP },
@@ -379,6 +445,12 @@ exports.onAuthUserDeleted = functions.region('us-central1').auth.user().onDelete
 exports.onRtdbUserWrite = functions.region('us-central1').database.ref('/users/{uid}').onWrite(async (change, context) => {
   const uid = String(context.params.uid);
 
+  try {
+    await syncDirectory(uid, change.before.val(), change.after.val());
+  } catch (e) {
+    console.error('[onRtdbUserWrite] directory sync failed:', uid, e);
+  }
+
   if (!change.after.exists()) {
     // A linked login keeps working: its profile lives under another key (authLinks), so removing
     // this record (e.g. a duplicate stub) must not delete the member's Auth account.
@@ -441,6 +513,12 @@ exports.onRtdbUserWrite = functions.region('us-central1').database.ref('/users/{
   const prevPhoneE164 = normalizePhoneE164(before.phone);
   const nextName = String(after.name || '').trim();
   const prevName = String(before.name || '').trim();
+
+  // Auth only mirrors email/phone/name. Skipping other writes (push token, points, _authSync) saves
+  // an Auth call per write and stops a failing update from re-triggering itself through _authSync.
+  if (change.before.exists() && nextEmail === prevEmail && nextPhoneE164 === prevPhoneE164 && nextName === prevName) {
+    return null;
+  }
 
   let userRecord = null;
   try {
@@ -592,7 +670,8 @@ exports.sendPushNotification = functions.region('us-central1').database.ref('/no
  * Returns a lightweight array of users whose birthday is today.
  * Offloads heavy user-collection filtering from the client app.
  */
-exports.getTodaysBirthdays = functions.region('us-central1').https.onCall(async () => {
+exports.getTodaysBirthdays = functions.region('us-central1').https.onCall(async (_data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError('unauthenticated', 'Sign in required.');
   const snap = await RTDB.ref('users').once('value');
   if (!snap.exists()) return [];
 
@@ -697,35 +776,20 @@ exports.setPresidentCredentials = functions.region('us-central1').https.onCall(a
 
 /**
  * Scheduled: cleanupIncompleteRegistrations
- * Runs every 12 hours. Removes users from RTDB and Auth who:
- * - Have profileComplete !== true
- * - Were created more than 1 hour ago
- * - Are not admin/superadmin
+ * Runs every 12 hours. Removes users from RTDB and Auth that isAbandonedRegistration matches:
+ * profileComplete === false, no business name, created over 24 hours ago, not admin/superadmin.
  */
 exports.cleanupIncompleteRegistrations = functions
   .region('us-central1')
   .pubsub.schedule('every 12 hours')
   .onRun(async () => {
-    const ONE_HOUR_MS = 60 * 60 * 1000;
-    const cutoff = Date.now() - ONE_HOUR_MS;
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
 
     const snap = await RTDB.ref('users').once('value');
     if (!snap.exists()) return null;
 
     const users = snap.val() || {};
-    const removals = [];
-
-    for (const [uid, user] of Object.entries(users)) {
-      // Only target incomplete registrations
-      if (user.profileComplete === true) continue;
-      // Never touch admins
-      if (user.role === 'admin' || user.role === 'superadmin') continue;
-
-      const createdMs = new Date(user.createdAt).getTime();
-      if (isNaN(createdMs) || createdMs > cutoff) continue;
-
-      removals.push(uid);
-    }
+    const removals = Object.keys(users).filter((uid) => isAbandonedRegistration(users[uid], cutoff));
 
     for (const uid of removals) {
       try {
@@ -747,6 +811,15 @@ exports.cleanupIncompleteRegistrations = functions
 
     if (removals.length > 0) {
       console.log(`[cleanup] Removed ${removals.length} incomplete registrations:`, removals);
+    }
+
+    // Same users read, so also repair any drift in the directory and totals.
+    try {
+      removals.forEach((uid) => { delete users[uid]; });
+      const changed = await rebuildDerived(users);
+      if (changed) console.log(`[cleanup] Repaired ${changed} directory entries.`);
+    } catch (e) {
+      console.error('[cleanup] rebuildDerived failed:', e);
     }
     return null;
   });
@@ -790,6 +863,12 @@ exports.deleteIncompleteRegistration = functions
 
     return { success: true };
   });
+
+/** Keeps the dashboard totals current whenever a business record is added, changed or removed. */
+exports.onBusinessWriteStats = functions.region('us-central1').database.ref('/business/{businessId}').onWrite(async () => {
+  await writeBusinessStats();
+  return null;
+});
 
 exports.onBusinessApproved = functions.database.ref('/business/{businessId}').onUpdate(async (change, context) => {
   const before = change.before.val();
@@ -1120,7 +1199,7 @@ exports.deleteTeamAndRedistribute = functions.region('us-central1').https.onCall
 });
 
 
-const { findDuplicateStubs, findReversedAskReferrals } = require('./lib/duplicateStubs');
+const { findDuplicateStubs, findReversedAskReferrals, isAbandonedRegistration } = require('./lib/duplicateStubs');
 
 /**
  * Admin: links members stuck on an empty duplicate profile to their real one.

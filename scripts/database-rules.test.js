@@ -179,5 +179,12 @@ const ok = async (name, p, expect) => {
   await ok('stranger deletes notification', req('DELETE', 'notifications/n1', undefined, 'other'), false);
   await ok('recipient deletes notification', req('DELETE', 'notifications/n1', undefined, 'recv'), true);
 
+  // server-maintained read models: members read them but cannot write them
+  await ok('member overwrites directory card', req('PUT', 'directory/giver', { name: 'x' }, 'giver'), false);
+  await ok('member overwrites totals', req('PUT', 'stats/business', { bbcTotal: 1 }, 'giver'), false);
+  await ok('member bumps directory version', req('PUT', 'meta/versions/directory', 1, 'giver'), false);
+  await ok('member reads directory', req('GET', 'directory', undefined, 'giver'), true);
+  await ok('member still writes an unlisted node', req('PUT', 'someOtherNode/x', 1, 'giver'), true);
+
   console.log('\nALL RULE CHECKS PASSED');
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });
