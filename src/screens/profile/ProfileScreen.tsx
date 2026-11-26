@@ -6,6 +6,7 @@ import { ScreenWrapper } from '../../components/layout/ScreenWrapper';
 import { MemberProfileContent } from '../../components/profile/MemberProfileContent';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useMyRecords } from '../../hooks/useMemberData';
 import { getChapterName } from '../../utils/chapter';
 import { colors, typography, spacing } from '../../theme';
 import type { Ask, ProfileStackParamList, Chapter, Event, Meeting, Referral, VisitorInvite, Business } from '../../types';
@@ -17,11 +18,11 @@ const ProfileScreen: React.FC<Props> = ({ navigation }) => {
   const user = useAuthStore((s) => s.user);
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
   const { items: events } = useRealtimeCollection<Event>('events');
-  const { items: meetings } = useRealtimeCollection<Meeting>('meetings');
-  const { items: referrals } = useRealtimeCollection<Referral>('referrals');
+  const { items: meetings } = useMyRecords<Meeting>('meetings');
+  const { items: referrals } = useMyRecords<Referral>('referrals');
   const { items: asks } = useRealtimeCollection<Ask>('asks');
-  const { items: visitorInvites } = useRealtimeCollection<VisitorInvite>('visitorInvites');
-  const { items: businessEntries } = useRealtimeCollection<Business>('business');
+  const { items: visitorInvites } = useMyRecords<VisitorInvite>('visitorInvites');
+  const { items: businessEntries } = useMyRecords<Business>('business');
   const chapterName = useMemo(
     () => (user ? getChapterName(user.chapterId, chapters) : undefined),
     [user?.chapterId, chapters],

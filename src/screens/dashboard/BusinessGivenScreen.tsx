@@ -19,11 +19,12 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
-import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useMyRecords } from '../../hooks/useMemberData';
 import { updateRecord, closeAskAndReferrals } from '../../services/firebase/realtimeDb';
+import { getUser } from '../../services/firebase/userProfile';
 import { colors, typography, spacing, borderRadius, layout, shadows } from '../../theme';
 import { shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
-import type { DashboardStackParamList, Business, User } from '../../types';
+import type { DashboardStackParamList, Business } from '../../types';
 
 type Props = StackScreenProps<DashboardStackParamList, 'BusinessGiven'>;
 type TabKey = 'given' | 'received' | 'pending';
@@ -104,8 +105,7 @@ function formatType(type: string): string {
 const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
     const { t } = useTranslation();
     const currentUser = useAuthStore((s) => s.user);
-    const { items: allBusiness, loading } = useRealtimeCollection<Business>('business');
-    const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
+    const { items: allBusiness, loading } = useMyRecords<Business>('business');
 
     const [searchQuery, setSearchQuery] = useState('');
     const [dateFrom, setDateFrom] = useState('');
@@ -161,7 +161,7 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
         }
 
         // Sort by date descending
-        return result.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        return [...result].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     }, [userBusiness, searchQuery, dateFrom, dateTo]);
 
     const renderHeader = () => (
@@ -318,7 +318,7 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
 
         // Target contact phone: if activeTab is received, contact giver; if given, contact receiver
         const targetUid = activeTab === 'received' ? item.givenById : item.givenToId;
-        const targetUser = allUsers.find((u) => u.uid === targetUid);
+        const targetUser = targetUid ? await getUser(targetUid).catch(() => null) : null;
         const targetPhone = targetUser?.socialLinks?.whatsapp || targetUser?.phone || '';
 
         setWhatsAppItem(null);

@@ -28,7 +28,7 @@ import { colors, typography, spacing, borderRadius } from '../../theme';
 import { shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import { buildMemberPointsSummary } from '../../utils/memberPoints';
 import { useAuthStore } from '../../stores/authStore';
-import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useDirectory } from '../../hooks/useMemberData';
 import type { Ask, User, Event, Meeting, Referral, VisitorInvite, Business } from '../../types';
 
 export type ProfileTab = 'business' | 'activity' | 'bio';
@@ -101,7 +101,7 @@ export const MemberProfileContent: React.FC<MemberProfileContentProps> = ({
   const cardsStacked = width < 640;
   const isScrollLayout = layout === 'scroll';
   const authUser = useAuthStore((s) => s.user);
-  const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
+  const { items: allUsers } = useDirectory();
   const [activeTab, setActiveTab] = useState<ProfileTab>(defaultTab);
   const [selectedPeriod, setSelectedPeriod] = useState<TimePeriod>('lifetime');
   const [slipsModalVisible, setSlipsModalVisible] = useState<boolean>(false);

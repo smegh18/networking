@@ -11,10 +11,11 @@ import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useMyRecords } from '../../hooks/useMemberData';
 import { colors, typography, spacing, borderRadius, layout, shadows } from '../../theme';
 import { REFERRAL_STATUSES } from '../../utils/constants';
 import type { Ask, DashboardStackParamList, Referral, Business } from '../../types';
-import { updateRecord } from '../../services/firebase/realtimeDb';
+import { updateRecord, fetchQueryByChild } from '../../services/firebase/realtimeDb';
 
 type Props = StackScreenProps<DashboardStackParamList, 'ReferralStatus'>;
 
@@ -31,9 +32,8 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
   const [activeTab, setActiveTab] = useState<'given' | 'received'>('given');
   const [selectedReferral, setSelectedReferral] = useState<Referral | null>(null);
 
-  const { items: allReferrals } = useRealtimeCollection<Referral>('referrals');
+  const { items: allReferrals } = useMyRecords<Referral>('referrals');
   const { items: asks } = useRealtimeCollection<Ask>('asks');
-  const { items: allBusiness } = useRealtimeCollection<Business>('business');
 
   const givenReferrals = useMemo(
     () => allReferrals.filter((referral) => referral.giverId === currentUser?.uid),
@@ -143,7 +143,8 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
 
     // Rule: Referral deal only gets completed when the same referral related business is added and accepted
     if (newStatus === 'completed') {
-      const hasAcceptedBiz = allBusiness.some(
+      const referralBusiness = await fetchQueryByChild<Business>('business', 'referralId', referral.id).catch(() => []);
+      const hasAcceptedBiz = referralBusiness.some(
         (b) =>
           (b.status === 'approved' || (!b.status && b.status !== 'rejected' && b.status !== 'pending')) &&
           b.referralId === referral.id

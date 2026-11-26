@@ -18,6 +18,7 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useDirectory, useMyRecords } from '../../hooks/useMemberData';
 import { createCollectionItem, updateRecord } from '../../services/firebase/realtimeDb';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { colors, typography, spacing, borderRadius, layout, shadows } from '../../theme';
@@ -49,9 +50,9 @@ function isValidChapter(chapter: Chapter | null | undefined): boolean {
 const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
     const currentUser = useAuthStore((s) => s.user);
     const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
-    const { items: users } = useRealtimeCollection<User>('users', 'uid');
+    const { items: users } = useDirectory();
     const { items: asks } = useRealtimeCollection<Ask>('asks');
-    const { items: referrals } = useRealtimeCollection<Referral>('referrals');
+    const { items: referrals } = useMyRecords<Referral>('referrals');
 
     const [selectedAsk, setSelectedAsk] = useState<Ask | null>(null);
     const [showAskResults, setShowAskResults] = useState(false);

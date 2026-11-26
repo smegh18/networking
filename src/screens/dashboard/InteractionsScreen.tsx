@@ -10,6 +10,7 @@ import { Avatar } from '../../components/ui/Avatar';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useMyRecords } from '../../hooks/useMemberData';
 import { colors, typography, spacing, borderRadius, layout, breakpoints, shadows } from '../../theme';
 import type { DashboardStackParamList, Meeting, Chapter } from '../../types';
 import { updateRecord, fetchCollection } from '../../services/firebase/realtimeDb';
@@ -141,7 +142,7 @@ const InteractionsScreen: React.FC<Props> = ({ navigation, route }) => {
   const isWideWeb = Platform.OS === 'web' && width > breakpoints.lg;
   const [activeTab, setActiveTab] = useState<TabFilter>(route.params?.tab ?? 'sent');
   const currentUser = useAuthStore((s) => s.user);
-  const { items: allMeetings, loading } = useRealtimeCollection<Meeting>('meetings');
+  const { items: allMeetings, loading } = useMyRecords<Meeting>('meetings');
 
   // Chapter data for WhatsApp message in sent cards
   const [chapters, setChapters] = useState<Chapter[]>([]);
