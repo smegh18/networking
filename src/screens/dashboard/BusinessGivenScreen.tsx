@@ -20,7 +20,7 @@ import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
 import { useMyRecords } from '../../hooks/useMemberData';
-import { updateRecord, closeAskAndReferrals } from '../../services/firebase/realtimeDb';
+import { updateRecord, closeAskAndReferrals, fetchQueryByChild } from '../../services/firebase/realtimeDb';
 import { getUser } from '../../services/firebase/userProfile';
 import { colors, typography, spacing, borderRadius, layout, shadows } from '../../theme';
 import { shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
@@ -292,13 +292,16 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
                 }
             } else if (newStatus === 'rejected') {
                 // Only reopen the referral if no other approved business still completes it.
-                const otherApproved = allBusiness.some(
-                    (b) => b.id !== item.id && b.referralId === item.referralId && b.status === 'approved',
-                );
-                if (item.type === 'referral' && item.referralId && !otherApproved) {
-                    await updateRecord(`referrals/${item.referralId}`, {
-                        status: 'pending',
-                    });
+                if (item.type === 'referral' && item.referralId) {
+                    const sameReferral = await fetchQueryByChild<Business>('business', 'referralId', item.referralId);
+                    const otherApproved = sameReferral.some(
+                        (b) => b.id !== item.id && b.referralId === item.referralId && b.status === 'approved',
+                    );
+                    if (!otherApproved) {
+                        await updateRecord(`referrals/${item.referralId}`, {
+                            status: 'pending',
+                        });
+                    }
                 }
             }
         } catch (error) {
