@@ -28,6 +28,8 @@ const { getReactNativePersistence } = firebaseAuth as unknown as {
   getReactNativePersistence?: (storage: typeof AsyncStorage) => Persistence;
 };
 
+if (Platform.OS !== 'web' && !getReactNativePersistence) console.warn('firebase auth: getReactNativePersistence unavailable, using in-memory persistence');
+
 // Initialize auth with the correct persistence behavior for the current platform.
 // Native: persisted, so the database connection is signed in at start without getJsAuthToken.
 const auth = Platform.OS === 'web'

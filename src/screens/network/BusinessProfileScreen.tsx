@@ -13,6 +13,7 @@ import { BioSheetView } from '../../components/profile/BioSheetView';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useUserProfile } from '../../hooks/useMemberData';
 import { useAuthStore } from '../../stores/authStore';
@@ -28,8 +29,7 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
   const { userId } = route.params;
   const authUser = useAuthStore((s) => s.user);
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
-  // While loading, user is null: same not-found view the screen showed before the list arrived.
-  const { user } = useUserProfile(userId);
+  const { user, loading } = useUserProfile(userId);
   const chapterName = useMemo(
     () => (user ? getChapterName(user.chapterId, chapters) : undefined),
     [user?.chapterId, chapters],
@@ -91,7 +91,7 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
     return (
       <ScreenWrapper>
         <Header title={t('network.businessProfile')} onBack={() => navigation.goBack()} />
-        <EmptyState icon="person-outline" title={t('network.noMembers')} message={t('network.noMembersMessage')} />
+        {loading ? <LoadingSpinner /> : <EmptyState icon="person-outline" title={t('network.noMembers')} message={t('network.noMembersMessage')} />}
       </ScreenWrapper>
     );
   }

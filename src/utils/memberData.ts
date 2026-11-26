@@ -14,7 +14,7 @@ export const OWNER_FIELDS: Record<
   gameMiscPoints: ['memberUid'],
 };
 
-// Union of lists by id; the first occurrence wins.
+// Union of lists by id, ordered by id ascending (the whole node's key order); the first occurrence wins.
 export function mergeById<T extends { id: string }>(lists: T[][]): T[] {
   const seen = new Set<string>();
   const out: T[] = [];
@@ -25,7 +25,7 @@ export function mergeById<T extends { id: string }>(lists: T[][]): T[] {
       out.push(item);
     }
   }
-  return out;
+  return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 // Same as cityKey in functions/lib/derived.js (RTDB keys cannot contain '.').

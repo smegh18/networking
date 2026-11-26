@@ -13,6 +13,7 @@ new Function('module', 'exports', js)(mod, mod.exports);
 const m = mod.exports;
 
 assert.deepStrictEqual(m.mergeById([[{ id: 'a', v: 1 }, { id: 'b' }], [{ id: 'a', v: 2 }], []]), [{ id: 'a', v: 1 }, { id: 'b' }]);
+assert.deepStrictEqual(m.mergeById([[{ id: 'b' }], [{ id: 'a' }, { id: 'c' }]]), [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
 assert.strictEqual(m.cityKey('St. Louis/X'), require('../functions/lib/derived').cityKey('St. Louis/X'));
 assert.deepStrictEqual(m.pickBusinessTotals(null, 'c1', 'Pune'), { bbcTotal: 0, chapterBusiness: 0, cityBusiness: 0 });
 assert.deepStrictEqual(m.pickBusinessTotals({ bbcTotal: 9, byChapter: { c1: 4 } }, 'c1', 'Pune'), { bbcTotal: 9, chapterBusiness: 4, cityBusiness: 0 });
@@ -54,8 +55,8 @@ if (process.argv[2]) {
   // those from the whole node. Port of the approvedBusiness filter and expressions in DashboardScreen.tsx.
   const safeUserIds = new Set(
     Object.entries(db.users || {})
-      .filter(([, u]) => u && u.isActive !== false && u.profileComplete !== false && !!u.uid)
-      .map(([, u]) => u.uid),
+      .filter(([, u]) => u && u.isActive !== false && u.profileComplete !== false)
+      .map(([uid]) => uid),
   );
   const safeChapterIds = new Set(
     toArr(db.chapters).filter((c) => !!c.id && !!String(c.name || '').trim()).map((c) => c.id),

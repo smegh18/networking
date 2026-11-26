@@ -143,7 +143,14 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
 
     // Rule: Referral deal only gets completed when the same referral related business is added and accepted
     if (newStatus === 'completed') {
-      const referralBusiness = await fetchQueryByChild<Business>('business', 'referralId', referral.id).catch(() => []);
+      let referralBusiness: Business[];
+      try {
+        referralBusiness = await fetchQueryByChild<Business>('business', 'referralId', referral.id);
+      } catch (err) {
+        console.error('Failed to read referral business:', err);
+        Alert.alert(t('common.error', 'Error'), t('referrals.statusUpdateFailed', 'Failed to update status.'));
+        return;
+      }
       const hasAcceptedBiz = referralBusiness.some(
         (b) =>
           (b.status === 'approved' || (!b.status && b.status !== 'rejected' && b.status !== 'pending')) &&

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -117,7 +117,13 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
     const [whatsAppItem, setWhatsAppItem] = useState<Business | null>(null);
     const [selectedTemplateId, setSelectedTemplateId] = useState<string>('tyfcb');
     // Other party's number, loaded when the modal opens and keyed to the item it was loaded for.
+    // Set once the load for that item has settled (success, null or failure); phone is '' when none.
     const [whatsAppPhone, setWhatsAppPhone] = useState<{ itemId: string; phone: string } | null>(null);
+    // Always the open item's id, so a late load for an earlier item is dropped.
+    const openItemIdRef = useRef<string | null>(null);
+    openItemIdRef.current = whatsAppItem?.id ?? null;
+    const whatsAppTargetUid = whatsAppItem ? (activeTab === 'received' ? whatsAppItem.givenById : whatsAppItem.givenToId) : '';
+    const whatsAppPhoneLoading = !!whatsAppTargetUid && whatsAppPhone?.itemId !== whatsAppItem?.id;
 
     // Show business entries involving the current user, filtered by tab
     const userBusiness = useMemo(() => {
@@ -319,9 +325,12 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
         // Target contact: if activeTab is received, contact giver; if given, contact receiver
         const targetUid = activeTab === 'received' ? item.givenById : item.givenToId;
         if (!targetUid) return;
+        const settle = (phone: string) => {
+            if (openItemIdRef.current === item.id) setWhatsAppPhone({ itemId: item.id, phone });
+        };
         getUser(targetUid)
-            .then((u) => setWhatsAppPhone({ itemId: item.id, phone: u?.socialLinks?.whatsapp || u?.phone || '' }))
-            .catch(() => {});
+            .then((u) => settle(u?.socialLinks?.whatsapp || u?.phone || ''))
+            .catch(() => settle(''));
     };
 
     const handleSendWhatsAppMessage = (item: Business, templateId: string) => {
@@ -568,6 +577,8 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
                             <Button
                                 title="Send on WhatsApp"
                                 icon="logo-whatsapp"
+                                loading={whatsAppPhoneLoading}
+                                disabled={whatsAppPhoneLoading}
                                 onPress={() => {
                                     if (whatsAppItem) {
                                         handleSendWhatsAppMessage(whatsAppItem, selectedTemplateId);
