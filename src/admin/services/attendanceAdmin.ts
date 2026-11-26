@@ -27,7 +27,7 @@ export function getEventStartMs(event: Pick<Event, 'date' | 'time'>): number | n
   return Number.isNaN(ms) ? null : ms;
 }
 
-function computeStatusFromRecordedAt(event: Event, recordedAtIso: string): EventCheckInStatus {
+export function computeStatusFromRecordedAt(event: Event, recordedAtIso: string): EventCheckInStatus {
   const startMs = getEventStartMs(event);
   const recordedMs = new Date(recordedAtIso).getTime();
   if (!startMs || Number.isNaN(recordedMs)) return 'present';

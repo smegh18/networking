@@ -569,12 +569,20 @@ export async function downloadBioSheetPdf(user: User, chapterName?: string): Pro
       return;
     }
 
-    // Graceful fallback: Share complete formatted Member Bio Sheet dossier via native Share
-    const textSummary = generateBioSheetTextSummary(user, chapterName);
-    await Share.share({
-      title: `BBCN Member Bio Sheet - ${user.name || 'Member'}`,
-      message: textSummary,
-    });
+    // This installed build lacks the native PDF modules (they ship only in a new store build, not OTA).
+    const shareText = () =>
+      Share.share({
+        title: `BBCN Member Bio Sheet - ${user.name || 'Member'}`,
+        message: generateBioSheetTextSummary(user, chapterName),
+      }).catch(() => {});
+    Alert.alert(
+      'PDF needs the latest app',
+      'Update Brahmin Connect from the Play Store to download the Bio Sheet as a PDF. You can share it as text for now.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Share as text', onPress: shareText },
+      ],
+    );
   } catch (err) {
     console.error('Failed to generate/share bio sheet:', err);
     Alert.alert('Bio Sheet', 'Failed to share Bio Sheet. Please try again.');

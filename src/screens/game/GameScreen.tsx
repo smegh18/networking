@@ -134,7 +134,8 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
         sponsorType: 'title_sponsor',
       } as any;
     }
-    return ads.find((a) => a.active && a.placement === 'game_screen') || ads.find((a) => a.active);
+    const banners = ads.filter((a) => a.adType !== 'fullscreen');
+    return banners.find((a) => a.active && a.placement === 'game_screen') || banners.find((a) => a.active);
   }, [ads, tournament?.titleSponsorAdId, tournament?.titleSponsorName]);
 
   // Ranked active teams

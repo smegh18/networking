@@ -136,16 +136,29 @@ const AdminAdsScreen: React.FC<Props> = ({ navigation }) => {
       },
     },
     {
+      key: 'adType',
+      label: 'Ad Type',
+      width: 130,
+      render: (item: Ad) => (
+        <AdminStatusBadge
+          label={item.adType === 'fullscreen' ? 'FULL SCREEN' : 'BANNER'}
+          color={item.adType === 'fullscreen' ? colors.primary : colors.info}
+        />
+      ),
+    },
+    {
       key: 'placement',
       label: 'Placement & Type',
       width: 170,
       render: (item: Ad) => (
         <View style={{ gap: 4 }}>
           <AdminStatusBadge
-            label={item.placement ? item.placement.replace('_', ' ').toUpperCase() : 'HOME CAROUSEL'}
+            label={item.adType === 'fullscreen'
+              ? 'APP LAUNCH POP-UP'
+              : item.placement ? item.placement.replace('_', ' ').toUpperCase() : 'HOME CAROUSEL'}
             color={colors.info}
           />
-          {item.sponsorType && item.sponsorType !== 'regular' && (
+          {item.adType !== 'fullscreen' && item.sponsorType && item.sponsorType !== 'regular' && (
             <AdminStatusBadge
               label={item.sponsorType.replace('_', ' ').toUpperCase()}
               color={colors.warning}

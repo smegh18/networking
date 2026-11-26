@@ -47,7 +47,7 @@ type MemberActivityItem = {
 };
 
 type MembershipTier = {
-  label: 'Bronze' | 'Silver' | 'Gold' | 'Platinum';
+  label: 'Iron' | 'Bronze' | 'Silver' | 'Gold' | 'Platinum';
   color: string;
   cardBackground: string;
   iconBackground: string;
@@ -860,7 +860,7 @@ function formatSignedPoints(value: number): string {
 }
 
 function getMembershipTier(points: number): MembershipTier {
-  if (points >= 6000) {
+  if (points > 10000) {
     return {
       label: 'Platinum',
       color: '#64748B',
@@ -868,7 +868,7 @@ function getMembershipTier(points: number): MembershipTier {
       iconBackground: '#E2E8F0',
     };
   }
-  if (points >= 2500) {
+  if (points > 6000) {
     return {
       label: 'Gold',
       color: '#B45309',
@@ -876,7 +876,7 @@ function getMembershipTier(points: number): MembershipTier {
       iconBackground: colors.warningLight,
     };
   }
-  if (points >= 1000) {
+  if (points > 2500) {
     return {
       label: 'Silver',
       color: '#6B7280',
@@ -884,11 +884,19 @@ function getMembershipTier(points: number): MembershipTier {
       iconBackground: '#E5E7EB',
     };
   }
+  if (points >= 1000) {
+    return {
+      label: 'Bronze',
+      color: '#C2410C',
+      cardBackground: '#FFF7ED',
+      iconBackground: '#FFEDD5',
+    };
+  }
   return {
-    label: 'Bronze',
-    color: '#C2410C',
-    cardBackground: '#FFF7ED',
-    iconBackground: '#FFEDD5',
+    label: 'Iron',
+    color: '#1E3A5F', // dark steel blue: reads as iron, distinct from Silver's neutral grey
+    cardBackground: '#E2E8F0',
+    iconBackground: '#CBD5E1',
   };
 }
 

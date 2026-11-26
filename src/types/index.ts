@@ -240,6 +240,8 @@ export interface VisitorInvite {
 export interface Ad {
   id: string;
   userId: string;
+  /** 'fullscreen' pops up on the dashboard at app launch; missing means 'banner'. */
+  adType?: 'banner' | 'fullscreen';
   /** Optional navigation target for the banner. Defaults to user profile if omitted. */
   targetType?: 'user' | 'event' | 'url';
   /** UID for user target, or eventId for event target. */

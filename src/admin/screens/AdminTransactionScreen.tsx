@@ -398,14 +398,6 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
 
   return (
     <AdminLayout title="Business Transactions" activeScreen="AdminTransactions">
-      <AdminTimeFilterBar
-        value={timeFilter}
-        onChange={setTimeFilter}
-        customStart={customStartDate}
-        customEnd={customEndDate}
-        onCustomStartChange={setCustomStartDate}
-        onCustomEndChange={setCustomEndDate}
-      />
       <View style={styles.kpiRow}>
         <AdminKPICard
           title="Total Business"
@@ -467,6 +459,16 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
               onSelect={setSelectedChapter}
             />
           </View>
+        </View>
+        <View style={{ marginTop: spacing.md }}>
+          <AdminTimeFilterBar
+            value={timeFilter}
+            onChange={setTimeFilter}
+            customStart={customStartDate}
+            customEnd={customEndDate}
+            onCustomStartChange={setCustomStartDate}
+            onCustomEndChange={setCustomEndDate}
+          />
         </View>
       </View>
 

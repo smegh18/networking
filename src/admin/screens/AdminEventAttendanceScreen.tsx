@@ -24,6 +24,8 @@ import {
   parseAttendanceLocalInput,
   saveEventCheckInRecord,
   setVisitorAttended,
+  getEventStartMs,
+  computeStatusFromRecordedAt,
 } from '../services/attendanceAdmin';
 import { isEventVisibleToChapter } from '../../utils/eventAudience';
 import { calculateChapterMeetingPoints } from '../../services/firebase/tournamentScoring';
@@ -65,24 +67,6 @@ const SOURCE_COLORS = {
 } as const;
 
 const isWeb = Platform.OS === 'web';
-const LATE_THRESHOLD_MINUTES = 15;
-
-function getEventStartMs(event: Event): number | null {
-  const datePart = String(event.date || '').split('T')[0];
-  const timePart = String(event.time || '').trim();
-  if (!datePart || !timePart) return null;
-  const start = new Date(`${datePart}T${timePart}:00`);
-  const ms = start.getTime();
-  return Number.isNaN(ms) ? null : ms;
-}
-
-function computeStatusFromRecordedAt(event: Event, recordedAtIso: string): EventCheckInStatus {
-  const startMs = getEventStartMs(event);
-  const recordedMs = new Date(recordedAtIso).getTime();
-  if (!startMs || Number.isNaN(recordedMs)) return 'present';
-  const diff = recordedMs - startMs;
-  return diff > LATE_THRESHOLD_MINUTES * 60 * 1000 ? 'late' : 'present';
-}
 
 function TimePickerField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [show, setShow] = useState(false);
@@ -465,6 +449,21 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
     setAutoStatusHint('');
   };
 
+  const handleDateTimeChange = (newDate: string, newTime: string) => {
+    setEditDate(newDate);
+    setEditTime(newTime);
+    if (autoStatusHint) setAutoStatusHint('');
+    if (editError) setEditError('');
+
+    if (event && editStatus !== 'absent' && newDate && newTime) {
+      const iso = parseAttendanceLocalInput(`${newDate}T${newTime}`);
+      if (iso) {
+        const computed = computeStatusFromRecordedAt(event, iso);
+        setEditStatus(computed);
+      }
+    }
+  };
+
   const handleEditSave = async () => {
     if (!event || !editingRow) return;
     const recordedAt = parseAttendanceLocalInput(`${editDate}T${editTime}`);
@@ -477,12 +476,6 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
     setEditError('');
     try {
       const computedStatus = computeStatusFromRecordedAt(event, recordedAt);
-      if (editStatus !== 'absent' && computedStatus !== editStatus) {
-        setEditStatus(computedStatus);
-        setAutoStatusHint(`Recorded time indicates ${computedStatus.toUpperCase()} (auto-adjusted). Click Save again to confirm.`);
-        return;
-      }
-
       const nextStatus = editStatus === 'absent' ? 'absent' : computedStatus;
       await saveEventCheckInRecord({
         eventId: event.id,
@@ -755,26 +748,19 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
               options={STATUS_OPTIONS}
               onSelect={(value) => {
                 setEditStatus(value as EventCheckInStatus);
+                if (autoStatusHint) setAutoStatusHint('');
                 if (editError) setEditError('');
               }}
             />
             <Text style={styles.editLabel}>Recorded date</Text>
             <AdminDatePickerField
               value={editDate}
-              onChange={(value) => {
-                setEditDate(value);
-                if (autoStatusHint) setAutoStatusHint('');
-                if (editError) setEditError('');
-              }}
+              onChange={(value) => handleDateTimeChange(value, editTime)}
             />
             <Text style={styles.editLabel}>Recorded time</Text>
             <TimePickerField
               value={editTime}
-              onChange={(value) => {
-                setEditTime(value);
-                if (autoStatusHint) setAutoStatusHint('');
-                if (editError) setEditError('');
-              }}
+              onChange={(value) => handleDateTimeChange(editDate, value)}
             />
 
             {editStatus !== 'absent' && (
@@ -841,11 +827,12 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
             {(() => {
               const preview = calculateChapterMeetingPoints({
                 status: editStatus,
-                recordedAt: `${editDate}T${editTime}`,
+                recordedAt: parseAttendanceLocalInput(`${editDate}T${editTime}`) || `${editDate}T${editTime}`,
                 hasBadge: editBadge,
                 hasDressCode: editDressCode,
                 isSubstitute: editSubstitute,
                 multiplier: 1.0,
+                eventStartTime: event ? getEventStartMs(event) : undefined,
               });
               const isPositive = preview.netPoints >= 0;
               return (

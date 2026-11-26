@@ -835,17 +835,23 @@ exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun
   ];
 
   try {
-    const [eventsSnap, usersSnap] = await Promise.all([
-      RTDB.ref('events').once('value'),
-      RTDB.ref('users').once('value'),
-    ]);
-
-    if (!eventsSnap.exists() || !usersSnap.exists()) return null;
+    // Runs 288x/day: read only events dated yesterday..+2 days (reminders look 24h ahead), and
+    // users only when a reminder actually goes out. Reading whole nodes blew the download quota.
+    const now = Date.now();
+    const day = (offsetDays) => new Date(now + offsetDays * 86400000).toISOString().slice(0, 10);
+    const eventsSnap = await RTDB.ref('events').orderByChild('date')
+      .startAt(day(-1)).endAt(`${day(2)}`).once('value');
+    if (!eventsSnap.exists()) return null;
 
     const events = eventsSnap.val() || {};
-    const users = usersSnap.val() || {};
-    const now = Date.now();
-    const allUsers = Object.keys(users).map((uid) => ({ ...users[uid], uid }));
+    let allUsers = null;
+    const loadUsers = async () => {
+      if (!allUsers) {
+        const users = (await RTDB.ref('users').once('value')).val() || {};
+        allUsers = Object.keys(users).map((uid) => ({ ...users[uid], uid }));
+      }
+      return allUsers;
+    };
 
     const updates = {};
     const notifTime = new Date().toISOString();
@@ -882,6 +888,7 @@ exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun
       for (const win of REMINDER_WINDOWS) {
         const inWindow = timeUntil <= win.ms && timeUntil > win.ms - win.tol;
         if (inWindow && !remindersSent[win.key]) {
+          await loadUsers(); // before the claim, so a failed read doesn't burn the reminder
           // Claim atomically so the app-side reminder check can't send the same batch.
           const claim = await RTDB.ref(`events/${eventId}/remindersSent/${win.key}`)
             .transaction((current) => (current ? undefined : true));
@@ -1048,7 +1055,8 @@ async function runTournamentCycle() {
   return { eliminated, changed };
 }
 
-exports.tournamentCycle = functions.pubsub.schedule('every 5 minutes').onRun(async () => {
+// Every run downloads ~the whole DB to recompute scores; every 5 minutes cost ~0.6 GB/day.
+exports.tournamentCycle = functions.pubsub.schedule('every 30 minutes').onRun(async () => {
   try {
     const res = await runTournamentCycle();
     if (res.eliminated.length || res.changed) console.log('[tournamentCycle]', JSON.stringify(res));
@@ -1056,6 +1064,23 @@ exports.tournamentCycle = functions.pubsub.schedule('every 5 minutes').onRun(asy
     console.error('[tournamentCycle] Error:', err);
   }
   return null;
+});
+
+/**
+ * The native app signs in with @react-native-firebase, but reads the database and calls functions
+ * through the JS SDK, which DB rules require to be signed in too. Swaps a verified native ID token
+ * for a custom token for the same uid (no extra privilege).
+ */
+exports.getJsAuthToken = functions.region('us-central1').https.onCall(async (data) => {
+  const idToken = data && typeof data.idToken === 'string' ? data.idToken : '';
+  if (!idToken) throw new functions.https.HttpsError('invalid-argument', 'idToken is required.');
+  let decoded;
+  try {
+    decoded = await AUTH.verifyIdToken(idToken, true);
+  } catch {
+    throw new functions.https.HttpsError('unauthenticated', 'Session expired. Please sign in again.');
+  }
+  return { token: await AUTH.createCustomToken(decoded.uid) };
 });
 
 /** Admin "sync now": runs a due elimination and rewrites scores immediately. */

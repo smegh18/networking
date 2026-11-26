@@ -7,6 +7,7 @@ import {
   Alert,
   useWindowDimensions,
   ScrollView,
+  Platform,
 } from 'react-native';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -181,6 +182,14 @@ const AdminTransactionFormScreen: React.FC<Props> = ({ navigation, route }) => {
       }
 
       await updateBusinessAdmin(transactionId, updatePayload);
+      // Alert buttons never fire on web, so the OK callback below can't navigate there.
+      if (Platform.OS === 'web') {
+        window.alert('Business transaction updated successfully.');
+        // A page reload or direct link leaves no history to go back to.
+        if (navigation.canGoBack()) navigation.goBack();
+        else navigation.navigate('AdminTransactions' as any);
+        return;
+      }
       Alert.alert('Success', 'Business transaction updated successfully.', [
         { text: 'OK', onPress: () => navigation.goBack() },
       ]);

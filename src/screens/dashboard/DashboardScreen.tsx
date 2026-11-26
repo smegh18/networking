@@ -9,6 +9,7 @@ import { Section } from '../../components/layout/Section';
 import { Avatar } from '../../components/ui/Avatar';
 import { SearchBar } from '../../components/ui/SearchBar';
 import { AdCarousel } from '../../components/dashboard/AdCarousel';
+import { FullScreenAd } from '../../components/dashboard/FullScreenAd';
 import { StatsRow } from '../../components/dashboard/StatsRow';
 import { QuickActions } from '../../components/dashboard/QuickActions';
 import { EventCard } from '../../components/dashboard/EventCard';
@@ -32,6 +33,9 @@ import type {
 } from '../../types';
 
 type Props = StackScreenProps<DashboardStackParamList, 'Dashboard'>;
+
+// Module scope so each full screen ad shows once per app launch, not on every dashboard visit.
+const closedFullScreenAdIds = new Set<string>();
 
 const DashboardScreen: React.FC<Props> = ({ navigation }) => {
   const { t } = useTranslation();
@@ -173,6 +177,7 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
     return ads
       .filter((ad) => {
         if (ad.active === false) return false;
+        if (ad.adType === 'fullscreen') return false;
         if (ad.expiresAt) {
           const exp = new Date(ad.expiresAt).getTime();
           if (!isNaN(exp) && exp < Date.now()) return false;
@@ -181,6 +186,26 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
       })
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   }, [ads, currentUser?.chapterId]);
+
+  // Live full screen ads for this user's chapter, newest first; closing one shows the next.
+  const [, setClosedCount] = useState(0);
+  const fullScreenAds = useMemo(() => {
+    const userChapterId = currentUser?.chapterId ? String(currentUser.chapterId).trim() : '';
+    return ads
+      .filter((ad) => {
+        if (ad.adType !== 'fullscreen' || ad.active === false || !ad.imageURL) return false;
+        const exp = ad.expiresAt ? new Date(ad.expiresAt).getTime() : NaN;
+        if (!isNaN(exp) && exp < Date.now()) return false;
+        return isAdVisibleToChapter(ad, userChapterId);
+      })
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }, [ads, currentUser?.chapterId]);
+  const fullScreenAd = fullScreenAds.find((ad) => !closedFullScreenAdIds.has(ad.id)) || null;
+  const closeFullScreenAd = () => {
+    if (!fullScreenAd) return;
+    closedFullScreenAdIds.add(fullScreenAd.id);
+    setClosedCount((n) => n + 1);
+  };
 
   const tabNav = navigation.getParent();
 
@@ -286,6 +311,15 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
           onSubmit={handleSearchSubmit}
         />
       </View>
+
+      <FullScreenAd
+        ad={fullScreenAd}
+        onPress={(ad) => {
+          closeFullScreenAd();
+          handleAdPress(ad);
+        }}
+        onClose={closeFullScreenAd}
+      />
 
       {liveAds.length > 0 ? (
         <AdCarousel ads={liveAds} onAdPress={handleAdPress} />

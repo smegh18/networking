@@ -23,6 +23,10 @@ import { AdminKPICard } from '../components/ui/AdminKPICard';
 import { AdminModal } from '../components/ui/AdminModal';
 import { AdminFormField, AdminDropdownField } from '../components/ui/AdminFormField';
 import { AdminSearchableDropdown } from '../components/ui/AdminSearchableDropdown';
+import { SearchBar } from '../../components/ui/SearchBar';
+import { AdminTimeFilterBar } from '../components/ui/AdminTimeFilterBar';
+import { getTimeFilterRange, parseLocalDate, type TimeFilterOption } from '../utils/timeFilter';
+import { normalizeTextLower } from '../../utils/helpers';
 import { ADMIN_LAYOUT } from '../constants/layout';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
@@ -83,6 +87,81 @@ const BBL_POINT_STRUCTURE_IMAGES = [
 ];
 
 const isWeb = Platform.OS === 'web';
+
+type StatMetricKey = 'b2b' | 'referrals' | 'totalBusiness' | 'refBusiness' | 'visitors' | 'inductions';
+
+const STAT_METRIC_TITLES: Record<
+  StatMetricKey,
+  { label: string; icon: keyof typeof Ionicons.glyphMap; color: string; bg: string; subtitle: string }
+> = {
+  b2b: {
+    label: 'B2B Meetings',
+    subtitle: '1-to-1 business networking meetings conducted between members',
+    icon: 'chatbubbles-outline',
+    color: '#2563EB',
+    bg: '#DBEAFE',
+  },
+  referrals: {
+    label: 'Referrals',
+    subtitle: 'Business referrals given and closed deals completed by members',
+    icon: 'swap-horizontal-outline',
+    color: '#7C3AED',
+    bg: '#F3E8FF',
+  },
+  totalBusiness: {
+    label: 'Total Business',
+    subtitle: 'All Inside Business and Referral Business revenue generated',
+    icon: 'cash-outline',
+    color: '#16A34A',
+    bg: '#DCFCE7',
+  },
+  refBusiness: {
+    label: 'Referral Business',
+    subtitle: 'Closed business deals sourced via referrals from other members',
+    icon: 'trending-up-outline',
+    color: '#0D9488',
+    bg: '#CCFBF1',
+  },
+  visitors: {
+    label: 'Visitors',
+    subtitle: 'Attended business visitors invited to chapter meetings',
+    icon: 'eye-outline',
+    color: '#D97706',
+    bg: '#FEF3C7',
+  },
+  inductions: {
+    label: 'Inductions',
+    subtitle: 'New members sponsored and inducted into the chapter',
+    icon: 'shield-checkmark-outline',
+    color: '#DC2626',
+    bg: '#FEE2E2',
+  },
+};
+
+function formatEntryDateTime(dateStr?: string, timestamp?: number): string {
+  let d: Date | null = null;
+  if (timestamp && !isNaN(timestamp) && timestamp > 0) {
+    d = new Date(timestamp);
+  } else if (dateStr) {
+    d = new Date(dateStr);
+  }
+  if (!d || isNaN(d.getTime())) return dateStr || 'N/A';
+
+  const day = d.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  const time = d.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) {
+    return day;
+  }
+  return `${day}, ${time}`;
+}
 
 function DatePickerField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [show, setShow] = useState(false);
@@ -270,7 +349,9 @@ export const AdminGameScreen: React.FC<Props> = () => {
 
   // Grant Jay Thakar Misc Points Modal (Item 38)
   const [miscModalVisible, setMiscModalVisible] = useState(false);
-  const [miscTargetMemberUid, setMiscTargetMemberUid] = useState('');
+  const [miscTargetType, setMiscTargetType] = useState<'team' | 'member'>('team');
+  const [miscTargetMemberUids, setMiscTargetMemberUids] = useState<string[]>([]);
+  const [miscMemberSearch, setMiscMemberSearch] = useState('');
   const [miscTargetTeamId, setMiscTargetTeamId] = useState('');
   const [miscPointsAmt, setMiscPointsAmt] = useState('50');
   const [miscReason, setMiscReason] = useState('');
@@ -318,10 +399,33 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const [pointsModalVisible, setPointsModalVisible] = useState(false);
   const [selectedTeamForPoints, setSelectedTeamForPoints] = useState<GameTeam | null>(null);
   const [teamPointsBreakdown, setTeamPointsBreakdown] = useState<TeamScoreBreakdown | null>(null);
+  const [teamScoreBreakdowns, setTeamScoreBreakdowns] = useState<Record<string, TeamScoreBreakdown>>({});
   const [loadingPointsBreakdown, setLoadingPointsBreakdown] = useState(false);
   const [selectedMemberFilterUid, setSelectedMemberFilterUid] = useState<string>('all');
   const [entryToDelete, setEntryToDelete] = useState<AwardedPointEntry | null>(null);
   const [deletingEntry, setDeletingEntry] = useState(false);
+
+  // Stat Card Drilldown Screen States
+  const [selectedStatMetric, setSelectedStatMetric] = useState<StatMetricKey | null>(null);
+  const [statTimeFilter, setStatTimeFilter] = useState<TimeFilterOption>('all');
+  const [statCustomStart, setStatCustomStart] = useState('');
+  const [statCustomEnd, setStatCustomEnd] = useState('');
+  const [statChapterFilter, setStatChapterFilter] = useState('');
+  const [statTeamFilter, setStatTeamFilter] = useState('');
+  const [statMemberFilter, setStatMemberFilter] = useState('');
+  const [statSearchQuery, setStatSearchQuery] = useState('');
+  const [loadingScores, setLoadingScores] = useState(false);
+
+  // Helper to sync tournament scoring breakdown map
+  const updateScoreBreakdownsFromRes = useCallback((res: { teams: TeamScoreBreakdown[] } | null | undefined) => {
+    if (res && Array.isArray(res.teams)) {
+      const map: Record<string, TeamScoreBreakdown> = {};
+      res.teams.forEach((t) => {
+        map[t.teamId] = t;
+      });
+      setTeamScoreBreakdowns(map);
+    }
+  }, []);
 
   // BBL Tournament Engine States
   const [rulesModalVisible, setRulesModalVisible] = useState(false);
@@ -344,24 +448,21 @@ export const AdminGameScreen: React.FC<Props> = () => {
       }
 
       // 2. Silently recalculate points across all categories and sync to RTDB
-      await recalculateTournamentScores();
+      const scoreRes = await recalculateTournamentScores();
+      updateScoreBreakdownsFromRes(scoreRes);
     } catch (err) {
       // Silent error logging for background task to avoid interrupting admin
       console.warn('[BackgroundSync] Error:', err);
     } finally {
       isSyncingRef.current = false;
     }
-  }, []);
+  }, [updateScoreBreakdownsFromRes]);
 
   useEffect(() => {
     loadTournament();
+    // Sync once on open (and after each admin action). No timer: each sync downloads ~the whole
+    // DB twice, and the server's tournamentCycle already runs eliminations/scores on a schedule.
     triggerBackgroundSync();
-
-    // Periodic check every 10 seconds for real-time background sync & elimination check
-    const timer = setInterval(() => {
-      triggerBackgroundSync();
-    }, 10000);
-    return () => clearInterval(timer);
   }, [triggerBackgroundSync]);
 
   const loadTournament = async () => {
@@ -405,6 +506,17 @@ export const AdminGameScreen: React.FC<Props> = () => {
       }
     }
   }, [selectedTournament]);
+
+  // Recalculate and populate team stats whenever selected tournament changes
+  useEffect(() => {
+    if (selectedTournament) {
+      setLoadingScores(true);
+      recalculateTournamentScores()
+        .then((scoreRes) => updateScoreBreakdownsFromRes(scoreRes))
+        .catch(() => {})
+        .finally(() => setLoadingScores(false));
+    }
+  }, [selectedTournament?.id, updateScoreBreakdownsFromRes]);
 
   const openCreateTournamentModal = () => {
     setEditingTournamentModal(null);
@@ -655,13 +767,474 @@ export const AdminGameScreen: React.FC<Props> = () => {
     }
   };
 
-  // Ranked active teams
-  const rankedTeams = useMemo(() => {
-    return [...tournamentTeams].sort((a, b) => {
-      if (a.isEliminated !== b.isEliminated) return a.isEliminated ? 1 : -1;
-      return (b.points || 0) - (a.points || 0);
+  // Aggregated stats for the selected tournament
+  const tournamentStats = useMemo(() => {
+    let b2b = 0;
+    let referrals = 0;
+    let totalBusiness = 0;
+    let refBusiness = 0;
+    let visitors = 0;
+    let inductions = 0;
+
+    tournamentTeams.forEach((team) => {
+      const tb = teamScoreBreakdowns[team.id];
+      if (tb) {
+        b2b += tb.r2rCount || 0;
+        referrals += tb.referralsCount || 0;
+        totalBusiness += tb.businessGivenAmount || 0;
+        refBusiness += tb.refBusinessAmount || 0;
+        visitors += tb.visitorsCount || 0;
+        inductions += tb.inductionsCount || 0;
+      }
     });
+
+    return {
+      b2b,
+      referrals,
+      totalBusiness,
+      refBusiness,
+      visitors,
+      inductions,
+    };
+  }, [tournamentTeams, teamScoreBreakdowns]);
+
+  // Ranked active teams with stats breakdown
+  const rankedTeams = useMemo(() => {
+    return [...tournamentTeams]
+      .map((t) => {
+        const tb = teamScoreBreakdowns[t.id];
+        return {
+          ...t,
+          b2b: tb?.r2rCount || 0,
+          referrals: tb?.referralsCount || 0,
+          totalBusiness: tb?.businessGivenAmount || 0,
+          refBusiness: tb?.refBusinessAmount || 0,
+          visitors: tb?.visitorsCount || 0,
+          inductions: tb?.inductionsCount || 0,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isEliminated !== b.isEliminated) return a.isEliminated ? 1 : -1;
+        return (b.points || 0) - (a.points || 0);
+      });
+  }, [tournamentTeams, teamScoreBreakdowns]);
+
+  // Flattened awarded point entries across all teams in this tournament, enriched with chapter info
+  const allTournamentAwardedEntries = useMemo(() => {
+    const entries: (AwardedPointEntry & { chapterName: string; chapterId: string })[] = [];
+    const seenIds = new Set<string>();
+
+    tournamentTeams.forEach((team) => {
+      const tb = teamScoreBreakdowns[team.id];
+      if (tb && Array.isArray(tb.awardedEntries)) {
+        tb.awardedEntries.forEach((entry) => {
+          if (!seenIds.has(entry.id)) {
+            seenIds.add(entry.id);
+            const member = allUsers.find((u) => u.uid === entry.memberUid);
+            const chapterId = member?.chapterId || team.chapterId || '';
+            const chapterName =
+              member?.chapterName ||
+              (chapterId ? chapters.find((c) => c.id === chapterId)?.name : '') ||
+              team.chapterName ||
+              'General';
+
+            entries.push({
+              ...entry,
+              chapterId,
+              chapterName,
+            });
+          }
+        });
+      }
+    });
+
+    return entries.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  }, [tournamentTeams, teamScoreBreakdowns, allUsers, chapters]);
+
+  // Entries filtered specifically for the selected stat metric
+  const metricEntries = useMemo(() => {
+    if (!selectedStatMetric) return [];
+
+    return allTournamentAwardedEntries.filter((entry) => {
+      switch (selectedStatMetric) {
+        case 'b2b':
+          return entry.type === 'meeting';
+        case 'referrals':
+          return entry.type === 'referral';
+        case 'totalBusiness':
+          return (
+            entry.type === 'business' ||
+            entry.typeLabel === 'Referral Business Deal' ||
+            (typeof entry.rawAmount === 'number' && entry.rawAmount > 0)
+          );
+        case 'refBusiness':
+          return (
+            entry.typeLabel === 'Referral Business Deal' ||
+            (entry.type === 'referral' && typeof entry.rawAmount === 'number' && entry.rawAmount > 0)
+          );
+        case 'visitors':
+          return entry.type === 'visitor';
+        case 'inductions':
+          return entry.type === 'induction';
+        default:
+          return false;
+      }
+    });
+  }, [allTournamentAwardedEntries, selectedStatMetric]);
+
+  // Filter options for the stat detail screen
+  const chapterFilterOptions = useMemo(() => {
+    const list = chapters
+      .map((c) => ({ key: c.id, label: c.name || 'Unnamed Chapter' }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    return [{ key: '', label: 'All Chapters' }, ...list];
+  }, [chapters]);
+
+  const teamFilterOptions = useMemo(() => {
+    const list = tournamentTeams
+      .map((t) => ({ key: t.id, label: t.name }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    return [{ key: '', label: 'All Teams' }, ...list];
   }, [tournamentTeams]);
+
+  const memberFilterOptions = useMemo(() => {
+    const memberUids = new Set<string>();
+    tournamentTeams.forEach((t) => {
+      (t.memberUids || []).forEach((uid) => memberUids.add(uid));
+    });
+    metricEntries.forEach((e) => {
+      if (e.memberUid) memberUids.add(e.memberUid);
+    });
+
+    const members = Array.from(memberUids)
+      .map((uid) => {
+        const u = allUsers.find((x) => x.uid === uid);
+        return {
+          key: uid,
+          label: u?.name ? `${u.name}${u.businessName ? ` (${u.businessName})` : ''}` : uid,
+        };
+      })
+      .sort((a, b) => a.label.localeCompare(b.label));
+
+    return [{ key: '', label: 'All Members' }, ...members];
+  }, [tournamentTeams, metricEntries, allUsers]);
+
+  // Filtered metric entries according to Time, Chapter, Team, Member, and Search filters
+  const filteredMetricEntries = useMemo(() => {
+    const timeRange = getTimeFilterRange(statTimeFilter, statCustomStart, statCustomEnd);
+
+    return metricEntries.filter((entry) => {
+      // 1. Time filter (same behavior as AdminTransactionScreen)
+      if (timeRange.startMs !== null || timeRange.endMs !== null) {
+        let ms = entry.timestamp && !isNaN(entry.timestamp) && entry.timestamp > 0 ? entry.timestamp : NaN;
+        if (isNaN(ms) && entry.date) {
+          const parsed = parseLocalDate(entry.date) ?? new Date(entry.date);
+          ms = parsed.getTime();
+        }
+        if (isNaN(ms)) return false;
+        if (timeRange.startMs !== null && ms < timeRange.startMs) return false;
+        if (timeRange.endMs !== null && ms > timeRange.endMs) return false;
+      }
+
+      // 2. Chapter filter
+      if (statChapterFilter) {
+        if (entry.chapterId !== statChapterFilter && entry.chapterName !== statChapterFilter) {
+          return false;
+        }
+      }
+
+      // 3. Team filter
+      if (statTeamFilter) {
+        if (entry.teamId !== statTeamFilter) {
+          return false;
+        }
+      }
+
+      // 4. Member filter
+      if (statMemberFilter) {
+        if (entry.memberUid !== statMemberFilter) {
+          return false;
+        }
+      }
+
+      // 5. Search query
+      if (statSearchQuery.trim()) {
+        const q = normalizeTextLower(statSearchQuery);
+        const matches =
+          normalizeTextLower(entry.memberName).includes(q) ||
+          normalizeTextLower(entry.teamName).includes(q) ||
+          normalizeTextLower(entry.chapterName).includes(q) ||
+          normalizeTextLower(entry.description).includes(q) ||
+          normalizeTextLower(entry.typeLabel).includes(q);
+        if (!matches) return false;
+      }
+
+      return true;
+      })
+      .sort((a, b) => {
+        const ptsA = Number(a.awardedPoints) || 0;
+        const ptsB = Number(b.awardedPoints) || 0;
+        if (ptsB !== ptsA) {
+          return ptsB - ptsA;
+        }
+        return (b.timestamp || 0) - (a.timestamp || 0);
+      });
+  }, [
+    metricEntries,
+    statTimeFilter,
+    statCustomStart,
+    statCustomEnd,
+    statChapterFilter,
+    statTeamFilter,
+    statMemberFilter,
+    statSearchQuery,
+  ]);
+
+  const totalMetricAmount = useMemo(() => {
+    return filteredMetricEntries.reduce((sum, e) => sum + (Number(e.rawAmount) || 0), 0);
+  }, [filteredMetricEntries]);
+
+  const totalMetricPoints = useMemo(() => {
+    return filteredMetricEntries.reduce((sum, e) => sum + (Number(e.awardedPoints) || 0), 0);
+  }, [filteredMetricEntries]);
+
+  const handleResetStatFilters = () => {
+    setStatTimeFilter('all');
+    setStatCustomStart('');
+    setStatCustomEnd('');
+    setStatChapterFilter('');
+    setStatTeamFilter('');
+    setStatMemberFilter('');
+    setStatSearchQuery('');
+  };
+
+  const handleExportMetricExcel = async () => {
+    if (!selectedStatMetric || !selectedTournament) return;
+    const meta = STAT_METRIC_TITLES[selectedStatMetric];
+    const isBusiness = selectedStatMetric === 'totalBusiness' || selectedStatMetric === 'refBusiness';
+
+    const excelCols: ExcelColumn[] = [
+      {
+        header: 'Time / Date',
+        key: 'timestamp',
+        getValue: (e: any) => formatEntryDateTime(e.date, e.timestamp),
+      },
+      {
+        header: 'Team',
+        key: 'teamName',
+        getValue: (e: any) => e.teamName || '',
+      },
+      {
+        header: 'Chapter',
+        key: 'chapterName',
+        getValue: (e: any) => e.chapterName || '',
+      },
+      {
+        header: 'Member',
+        key: 'memberName',
+        getValue: (e: any) => e.memberName || '',
+      },
+      {
+        header: 'Details / Description',
+        key: 'description',
+        getValue: (e: any) => e.description || '',
+      },
+    ];
+
+    if (isBusiness) {
+      excelCols.push({
+        header: 'Amount (INR)',
+        key: 'rawAmount',
+        type: 'Number',
+        getValue: (e: any) => Number(e.rawAmount) || 0,
+        includeInTotal: true,
+        totalFormula: 'SUM',
+      });
+    }
+
+    excelCols.push({
+      header: 'Points',
+      key: 'awardedPoints',
+      type: 'Number',
+      getValue: (e: any) => Number(e.awardedPoints) || 0,
+      includeInTotal: true,
+      totalFormula: 'SUM',
+    });
+
+    await downloadExcelSpreadsheet({
+      filename: `BBCN_Tournament_${selectedStatMetric}_${new Date().toISOString().slice(0, 10)}.xls`,
+      sheetName: meta.label.slice(0, 31),
+      title: `${selectedTournament.name} - ${meta.label} Report`,
+      columns: excelCols,
+      data: filteredMetricEntries,
+      includeSummaryRow: true,
+    });
+  };
+
+  // Columns for the stat table in the drilldown view
+  const statTableColumns = useMemo(() => {
+    const isBusinessMetric = selectedStatMetric === 'totalBusiness' || selectedStatMetric === 'refBusiness';
+
+    const cols: any[] = [
+      {
+        key: 'timestamp',
+        label: 'Time / Date',
+        sortable: true,
+        width: 160,
+        render: (item: any) => (
+          <View>
+            <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
+              {formatEntryDateTime(item.date, item.timestamp)}
+            </Text>
+          </View>
+        ),
+      },
+      {
+        key: 'teamName',
+        label: 'Team',
+        sortable: true,
+        width: 140,
+        render: (item: any) => {
+          const team = teams.find((t) => t.id === item.teamId);
+          const teamColor = team?.color || '#2563EB';
+          return (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                backgroundColor: teamColor + '18',
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: borderRadius.md,
+                alignSelf: 'flex-start',
+                borderWidth: 1,
+                borderColor: teamColor + '40',
+              }}
+            >
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: teamColor }} />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: teamColor }}>
+                {item.teamName || 'Team'}
+              </Text>
+            </View>
+          );
+        },
+      },
+      {
+        key: 'chapterName',
+        label: 'Chapter',
+        sortable: true,
+        width: 130,
+        render: (item: any) => (
+          <View
+            style={{
+              backgroundColor: '#F1F5F9',
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              borderRadius: borderRadius.sm,
+              alignSelf: 'flex-start',
+            }}
+          >
+            <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
+              {item.chapterName || 'General'}
+            </Text>
+          </View>
+        ),
+      },
+      {
+        key: 'memberName',
+        label: 'Member',
+        sortable: true,
+        width: 180,
+        render: (item: any) => {
+          const member = allUsers.find((u) => u.uid === item.memberUid);
+          return (
+            <View>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                {item.memberName || 'Member'}
+              </Text>
+              {member?.businessName ? (
+                <Text style={{ fontSize: 11, color: colors.textSecondary }}>
+                  {member.businessName}
+                </Text>
+              ) : null}
+            </View>
+          );
+        },
+      },
+      {
+        key: 'description',
+        label: 'Details / Description',
+        width: 270,
+        render: (item: any) => (
+          <View>
+            <Text style={{ fontSize: 13, color: colors.text }} numberOfLines={2}>
+              {item.description}
+            </Text>
+            {item.typeLabel ? (
+              <Text style={{ fontSize: 11, color: colors.textTertiary, marginTop: 2 }}>
+                {item.typeLabel}
+              </Text>
+            ) : null}
+          </View>
+        ),
+      },
+    ];
+
+    if (isBusinessMetric) {
+      cols.push({
+        key: 'rawAmount',
+        label: 'Amount (₹)',
+        sortable: true,
+        width: 140,
+        render: (item: any) => (
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#16A34A' }}>
+            ₹{Number(item.rawAmount || 0).toLocaleString('en-IN')}
+          </Text>
+        ),
+      });
+    }
+
+    cols.push({
+      key: 'awardedPoints',
+      label: 'Points',
+      sortable: true,
+      width: 110,
+      render: (item: any) => (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: colors.primary }}>
+            {item.awardedPoints}
+          </Text>
+          {item.multiplier && item.multiplier !== 1 ? (
+            <Text style={{ fontSize: 10, color: colors.textTertiary }}>
+              ({item.multiplier}x)
+            </Text>
+          ) : null}
+        </View>
+      ),
+    });
+
+    if (canAdminDelete(adminUser, isGlobalAdmin)) {
+      cols.push({
+        key: 'actions',
+        label: 'Actions',
+        width: 90,
+        render: (item: any) =>
+          item.canDelete ? (
+            <TouchableOpacity
+              onPress={() => setEntryToDelete(item)}
+              style={styles.deleteEntryBtn}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="trash-outline" size={13} color={colors.error} />
+              <Text style={styles.deleteEntryBtnText}>Delete</Text>
+            </TouchableOpacity>
+          ) : null,
+      });
+    }
+
+    return cols;
+  }, [selectedStatMetric, teams, allUsers, adminUser, isGlobalAdmin]);
 
   // Filtered twists for active/selected tournament
   const tournamentTwists = useMemo(() => {
@@ -1036,6 +1609,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
     setLoadingPointsBreakdown(true);
     try {
       const res = await recalculateTournamentScores();
+      updateScoreBreakdownsFromRes(res);
       const tb = res.teams.find((t) => t.teamId === team.id);
       setTeamPointsBreakdown(tb || null);
     } catch (err) {
@@ -1055,6 +1629,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
       await triggerBackgroundSync();
 
       const res = await recalculateTournamentScores();
+      updateScoreBreakdownsFromRes(res);
       if (selectedTeamForPoints) {
         const updatedTb = res.teams.find((t) => t.teamId === selectedTeamForPoints.id);
         setTeamPointsBreakdown(updatedTb || null);
@@ -1140,34 +1715,127 @@ export const AdminGameScreen: React.FC<Props> = () => {
     }
   };
 
+  // Filtered members for misc points multi-select
+  const filteredMiscMembers = useMemo(() => {
+    const q = miscMemberSearch.trim().toLowerCase();
+    if (!q) return allUsers;
+    return allUsers.filter(
+      (u) =>
+        (u.name && u.name.toLowerCase().includes(q)) ||
+        (u.businessName && u.businessName.toLowerCase().includes(q))
+    );
+  }, [allUsers, miscMemberSearch]);
+
+  const toggleMiscMember = (uid: string) => {
+    setMiscTargetMemberUids((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const handleSelectAllFilteredMiscMembers = () => {
+    const filteredUids = filteredMiscMembers.map((u) => u.uid);
+    const allSelected = filteredUids.length > 0 && filteredUids.every((uid) => miscTargetMemberUids.includes(uid));
+    if (allSelected) {
+      setMiscTargetMemberUids((prev) => prev.filter((uid) => !filteredUids.includes(uid)));
+    } else {
+      setMiscTargetMemberUids((prev) => Array.from(new Set([...prev, ...filteredUids])));
+    }
+  };
+
+  // Open Misc Points Modal
+  const openMiscPointsModal = () => {
+    setMiscTargetType('team');
+    setMiscTargetTeamId(tournamentTeams[0]?.id || teams[0]?.id || '');
+    setMiscTargetMemberUids([]);
+    setMiscMemberSearch('');
+    setMiscPointsAmt('50');
+    setMiscReason('');
+    setMiscModalVisible(true);
+  };
+
   // Grant Misc Points by Jay Thakar (Item 38)
   const handleGrantMiscPoints = async () => {
-    if (!miscTargetMemberUid || !miscReason.trim()) {
-      Alert.alert('Required', 'Please select a member and enter a reason for granting points.');
+    const pts = parseInt(miscPointsAmt, 10);
+    if (isNaN(pts) || pts <= 0) {
+      Alert.alert('Required', 'Please enter a valid points amount.');
       return;
     }
 
-    const member = allUsers.find((u) => u.uid === miscTargetMemberUid);
-    const pts = parseInt(miscPointsAmt, 10) || 50;
+    if (miscTargetType === 'team') {
+      if (!miscTargetTeamId) {
+        Alert.alert('Required', 'Please select a team from the dropdown.');
+        return;
+      }
+
+      const targetTeam = teams.find((t) => t.id === miscTargetTeamId);
+      const teamName = targetTeam?.name || 'Team';
+
+      try {
+        setGrantingMisc(true);
+        await grantJayThakarMiscPoints({
+          teamId: miscTargetTeamId,
+          memberName: `${teamName} (Team Award)`,
+          points: pts,
+          reason: miscReason.trim() || `Team Award for ${teamName}`,
+        });
+
+        setMiscModalVisible(false);
+        setMiscTargetMemberUids([]);
+        setMiscMemberSearch('');
+        setMiscTargetTeamId('');
+        setMiscReason('');
+        await triggerBackgroundSync();
+        const scoreRes = await recalculateTournamentScores();
+        updateScoreBreakdownsFromRes(scoreRes);
+
+        Alert.alert(
+          'Points Granted! 🏆',
+          `Successfully granted ${pts} miscellaneous event points to team "${teamName}".`,
+        );
+      } catch {
+        Alert.alert('Error', 'Failed to grant miscellaneous points to team.');
+      } finally {
+        setGrantingMisc(false);
+      }
+      return;
+    }
+
+    // Member option
+    if (miscTargetMemberUids.length === 0) {
+      Alert.alert('Required', 'Please select at least one member.');
+      return;
+    }
+    if (!miscReason.trim()) {
+      Alert.alert('Required', 'Please enter a reason / occasion for granting points.');
+      return;
+    }
 
     try {
       setGrantingMisc(true);
-      await grantJayThakarMiscPoints({
-        memberUid: miscTargetMemberUid,
-        memberName: member?.name || 'Member',
-        teamId: miscTargetTeamId || undefined,
-        points: pts,
-        reason: miscReason.trim(),
-      });
+      for (const uid of miscTargetMemberUids) {
+        const member = allUsers.find((u) => u.uid === uid);
+        const teamId = miscTargetTeamId || member?.gameTeamId || userToTeamMap[uid]?.teamId || undefined;
+        await grantJayThakarMiscPoints({
+          memberUid: uid,
+          memberName: member?.name || 'Member',
+          teamId,
+          points: pts,
+          reason: miscReason.trim(),
+        });
+      }
 
       setMiscModalVisible(false);
-      setMiscTargetMemberUid('');
+      setMiscTargetMemberUids([]);
+      setMiscMemberSearch('');
       setMiscTargetTeamId('');
       setMiscReason('');
-      triggerBackgroundSync();
+      await triggerBackgroundSync();
+      const scoreRes = await recalculateTournamentScores();
+      updateScoreBreakdownsFromRes(scoreRes);
+
       Alert.alert(
-        'Points Granted!',
-        `Successfully granted ${pts} miscellaneous event points by ${JAY_THAKAR_NAME} (${JAY_THAKAR_EMAIL}).`,
+        'Points Granted! ⭐',
+        `Successfully granted ${pts} points each to ${miscTargetMemberUids.length} member(s).`,
       );
     } catch {
       Alert.alert('Error', 'Failed to grant miscellaneous points.');
@@ -1380,6 +2048,54 @@ export const AdminGameScreen: React.FC<Props> = () => {
           totalFormula: 'SUM',
         },
         {
+          header: 'B2B',
+          key: 'b2b',
+          type: 'Number',
+          getValue: (team: any) => team.b2b ?? teamScoreBreakdowns[team.id]?.r2rCount ?? 0,
+          includeInTotal: true,
+          totalFormula: 'SUM',
+        },
+        {
+          header: 'Referrals',
+          key: 'referrals',
+          type: 'Number',
+          getValue: (team: any) => team.referrals ?? teamScoreBreakdowns[team.id]?.referralsCount ?? 0,
+          includeInTotal: true,
+          totalFormula: 'SUM',
+        },
+        {
+          header: 'Total Business (₹)',
+          key: 'totalBusiness',
+          type: 'Number',
+          getValue: (team: any) => team.totalBusiness ?? teamScoreBreakdowns[team.id]?.businessGivenAmount ?? 0,
+          includeInTotal: true,
+          totalFormula: 'SUM',
+        },
+        {
+          header: 'Referral Business (₹)',
+          key: 'refBusiness',
+          type: 'Number',
+          getValue: (team: any) => team.refBusiness ?? teamScoreBreakdowns[team.id]?.refBusinessAmount ?? 0,
+          includeInTotal: true,
+          totalFormula: 'SUM',
+        },
+        {
+          header: 'Visitors',
+          key: 'visitors',
+          type: 'Number',
+          getValue: (team: any) => team.visitors ?? teamScoreBreakdowns[team.id]?.visitorsCount ?? 0,
+          includeInTotal: true,
+          totalFormula: 'SUM',
+        },
+        {
+          header: 'Inductions',
+          key: 'inductions',
+          type: 'Number',
+          getValue: (team: any) => team.inductions ?? teamScoreBreakdowns[team.id]?.inductionsCount ?? 0,
+          includeInTotal: true,
+          totalFormula: 'SUM',
+        },
+        {
           header: 'Points Accumulated',
           key: 'points',
           type: 'Number',
@@ -1570,6 +2286,263 @@ export const AdminGameScreen: React.FC<Props> = () => {
       ),
     },
   ];
+
+  const renderStatDetailView = () => {
+    if (!selectedStatMetric || !selectedTournament) return null;
+    const meta = STAT_METRIC_TITLES[selectedStatMetric];
+    const isBusiness = selectedStatMetric === 'totalBusiness' || selectedStatMetric === 'refBusiness';
+
+    const hasActiveFilters =
+      statTimeFilter !== 'all' ||
+      !!statChapterFilter ||
+      !!statTeamFilter ||
+      !!statMemberFilter ||
+      !!statSearchQuery.trim();
+
+    const distinctTeamsCount = new Set(filteredMetricEntries.map((e) => e.teamId)).size;
+    const distinctMembersCount = new Set(filteredMetricEntries.map((e) => e.memberUid).filter(Boolean)).size;
+
+    return (
+      <AdminLayout
+        title={`${meta.label} — ${selectedTournament.name}`}
+        activeScreen="AdminGame"
+      >
+        {/* Back button & Action buttons */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md, flexWrap: 'wrap', gap: spacing.sm }}>
+          <TouchableOpacity
+            style={styles.backToTournamentsBtn}
+            onPress={() => setSelectedStatMetric(null)}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="arrow-back" size={16} color={colors.primary} />
+            <Text style={styles.backToTournamentsText}>Back to Tournament Overview</Text>
+          </TouchableOpacity>
+
+          <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
+            <TouchableOpacity
+              style={styles.actionBtnMisc}
+              onPress={() => {
+                setLoadingScores(true);
+                recalculateTournamentScores()
+                  .then((scoreRes) => updateScoreBreakdownsFromRes(scoreRes))
+                  .catch(() => {})
+                  .finally(() => setLoadingScores(false));
+              }}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="refresh-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.actionBtnText}>Refresh Scores</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.actionBtnExcel}
+              onPress={handleExportMetricExcel}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="download-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.actionBtnText}>Export Excel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Metric Switcher Bar */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingBottom: spacing.sm, marginBottom: spacing.xs }}
+        >
+          {(Object.keys(STAT_METRIC_TITLES) as StatMetricKey[]).map((key) => {
+            const m = STAT_METRIC_TITLES[key];
+            const isSelected = selectedStatMetric === key;
+            return (
+              <TouchableOpacity
+                key={key}
+                style={[
+                  styles.metricSwitchChip,
+                  isSelected && { backgroundColor: m.color, borderColor: m.color },
+                ]}
+                onPress={() => setSelectedStatMetric(key)}
+                activeOpacity={0.7}
+              >
+                <Ionicons
+                  name={m.icon}
+                  size={16}
+                  color={isSelected ? '#FFFFFF' : m.color}
+                />
+                <Text
+                  style={[
+                    styles.metricSwitchChipText,
+                    isSelected && { color: '#FFFFFF', fontWeight: '700' },
+                  ]}
+                >
+                  {m.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Metric Header Card */}
+        <View style={styles.statMetricHeaderCard}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+            <View style={[styles.statMetricIconCircle, { backgroundColor: meta.bg }]}>
+              <Ionicons name={meta.icon} size={28} color={meta.color} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <Text style={styles.statMetricTitle}>{meta.label}</Text>
+                <View style={[styles.statMetricBadge, { backgroundColor: meta.bg }]}>
+                  <Text style={[styles.statMetricBadgeText, { color: meta.color }]}>
+                    {filteredMetricEntries.length} {filteredMetricEntries.length === 1 ? 'Entry' : 'Entries'}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.statMetricSubtitle}>{meta.subtitle}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Metric Summary KPI Row */}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.md }}>
+          <AdminKPICard
+            title="Matching Entries"
+            value={filteredMetricEntries.length}
+            icon="list-outline"
+            iconColor={meta.color}
+            iconBg={meta.bg}
+          />
+          {isBusiness && (
+            <AdminKPICard
+              title="Total Volume"
+              value={`₹${totalMetricAmount.toLocaleString('en-IN')}`}
+              icon="cash-outline"
+              iconColor="#16A34A"
+              iconBg="#DCFCE7"
+            />
+          )}
+          <AdminKPICard
+            title="Total Points"
+            value={totalMetricPoints.toLocaleString('en-IN')}
+            icon="trophy-outline"
+            iconColor="#F59E0B"
+            iconBg="#FEF3C7"
+          />
+          <AdminKPICard
+            title="Contributing Teams"
+            value={distinctTeamsCount}
+            icon="people-outline"
+            iconColor="#7C3AED"
+            iconBg="#F3E8FF"
+          />
+          <AdminKPICard
+            title="Active Members"
+            value={distinctMembersCount}
+            icon="person-outline"
+            iconColor="#0D9488"
+            iconBg="#CCFBF1"
+          />
+        </View>
+
+        {/* Filters Card Container */}
+        <View style={styles.statFilterCard}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name="filter" size={18} color={colors.primary} />
+              <Text style={{ ...typography.bodySmallMedium, color: colors.text, fontWeight: '700' }}>
+                Filter Entries ({filteredMetricEntries.length} of {metricEntries.length})
+              </Text>
+            </View>
+            {hasActiveFilters && (
+              <TouchableOpacity onPress={handleResetStatFilters} activeOpacity={0.7}>
+                <Text style={{ fontSize: 12, color: colors.error, fontWeight: '700' }}>
+                  Clear All Filters
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* Search bar */}
+          <SearchBar
+            value={statSearchQuery}
+            onChangeText={setStatSearchQuery}
+            placeholder="Search member, team, chapter or details..."
+          />
+
+          {/* Dropdown Filters Row */}
+          <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.md, flexWrap: 'wrap', zIndex: 10 }}>
+            <View style={{ flex: 1, minWidth: 150 }}>
+              <AdminDropdownField
+                label="Chapter"
+                value={statChapterFilter}
+                options={chapterFilterOptions}
+                onSelect={setStatChapterFilter}
+              />
+            </View>
+
+            <View style={{ flex: 1, minWidth: 150 }}>
+              <AdminDropdownField
+                label="Team"
+                value={statTeamFilter}
+                options={teamFilterOptions}
+                onSelect={setStatTeamFilter}
+              />
+            </View>
+
+            <View style={{ flex: 1, minWidth: 150 }}>
+              <AdminDropdownField
+                label="Member"
+                value={statMemberFilter}
+                options={memberFilterOptions}
+                onSelect={setStatMemberFilter}
+                searchable
+                searchPlaceholder="Search member name..."
+              />
+            </View>
+          </View>
+
+          {/* AdminTimeFilterBar (same as AdminTransactionScreen) */}
+          <View style={{ marginTop: spacing.md }}>
+            <AdminTimeFilterBar
+              value={statTimeFilter}
+              onChange={setStatTimeFilter}
+              customStart={statCustomStart}
+              customEnd={statCustomEnd}
+              onCustomStartChange={setStatCustomStart}
+              onCustomEndChange={setStatCustomEnd}
+            />
+          </View>
+        </View>
+
+        {/* Table of Entries */}
+        <AdminDataTable
+          key={`stat_table_${selectedStatMetric}`}
+          columns={statTableColumns}
+          data={filteredMetricEntries}
+          initialSortKey="awardedPoints"
+          initialSortAsc={false}
+          keyExtractor={(item) => item.id}
+          pageSize={15}
+          loading={loadingScores}
+          emptyMessage={`No ${meta.label} entries found matching the selected filters.`}
+        />
+
+        {/* Modal for Deleting Entry (if admin clicks delete) */}
+        <AdminModal
+          visible={!!entryToDelete}
+          title="Delete Awarded Point Entry? 🗑️"
+          message={
+            entryToDelete
+              ? `Are you sure you want to delete this point entry for "${entryToDelete.memberName}"?\n\n• Category: ${entryToDelete.typeLabel}\n• Description: ${entryToDelete.description}\n• Points: ${entryToDelete.awardedPoints} PTS\n• Date: ${entryToDelete.date}\n\nThis will permanently delete the underlying record and deduct the points immediately.`
+              : ''
+          }
+          confirmLabel={deletingEntry ? 'Deleting...' : 'Delete & Deduct Points'}
+          confirmColor={colors.error}
+          onConfirm={handleConfirmDeleteEntry}
+          onCancel={() => setEntryToDelete(null)}
+        />
+      </AdminLayout>
+    );
+  };
 
   if (!selectedTournament) {
     return (
@@ -1776,6 +2749,10 @@ export const AdminGameScreen: React.FC<Props> = () => {
     );
   }
 
+  if (selectedStatMetric && selectedTournament) {
+    return renderStatDetailView();
+  }
+
   return (
     <AdminLayout title={`BBCN Tournament: ${selectedTournament.name}`} activeScreen="AdminGame">
       {/* Back to Tournaments button */}
@@ -1865,7 +2842,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
 
           <TouchableOpacity
             style={styles.actionBtnMisc}
-            onPress={() => setMiscModalVisible(true)}
+            onPress={openMiscPointsModal}
             activeOpacity={0.8}
           >
             <Ionicons name="star" size={16} color="#FFFFFF" />
@@ -1881,6 +2858,58 @@ export const AdminGameScreen: React.FC<Props> = () => {
             <Text style={styles.actionBtnText}>Export Excel (3 Sheets)</Text>
           </TouchableOpacity>
         </View>
+      </View>
+
+      {/* Tournament Stats Cards */}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.lg }}>
+        <AdminKPICard
+          title="B2B"
+          value={tournamentStats.b2b}
+          icon="chatbubbles-outline"
+          iconColor="#2563EB"
+          iconBg="#DBEAFE"
+          onPress={() => setSelectedStatMetric('b2b')}
+        />
+        <AdminKPICard
+          title="Referrals"
+          value={tournamentStats.referrals}
+          icon="swap-horizontal-outline"
+          iconColor="#7C3AED"
+          iconBg="#F3E8FF"
+          onPress={() => setSelectedStatMetric('referrals')}
+        />
+        <AdminKPICard
+          title="Total Business"
+          value={`₹${tournamentStats.totalBusiness.toLocaleString('en-IN')}`}
+          icon="cash-outline"
+          iconColor="#16A34A"
+          iconBg="#DCFCE7"
+          onPress={() => setSelectedStatMetric('totalBusiness')}
+        />
+        <AdminKPICard
+          title="Referral Business"
+          value={`₹${tournamentStats.refBusiness.toLocaleString('en-IN')}`}
+          icon="trending-up-outline"
+          iconColor="#0D9488"
+          iconBg="#CCFBF1"
+          onPress={() => setSelectedStatMetric('refBusiness')}
+        />
+        <AdminKPICard
+          title="Visitors"
+          value={tournamentStats.visitors}
+          icon="eye-outline"
+          iconColor="#D97706"
+          iconBg="#FEF3C7"
+          onPress={() => setSelectedStatMetric('visitors')}
+        />
+        <AdminKPICard
+          title="Inductions"
+          value={tournamentStats.inductions}
+          icon="shield-checkmark-outline"
+          iconColor="#DC2626"
+          iconBg="#FEE2E2"
+          onPress={() => setSelectedStatMetric('inductions')}
+        />
       </View>
 
       {/* Tabs */}
@@ -2049,11 +3078,83 @@ export const AdminGameScreen: React.FC<Props> = () => {
                 },
               },
               {
+                key: 'b2b',
+                label: 'B2B',
+                sortable: true,
+                width: 80,
+                render: (item: any) => (
+                  <Text style={{ fontWeight: '700', color: colors.text }}>
+                    {item.b2b ?? teamScoreBreakdowns[item.id]?.r2rCount ?? 0}
+                  </Text>
+                ),
+              },
+              {
+                key: 'referrals',
+                label: 'Referrals',
+                sortable: true,
+                width: 95,
+                render: (item: any) => (
+                  <Text style={{ fontWeight: '700', color: colors.text }}>
+                    {item.referrals ?? teamScoreBreakdowns[item.id]?.referralsCount ?? 0}
+                  </Text>
+                ),
+              },
+              {
+                key: 'totalBusiness',
+                label: 'Total Business',
+                sortable: true,
+                width: 130,
+                render: (item: any) => {
+                  const amt = item.totalBusiness ?? teamScoreBreakdowns[item.id]?.businessGivenAmount ?? 0;
+                  return (
+                    <Text style={{ fontWeight: '700', color: '#16A34A' }}>
+                      ₹{amt.toLocaleString('en-IN')}
+                    </Text>
+                  );
+                },
+              },
+              {
+                key: 'refBusiness',
+                label: 'Referral Business',
+                sortable: true,
+                width: 140,
+                render: (item: any) => {
+                  const amt = item.refBusiness ?? teamScoreBreakdowns[item.id]?.refBusinessAmount ?? 0;
+                  return (
+                    <Text style={{ fontWeight: '700', color: '#0D9488' }}>
+                      ₹{amt.toLocaleString('en-IN')}
+                    </Text>
+                  );
+                },
+              },
+              {
+                key: 'visitors',
+                label: 'Visitors',
+                sortable: true,
+                width: 85,
+                render: (item: any) => (
+                  <Text style={{ fontWeight: '700', color: colors.text }}>
+                    {item.visitors ?? teamScoreBreakdowns[item.id]?.visitorsCount ?? 0}
+                  </Text>
+                ),
+              },
+              {
+                key: 'inductions',
+                label: 'Inductions',
+                sortable: true,
+                width: 95,
+                render: (item: any) => (
+                  <Text style={{ fontWeight: '700', color: colors.text }}>
+                    {item.inductions ?? teamScoreBreakdowns[item.id]?.inductionsCount ?? 0}
+                  </Text>
+                ),
+              },
+              {
                 key: 'points',
                 label: 'Points',
                 sortable: true,
                 width: 110,
-                render: (item: GameTeam) => (
+                render: (item: any) => (
                   <Text style={{ ...typography.bodySmallMedium, color: colors.primary, fontWeight: '800' }}>
                     {item.points || 0}
                   </Text>
@@ -2302,7 +3403,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
             </View>
             <TouchableOpacity
               style={styles.actionBtnMisc}
-              onPress={() => setMiscModalVisible(true)}
+              onPress={openMiscPointsModal}
             >
               <Ionicons name="add" size={16} color="#FFFFFF" />
               <Text style={styles.actionBtnText}>Grant Points</Text>
@@ -2533,57 +3634,221 @@ export const AdminGameScreen: React.FC<Props> = () => {
       <AdminModal
         visible={miscModalVisible}
         title={`Grant Miscellaneous Points — ${JAY_THAKAR_NAME}`}
-        confirmLabel={grantingMisc ? 'Granting...' : 'Grant Points'}
+        confirmLabel={
+          grantingMisc
+            ? 'Granting...'
+            : miscTargetType === 'member' && miscTargetMemberUids.length > 1
+            ? `Grant to ${miscTargetMemberUids.length} Members`
+            : 'Grant Points'
+        }
         confirmColor={colors.success}
         onConfirm={handleGrantMiscPoints}
         onCancel={() => setMiscModalVisible(false)}
+        maxWidth={540}
       >
-        <ScrollView style={{ maxHeight: 420 }}>
+        <ScrollView style={{ maxHeight: 460 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
           <View style={styles.authBadge}>
             <Ionicons name="checkmark-circle" size={16} color="#047857" />
             <Text style={styles.authBadgeText}>Authorized Grantor: {JAY_THAKAR_NAME} ({JAY_THAKAR_EMAIL})</Text>
           </View>
 
+          {/* Radio Button: Team vs Members Individually */}
           <View style={{ marginTop: spacing.md }}>
-            <AdminDropdownField
-              label="Recipient Member *"
-              value={miscTargetMemberUid}
-              options={allUsers.map((u) => ({ key: u.uid, label: `${u.name} (${u.businessName || 'Member'})` }))}
-              onSelect={(uid) => {
-                setMiscTargetMemberUid(uid);
-                const user = allUsers.find((u) => u.uid === uid);
-                if (user?.gameTeamId) setMiscTargetTeamId(user.gameTeamId);
-              }}
-            />
+            <Text style={{ ...typography.bodySmallMedium, color: colors.text, marginBottom: spacing.xs }}>
+              Grant Points To: *
+            </Text>
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <TouchableOpacity
+                accessibilityRole="radio"
+                accessibilityState={{ selected: miscTargetType === 'team' }}
+                style={[styles.miscRadioOption, miscTargetType === 'team' && styles.miscRadioOptionSelected]}
+                onPress={() => {
+                  setMiscTargetType('team');
+                  if (!miscTargetTeamId) {
+                    setMiscTargetTeamId(tournamentTeams[0]?.id || teams[0]?.id || '');
+                  }
+                }}
+              >
+                <Ionicons
+                  name={miscTargetType === 'team' ? 'radio-button-on' : 'radio-button-off'}
+                  size={18}
+                  color={miscTargetType === 'team' ? colors.primary : colors.textSecondary}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.miscRadioOptionTitle}>Team</Text>
+                  <Text style={styles.miscRadioOptionSub}>Direct to team</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                accessibilityRole="radio"
+                accessibilityState={{ selected: miscTargetType === 'member' }}
+                style={[styles.miscRadioOption, miscTargetType === 'member' && styles.miscRadioOptionSelected]}
+                onPress={() => {
+                  setMiscTargetType('member');
+                  setMiscTargetTeamId('');
+                }}
+              >
+                <Ionicons
+                  name={miscTargetType === 'member' ? 'radio-button-on' : 'radio-button-off'}
+                  size={18}
+                  color={miscTargetType === 'member' ? colors.primary : colors.textSecondary}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.miscRadioOptionTitle}>Members Individually</Text>
+                  <Text style={styles.miscRadioOptionSub}>Single or multiple</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
           </View>
 
-          <View style={{ marginTop: spacing.md }}>
-            <AdminDropdownField
-              label="Recipient Team (Optional)"
-              value={miscTargetTeamId}
-              options={[{ key: '', label: 'No team (Personal points only)' }, ...teams.map((t) => ({ key: t.id, label: t.name }))]}
-              onSelect={setMiscTargetTeamId}
-            />
-          </View>
+          {miscTargetType === 'team' ? (
+            /* TEAM OPTION: Dropdown to select team + points amount field */
+            <>
+              <View style={{ marginTop: spacing.md }}>
+                <AdminDropdownField
+                  label="Select Team *"
+                  value={miscTargetTeamId}
+                  options={(tournamentTeams.length > 0 ? tournamentTeams : teams).map((t) => ({
+                    key: t.id,
+                    label: t.name,
+                  }))}
+                  onSelect={setMiscTargetTeamId}
+                />
+              </View>
 
-          <View style={{ marginTop: spacing.md }}>
-            <AdminFormField
-              label="Points Amount *"
-              value={miscPointsAmt}
-              onChangeText={setMiscPointsAmt}
-              keyboardType="numeric"
-              placeholder="e.g. 50, 100, 200"
-            />
-          </View>
+              <View style={{ marginTop: spacing.md }}>
+                <AdminFormField
+                  label="Points Amount *"
+                  value={miscPointsAmt}
+                  onChangeText={setMiscPointsAmt}
+                  keyboardType="numeric"
+                  placeholder="e.g. 50, 100, 200"
+                />
+              </View>
+            </>
+          ) : (
+            /* MEMBER OPTION: Multi-select member list + optional recipient team + points amount + reason */
+            <>
+              <View style={{ marginTop: spacing.md }}>
+                <Text style={{ ...typography.bodySmallMedium, color: colors.text, marginBottom: 4 }}>
+                  Recipient Members * ({miscTargetMemberUids.length} selected)
+                </Text>
 
-          <View style={{ marginTop: spacing.md }}>
-            <AdminFormField
-              label="Reason / Occasion *"
-              value={miscReason}
-              onChangeText={setMiscReason}
-              placeholder="e.g. Special festival host, exceptional cross-chapter referral"
-            />
-          </View>
+                {/* Search bar */}
+                <View style={styles.miscMemberSearchRow}>
+                  <Ionicons name="search" size={16} color={colors.textSecondary} />
+                  <TextInput
+                    style={styles.miscMemberSearchInput}
+                    placeholder="Search by name or business..."
+                    placeholderTextColor={colors.textSecondary}
+                    value={miscMemberSearch}
+                    onChangeText={setMiscMemberSearch}
+                  />
+                  {miscMemberSearch.length > 0 && (
+                    <TouchableOpacity onPress={() => setMiscMemberSearch('')}>
+                      <Ionicons name="close-circle" size={16} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {/* Quick actions */}
+                <View style={styles.miscMemberActionRow}>
+                  <Text style={styles.miscMemberCountText}>
+                    Showing {filteredMiscMembers.length} member{filteredMiscMembers.length === 1 ? '' : 's'}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: spacing.md }}>
+                    <TouchableOpacity onPress={handleSelectAllFilteredMiscMembers}>
+                      <Text style={styles.miscMemberActionLink}>
+                        {filteredMiscMembers.length > 0 &&
+                        filteredMiscMembers.every((m) => miscTargetMemberUids.includes(m.uid))
+                          ? 'Deselect Filtered'
+                          : 'Select Filtered'}
+                      </Text>
+                    </TouchableOpacity>
+                    {miscTargetMemberUids.length > 0 && (
+                      <TouchableOpacity onPress={() => setMiscTargetMemberUids([])}>
+                        <Text style={[styles.miscMemberActionLink, { color: colors.error }]}>Clear All</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+
+                {/* Scrollable list */}
+                <ScrollView
+                  style={styles.miscMemberList}
+                  nestedScrollEnabled
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {filteredMiscMembers.length === 0 ? (
+                    <Text style={styles.miscMemberEmptyText}>No members match "{miscMemberSearch}"</Text>
+                  ) : (
+                    filteredMiscMembers.map((u) => {
+                      const isSelected = miscTargetMemberUids.includes(u.uid);
+                      const userTeamName = userToTeamMap[u.uid]?.teamName;
+                      return (
+                        <TouchableOpacity
+                          key={u.uid}
+                          style={[styles.miscMemberItem, isSelected && styles.miscMemberItemSelected]}
+                          onPress={() => toggleMiscMember(u.uid)}
+                          activeOpacity={0.7}
+                        >
+                          <Ionicons
+                            name={isSelected ? 'checkbox' : 'square-outline'}
+                            size={18}
+                            color={isSelected ? colors.primary : colors.textSecondary}
+                          />
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.miscMemberItemName, isSelected && styles.miscMemberItemNameSelected]}>
+                              {u.name}
+                            </Text>
+                            <Text style={styles.miscMemberItemSub}>
+                              {u.businessName || 'Member'}
+                              {userTeamName ? ` • ${userTeamName}` : ''}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })
+                  )}
+                </ScrollView>
+              </View>
+
+              <View style={{ marginTop: spacing.md }}>
+                <AdminDropdownField
+                  label="Recipient Team (Optional)"
+                  value={miscTargetTeamId}
+                  options={[
+                    { key: '', label: "Auto (Each member's assigned team)" },
+                    ...(tournamentTeams.length > 0 ? tournamentTeams : teams).map((t) => ({
+                      key: t.id,
+                      label: t.name,
+                    })),
+                  ]}
+                  onSelect={setMiscTargetTeamId}
+                />
+              </View>
+
+              <View style={{ marginTop: spacing.md }}>
+                <AdminFormField
+                  label="Points Amount *"
+                  value={miscPointsAmt}
+                  onChangeText={setMiscPointsAmt}
+                  keyboardType="numeric"
+                  placeholder="e.g. 50, 100, 200"
+                />
+              </View>
+
+              <View style={{ marginTop: spacing.md }}>
+                <AdminFormField
+                  label="Reason / Occasion *"
+                  value={miscReason}
+                  onChangeText={setMiscReason}
+                  placeholder="e.g. Special festival host, exceptional cross-chapter referral"
+                />
+              </View>
+            </>
+          )}
         </ScrollView>
       </AdminModal>
 
@@ -3678,6 +4943,106 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  miscRadioOption: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: spacing.sm,
+    borderRadius: borderRadius.md,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    backgroundColor: '#FFFFFF',
+  },
+  miscRadioOptionSelected: {
+    borderColor: colors.primary,
+    backgroundColor: '#EFF6FF',
+  },
+  miscRadioOptionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  miscRadioOptionSub: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    marginTop: 1,
+  },
+  miscMemberSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.sm,
+    height: 38,
+    marginBottom: 6,
+  },
+  miscMemberSearchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.text,
+    paddingVertical: 0,
+  },
+  miscMemberActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  miscMemberCountText: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  miscMemberActionLink: {
+    fontSize: 12,
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  miscMemberList: {
+    maxHeight: 180,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: borderRadius.md,
+    backgroundColor: '#FAFAFA',
+  },
+  miscMemberEmptyText: {
+    padding: spacing.md,
+    fontSize: 12,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    fontStyle: 'italic',
+  },
+  miscMemberItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    backgroundColor: '#FFFFFF',
+  },
+  miscMemberItemSelected: {
+    backgroundColor: '#EFF6FF',
+  },
+  miscMemberItemName: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  miscMemberItemNameSelected: {
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  miscMemberItemSub: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    marginTop: 1,
+  },
   authBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -4237,5 +5602,62 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: colors.textSecondary,
+  },
+  metricSwitchChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: borderRadius.md,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  metricSwitchChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  statMetricHeaderCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: borderRadius.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  statMetricIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statMetricTitle: {
+    ...typography.h3,
+    color: colors.text,
+  },
+  statMetricSubtitle: {
+    ...typography.bodySmall,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  statMetricBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: borderRadius.sm,
+  },
+  statMetricBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  statFilterCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: borderRadius.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
   },
 });

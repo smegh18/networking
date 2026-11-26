@@ -4,8 +4,6 @@ import type { BusinessConfig, User } from '../types';
 import {
   APP_CONFIG_PATH,
   EMPTY_BUSINESS_CONFIG,
-  fetchCollection,
-  fetchRecord,
   normalizeBusinessConfig,
   subscribeToCollection,
   subscribeToPath,
@@ -34,19 +32,8 @@ export function useRealtimeCollection<T>(path: string, idKey: string = 'id') {
       },
       idKey,
     );
-
-    void fetchCollection<T>(path, idKey)
-      .then((nextItems) => {
-        if (!cancelled) {
-          setItems(nextItems);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
+    // No extra get(): the listener already delivers the first value (and the fallback on error),
+    // and a parallel get() re-downloaded the whole collection on every mount.
 
     return () => {
       cancelled = true;
@@ -112,19 +99,6 @@ export function useRealtimeRecord<T>(path: string, fallback: T) {
       },
       fallback,
     );
-
-    void fetchRecord<T>(path)
-      .then((nextValue) => {
-        if (!cancelled) {
-          setValue(nextValue ?? fallback);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
 
     return () => {
       cancelled = true;

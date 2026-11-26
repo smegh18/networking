@@ -30,6 +30,30 @@ const deleteIncompleteRegistrationCallable = httpsCallable<void, { success: bool
   functions,
   'deleteIncompleteRegistration'
 );
+const getJsAuthTokenCallable = httpsCallable<{ idToken: string }, { token: string }>(functions, 'getJsAuthToken');
+
+let jsAuthSync: Promise<void> = Promise.resolve();
+
+/**
+ * Native only: sign the JS SDK (used for the database and Cloud Functions) in as the user signed
+ * in through React Native Firebase. Without this, DB rules (auth != null) deny every read.
+ */
+export function syncJsAuthWithNative(): Promise<void> {
+  if (Platform.OS === 'web') return Promise.resolve();
+  // Chained, so each call compares against the native user after any earlier sync has finished.
+  jsAuthSync = jsAuthSync.catch(() => {}).then(async () => {
+    const nativeUser = require('./authNative').getCurrentUserNative();
+    if (!nativeUser) {
+      if (auth.currentUser) await firebaseSignOut(auth);
+      return;
+    }
+    if (auth.currentUser?.uid === nativeUser.uid) return;
+    const idToken: string = await nativeUser.getIdToken();
+    const { data } = await getJsAuthTokenCallable({ idToken });
+    await signInWithCustomToken(auth, data.token);
+  });
+  return jsAuthSync;
+}
 
 /**
  * Send a 6-digit OTP to the user's email (via Cloud Function).
@@ -152,6 +176,7 @@ export async function signOut(): Promise<void> {
   if (Platform.OS !== 'web') {
     const { signOutNative } = require('./authNative');
     await signOutNative();
+    await firebaseSignOut(auth);
     return;
   }
   await firebaseSignOut(auth);
@@ -184,7 +209,9 @@ export function onAuthStateChanged(
 ): () => void {
   if (Platform.OS !== 'web') {
     const { onAuthStateChangedNative } = require('./authNative');
-    return onAuthStateChangedNative((user: unknown) => {
+    return onAuthStateChangedNative(async (user: unknown) => {
+      // Sign the JS SDK in first so listeners can read the database.
+      await syncJsAuthWithNative().catch((err) => console.warn('[auth] JS auth sync failed:', err));
       const fn = typeof callback === 'function' ? callback : callback.next;
       if (fn) fn(user as unknown as FirebaseUser | null);
     });

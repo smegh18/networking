@@ -14,7 +14,8 @@ const me = (x) =>
 const same = (field) => `newData.child('${field}').val() === data.child('${field}').val()`;
 const val = (node, field) => `${node}.child('${field}').val()`;
 const all = (...xs) => xs.map((x) => `(${x})`).join(' && ');
-const any = (...xs) => xs.map((x) => `(${x})`).join(' || ');
+// Outer parens matter: callers write `${SIGNED_IN} && ${any(...)}`, and `&&` binds tighter than `||`.
+const any = (...xs) => `(${xs.map((x) => `(${x})`).join(' || ')})`;
 const adminOnly = { '.write': `${SIGNED_IN} && ${ADMIN}` };
 
 const PRIVILEGED_USER_FIELDS = ['role', 'leadershipRole', 'isActive', 'gameRole', 'gamePoints', 'gameTeamId', 'gameJoinedAt'];
@@ -25,9 +26,11 @@ const users = {
       ADMIN,
       // edit my own profile, privileged fields unchanged
       all('data.exists()', 'newData.exists()', me('$uid'), ...PRIVILEGED_USER_FIELDS.map(same)),
-      // self-registration: inactive member only
+      // self-registration: inactive member only. The record may already hold the stub that
+      // onAuthUserCreated/syncMyAccount writes (no role, not complete) before the form is submitted.
       all(
-        '!data.exists()', '$uid === auth.uid',
+        "!data.exists() || (data.child('profileComplete').val() !== true && !data.child('role').exists())",
+        '$uid === auth.uid',
         "!newData.child('role').exists() || newData.child('role').val() === 'member'",
         "!newData.child('leadershipRole').exists() || newData.child('leadershipRole').val() === 'member'",
         "newData.child('isActive').val() !== true",
@@ -136,6 +139,7 @@ const notifications = {
 };
 
 const events = {
+  '.indexOn': ['date'], // checkEventReminders queries upcoming events by date
   $eventId: {
     '.write': `${SIGNED_IN} && ${any(ADMIN, "!data.exists() && newData.child('status').val() === 'pending'")}`,
     ...Object.fromEntries(

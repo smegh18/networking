@@ -4,6 +4,7 @@ import { rtdb } from '../../firebase.config';
 import { useAuthStore } from '../stores/authStore';
 import { clearPendingRegistration, getPendingRegistration } from '../services/onboarding/pendingRegistration';
 import { deleteCurrentUser, getCurrentUser, signOut } from '../services/firebase/auth';
+import { resolveUserProfileForFirebaseUser } from '../services/firebase/userProfile';
 
 /**
  * If the app was closed mid-registration (before reaching the dashboard),
@@ -25,6 +26,20 @@ export function usePendingRegistrationCleanup() {
 
       const authUser = getCurrentUser();
       if (!authUser || authUser.uid !== pending.uid) {
+        await clearPendingRegistration();
+        return;
+      }
+
+      // Never discard an existing member: the flag can outlive a finished registration, or be set
+      // for a member sent to Register after a failed profile read. Only an unfinished or missing
+      // profile is discarded (legacy records without profileComplete count as finished).
+      let profile;
+      try {
+        profile = await resolveUserProfileForFirebaseUser(authUser);
+      } catch {
+        return; // can't read the profile: keep the flag, decide on a later launch
+      }
+      if (profile && profile.profileComplete !== false) {
         await clearPendingRegistration();
         return;
       }

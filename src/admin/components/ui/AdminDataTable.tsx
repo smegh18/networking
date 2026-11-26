@@ -25,6 +25,10 @@ interface AdminDataTableProps<T> {
   paginate?: boolean;
   /** Stretch table to full container width (at least column sum) */
   fullWidth?: boolean;
+  /** Initial column key to sort by */
+  initialSortKey?: string;
+  /** Initial sort direction: true for ascending (A-Z, 0-9), false for descending (Z-A, 9-0) */
+  initialSortAsc?: boolean;
 }
 
 export function AdminDataTable<T>({
@@ -38,9 +42,11 @@ export function AdminDataTable<T>({
   onRowPress,
   paginate = true,
   fullWidth = false,
+  initialSortKey,
+  initialSortAsc = true,
 }: AdminDataTableProps<T>) {
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortAsc, setSortAsc] = useState(true);
+  const [sortKey, setSortKey] = useState<string | null>(initialSortKey ?? null);
+  const [sortAsc, setSortAsc] = useState(initialSortAsc);
   const [page, setPage] = useState(0);
 
   const actionsColumnWidth = fullWidth ? 180 : 120;
@@ -57,8 +63,13 @@ export function AdminDataTable<T>({
     return [...data].sort((a, b) => {
       const aVal = (a as any)[sortKey] ?? '';
       const bVal = (b as any)[sortKey] ?? '';
+      if (typeof aVal === 'number' || typeof bVal === 'number') {
+        const numA = Number(aVal) || 0;
+        const numB = Number(bVal) || 0;
+        return sortAsc ? numA - numB : numB - numA;
+      }
       if (typeof aVal === 'string') {
-        return sortAsc ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+        return sortAsc ? aVal.localeCompare(String(bVal)) : String(bVal).localeCompare(aVal);
       }
       return sortAsc ? aVal - bVal : bVal - aVal;
     });

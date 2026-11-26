@@ -18,7 +18,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { sendPhoneOtp, getRecaptchaContainerId, resetWebRecaptchaVerifier } from '../../services/firebase/phoneAuth';
 import type { PhoneOtpResult } from '../../services/firebase/phoneAuth';
-import { checkIdentifiersAvailability, getCurrentUser, onAuthStateChanged, signOut as appSignOut } from '../../services/firebase/auth';
+import { checkIdentifiersAvailability, getCurrentUser, onAuthStateChanged, signOut as appSignOut, syncJsAuthWithNative } from '../../services/firebase/auth';
 import { findUserProfileByPhone, resolveUserProfileForFirebaseUser } from '../../services/firebase/userProfile';
 import { setPendingRegistration } from '../../services/onboarding/pendingRegistration';
 import { useAuthStore } from '../../stores/authStore';
@@ -183,6 +183,7 @@ const PhoneLoginScreen: React.FC<Props> = ({ navigation, route }) => {
     try {
       matchedProfile = await withTimeout(
         (async () => {
+          await syncJsAuthWithNative(); // the profile reads below need the JS SDK signed in
           const directProfile = await resolveUserProfileForFirebaseUser(resolvedFirebaseUser);
           if (directProfile) return directProfile;
           return findUserProfileByPhone(firebaseUser.phoneNumber || session.phoneE164);

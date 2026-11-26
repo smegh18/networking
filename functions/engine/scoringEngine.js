@@ -6,9 +6,11 @@ exports.getRoleMultiplier = getRoleMultiplier;
 exports.resolveTournamentRole = resolveTournamentRole;
 exports.calculateR2RPoints = calculateR2RPoints;
 exports.calculateVisitorPoints = calculateVisitorPoints;
+exports.getInductionBase = getInductionBase;
 exports.calculateInsideBusinessPoints = calculateInsideBusinessPoints;
 exports.calculateReferralPoints = calculateReferralPoints;
 exports.calculateReferenceBusinessPoints = calculateReferenceBusinessPoints;
+exports.parseEventStartTimeMs = parseEventStartTimeMs;
 exports.calculateChapterMeetingPoints = calculateChapterMeetingPoints;
 exports.calculateCrossTeamMeetingBonus = calculateCrossTeamMeetingBonus;
 exports.calculateMiscActivityPoints = calculateMiscActivityPoints;
@@ -102,6 +104,33 @@ function calculateVisitorPoints(options) {
     }
     return Math.round(base * multiplier);
 }
+const INDUCTION_WINDOW_MS = 72 * 60 * 60 * 1000;
+const lastTenDigits = (s) => (s || '').replace(/\D/g, '').slice(-10);
+/**
+ * Base induction points for a new member, from whether (and when) they visited a meeting first.
+ * A visit is an 'attended' visitor invite whose phone (last 10 digits) or email matches the member.
+ *   joined within 72h of that meeting -> 10,000; joined later -> 5,000; never visited -> 4,000.
+ */
+function getInductionBase(member, visitors, eventDates) {
+    const phone = lastTenDigits(member.phone);
+    const email = (member.email || '').trim().toLowerCase();
+    const meetingTimes = visitors
+        .filter((v) => v.status === 'attended' && ((phone.length === 10 && lastTenDigits(v.contactNumber) === phone) ||
+        (!!email && (v.email || '').trim().toLowerCase() === email)))
+        .map((v) => Date.parse((v.eventId && eventDates[v.eventId]) || v.createdAt || ''))
+        .filter((t) => !Number.isNaN(t));
+    if (meetingTimes.length === 0) {
+        return { base: exports.INDUCTION_WITHOUT_MEETING_POINTS, label: 'no meeting visit' };
+    }
+    const joinedAt = Date.parse(member.createdAt || '');
+    // Latest visit before joining counts; an unknown join date gets the benefit of the doubt.
+    const visitsBefore = meetingTimes.filter((t) => Number.isNaN(joinedAt) || t <= joinedAt);
+    const meeting = visitsBefore.length ? Math.max(...visitsBefore) : Math.min(...meetingTimes);
+    const within = Number.isNaN(joinedAt) || joinedAt - meeting <= INDUCTION_WINDOW_MS;
+    return within
+        ? { base: exports.INDUCTION_WITHIN_72H, label: 'within 72h of meeting' }
+        : { base: exports.VISITOR_WITH_INDUCTION_AFTER_72H, label: 'after 72h of meeting' };
+}
 /**
  * Inside Business Points (Direct Business Given)
  * Slabs from POINT STRUCTURE.xlsx:
@@ -186,8 +215,34 @@ exports.MEETING_WITHOUT_BOTH_PENALTY = -1000;
 exports.MEETING_AFTER_730_PENALTY = -300;
 exports.MEETING_AFTER_745_PENALTY = -700;
 exports.MEETING_ABSENT_PENALTY = -2000;
+function parseEventStartTimeMs(eventStartTime) {
+    if (!eventStartTime)
+        return null;
+    if (typeof eventStartTime === 'number')
+        return Number.isNaN(eventStartTime) ? null : eventStartTime;
+    const direct = new Date(eventStartTime).getTime();
+    if (!Number.isNaN(direct))
+        return direct;
+    const match = String(eventStartTime).trim().match(/^(\d{4}-\d{2}-\d{2})[T\s]+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?m\.?)?$/i);
+    if (match) {
+        const [, datePart, hStr, mStr, meridiem] = match;
+        let hours = Number(hStr);
+        const minutes = Number(mStr);
+        const meri = meridiem?.[0].toLowerCase();
+        if (meri) {
+            if (hours < 1 || hours > 12)
+                return null;
+            hours = (hours % 12) + (meri === 'p' ? 12 : 0);
+        }
+        const hh = String(hours).padStart(2, '0');
+        const mm = String(minutes).padStart(2, '0');
+        const ms = new Date(`${datePart}T${hh}:${mm}:00`).getTime();
+        return Number.isNaN(ms) ? null : ms;
+    }
+    return null;
+}
 function calculateChapterMeetingPoints(options) {
-    const { status, recordedAt, hasBadge = true, hasDressCode = true, isSubstitute = false, multiplier = 1.0, } = options;
+    const { status, recordedAt, hasBadge = true, hasDressCode = true, isSubstitute = false, multiplier = 1.0, eventStartTime, } = options;
     if (status === 'absent') {
         return {
             netPoints: Math.round(exports.MEETING_ABSENT_PENALTY * multiplier),
@@ -214,17 +269,42 @@ function calculateChapterMeetingPoints(options) {
     if (recordedAt) {
         const date = new Date(recordedAt);
         if (!Number.isNaN(date.getTime())) {
-            // Convert to IST (UTC+5:30)
-            const istHours = (date.getUTCHours() + 5 + Math.floor((date.getUTCMinutes() + 30) / 60)) % 24;
-            const istMinutes = (date.getUTCMinutes() + 30) % 60;
-            if (istHours > 7 || (istHours === 7 && istMinutes > 45)) {
-                latePenalty = 700;
+            let isLate = status === 'late';
+            let isSevereLate = false;
+            const startMs = parseEventStartTimeMs(eventStartTime);
+            if (startMs) {
+                const recordedMs = date.getTime();
+                const diffMinutes = (recordedMs - startMs) / (60 * 1000);
+                if (status === 'present') {
+                    isLate = diffMinutes > 15;
+                }
+                else if (status === 'late') {
+                    isLate = true;
+                }
+                if (diffMinutes > 45) {
+                    isSevereLate = true;
+                }
             }
-            else if (istHours === 7 && istMinutes > 30) {
-                latePenalty = 300;
+            else {
+                // Fallback: Convert to IST (UTC+5:30)
+                const istHours = (date.getUTCHours() + 5 + Math.floor((date.getUTCMinutes() + 30) / 60)) % 24;
+                const istMinutes = (date.getUTCMinutes() + 30) % 60;
+                if (istHours > 7 || (istHours === 7 && istMinutes > 45)) {
+                    isLate = true;
+                    isSevereLate = true;
+                }
+                else if (istHours === 7 && istMinutes > 30) {
+                    isLate = true;
+                }
+                else if (status === 'late') {
+                    isLate = true;
+                }
+                else {
+                    isLate = false;
+                }
             }
-            else if (status === 'late') {
-                latePenalty = 300;
+            if (isLate) {
+                latePenalty = isSevereLate ? 700 : 300;
             }
         }
         else if (status === 'late') {
@@ -731,14 +811,17 @@ function computeTournamentScores(raw, now = Date.now()) {
             });
         }
     });
-    // 5. Process Inductions (Sponsored Members - 10,000 pts base * multiplier)
+    // 5. Process Inductions (Sponsored Members - 10,000 / 5,000 / 4,000 base * multiplier)
+    const eventDates = {};
+    allEvents.forEach((ev) => { eventDates[ev.id] = ev.date; });
     allUsers.forEach((u) => {
         if (u.sponsoredByUid && memberBreakdowns[u.sponsoredByUid]) {
             const sponsor = memberBreakdowns[u.sponsoredByUid];
             const actTime = getActivityTimestamp(u);
             const dateStr = u.createdAt || 'N/A';
             if (sponsor.teamId && actTime >= sponsor.joinedAtTimestamp) {
-                const pts = Math.round(exports.INDUCTION_WITHIN_72H * sponsor.multiplier);
+                const induction = getInductionBase(u, allVisitors, eventDates);
+                const pts = Math.round(induction.base * sponsor.multiplier);
                 sponsor.inductionsCount += 1;
                 sponsor.inductionsPoints += pts;
                 sponsor.awardedEntries.push({
@@ -749,8 +832,8 @@ function computeTournamentScores(raw, now = Date.now()) {
                     memberName: sponsor.name,
                     teamId: sponsor.teamId,
                     teamName: sponsor.teamName,
-                    description: `Sponsored new member ${u.name}${u.businessName ? ` (${u.businessName})` : ''}`,
-                    basePoints: exports.INDUCTION_WITHIN_72H,
+                    description: `Sponsored new member ${u.name}${u.businessName ? ` (${u.businessName})` : ''} - ${induction.label}`,
+                    basePoints: induction.base,
                     multiplier: sponsor.multiplier,
                     awardedPoints: pts,
                     date: dateStr,
@@ -778,6 +861,7 @@ function computeTournamentScores(raw, now = Date.now()) {
                         hasDressCode: record.hasDressCode !== false,
                         isSubstitute: record.isSubstitute === true,
                         multiplier: member.multiplier,
+                        eventStartTime: ev.date && ev.time ? `${String(ev.date).split('T')[0]}T${ev.time}` : ev.date,
                     });
                     if (record.status === 'present' || record.status === 'late') {
                         member.attendanceCount += 1;
@@ -938,7 +1022,10 @@ function computeTournamentScores(raw, now = Date.now()) {
         const inductionsPoints = members.reduce((s, m) => s + m.inductionsPoints, 0);
         const foodieFridayPoints = members.reduce((s, m) => s + m.foodieFridayPoints, 0);
         const faceOfTheDayPoints = members.reduce((s, m) => s + m.faceOfTheDayPoints, 0);
-        const bonusPoints = members.reduce((s, m) => s + m.twistsPoints + m.miscPoints, 0);
+        // Direct team-level misc points (granted directly to team rather than to an individual member)
+        const directTeamMiscEvents = allMiscEvents.filter((mp) => mp.teamId === team.id && (!mp.memberUid || !memberBreakdowns[mp.memberUid]));
+        const directTeamMiscPoints = directTeamMiscEvents.reduce((s, mp) => s + Number(mp.points || 0), 0);
+        const bonusPoints = members.reduce((s, m) => s + m.twistsPoints + m.miscPoints, 0) + directTeamMiscPoints;
         const totalPoints = r2rPoints +
             businessGivenPoints +
             referralsPoints +
@@ -947,9 +1034,27 @@ function computeTournamentScores(raw, now = Date.now()) {
             inductionsPoints +
             bonusPoints +
             (team.eliminationBonus || 0);
-        const teamAwardedEntries = members
-            .flatMap((m) => m.awardedEntries)
-            .sort((a, b) => b.timestamp - a.timestamp);
+        const directTeamAwardedEntries = directTeamMiscEvents.map((mp) => ({
+            id: `misc_${mp.id}`,
+            type: 'misc',
+            typeLabel: `Misc Points (${mp.grantedBy || 'Jay Thakar'})`,
+            memberUid: '',
+            memberName: `${team.name} (Team Award)`,
+            teamId: team.id,
+            teamName: team.name,
+            description: mp.reason || 'Granted to team by Jay Thakar',
+            basePoints: Number(mp.points || 0),
+            multiplier: 1.0,
+            awardedPoints: Number(mp.points || 0),
+            date: mp.createdAt || 'N/A',
+            timestamp: getActivityTimestamp(mp),
+            canDelete: true,
+            deletePath: `gameMiscPoints/${mp.id}`,
+        }));
+        const teamAwardedEntries = [
+            ...members.flatMap((m) => m.awardedEntries),
+            ...directTeamAwardedEntries,
+        ].sort((a, b) => b.timestamp - a.timestamp);
         return {
             teamId: team.id,
             teamName: team.name,

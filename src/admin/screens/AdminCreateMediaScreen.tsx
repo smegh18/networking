@@ -103,6 +103,7 @@ const AdminCreateMediaScreen: React.FC<Props> = ({ navigation }) => {
 
     // Business Meet specific
     meetBanner: null as string | null,
+    meetNumber: '6',
     speaker1Name: 'Ms. Disha Joshi',
     speaker1Company: 'Niya Gifting Solutions',
     speaker1Photo: null as string | null,
@@ -694,6 +695,68 @@ const AdminCreateMediaScreen: React.FC<Props> = ({ navigation }) => {
         const py = (val: number) => val * sy;
         const fs = (val: number) => val * s;
 
+        // 0. Meet number: the template has "6th" baked in (x:195..318, y:55..200).
+        // For any other number, blend the background over it (each row fades between the colours
+        // at its left and right edges, matching the template's gradient) and redraw in the same style.
+        const meetNum = (formData.meetNumber || '').trim();
+        if (meetNum && meetNum !== '6') {
+          const x0 = Math.round(px(195)), x1 = Math.round(px(319));
+          const y0 = Math.round(py(55)), y1 = Math.round(py(201));
+          const patch = ctx.getImageData(x0 - 1, y0, x1 - x0 + 2, y1 - y0);
+          const pw = patch.width, pd = patch.data;
+          for (let y = 0; y < patch.height; y++) {
+            const L = y * pw * 4, R = (y * pw + pw - 1) * 4;
+            for (let x = 1; x < pw - 1; x++) {
+              const t = x / (pw - 1), i = (y * pw + x) * 4;
+              for (let k = 0; k < 3; k++) pd[i + k] = pd[L + k] * (1 - t) + pd[R + k] * t;
+              pd[i + 3] = 255;
+            }
+          }
+          ctx.putImageData(patch, x0 - 1, y0);
+
+          const n = parseInt(meetNum, 10);
+          const lastTwo = n % 100;
+          const suffix = lastTwo >= 11 && lastTwo <= 13 ? 'th'
+            : n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th';
+
+          // Multi-digit numbers must stay clear of "BUSINESS MEET" (starts at x:322):
+          // squeeze sideways first (down to 80%), then shrink if still too wide.
+          let numSize = fs(150);
+          const numFont = (size: number) => `900 ${size}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+          ctx.font = numFont(numSize);
+          const maxNumW = px(100);
+          const rawW = ctx.measureText(meetNum).width;
+          let squeeze = 1;
+          if (rawW > maxNumW) {
+            squeeze = Math.max(0.8, maxNumW / rawW);
+            if (rawW * squeeze > maxNumW) numSize *= maxNumW / (rawW * squeeze);
+          }
+          ctx.font = numFont(numSize);
+          const numW = ctx.measureText(meetNum).width * squeeze;
+
+          ctx.save();
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+          ctx.translate(px(200), py(193));
+          ctx.scale(squeeze, 1);
+          const grad = ctx.createLinearGradient(0, py(85) - py(193), 0, py(195) - py(193));
+          grad.addColorStop(0, '#E53935');
+          grad.addColorStop(1, '#9B1B1B');
+          ctx.fillStyle = grad;
+          ctx.shadowColor = 'rgba(0,0,0,0.25)';
+          ctx.shadowOffsetX = fs(2);
+          ctx.shadowOffsetY = fs(3);
+          ctx.shadowBlur = fs(4);
+          ctx.fillText(meetNum, 0, 0);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+          // Suffix sits just above the number's top edge (cap height ~0.72 of font size), as in the template.
+          ctx.font = `900 ${fs(30)}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+          ctx.fillStyle = '#C62828';
+          ctx.fillText(suffix, px(200) + numW + px(2), py(193) - numSize * 0.72 + fs(3));
+          ctx.restore();
+        }
+
         // 1. Top Right: Chapter Logo & City Name
         await drawImageRect(formData.chapterLogo, px(880), py(20), px(220), py(115), false, 'contain', false);
 
@@ -1230,6 +1293,13 @@ const AdminCreateMediaScreen: React.FC<Props> = ({ navigation }) => {
                       </TouchableOpacity>
                     </View>
                   </View>
+
+                  <AdminFormField
+                    label="Business Meet Number (e.g. 6 for 6th Business Meet)"
+                    value={formData.meetNumber}
+                    onChangeText={(t: string) => setFormData({ ...formData, meetNumber: t.replace(/\D/g, '').slice(0, 3) })}
+                    keyboardType="numeric"
+                  />
 
                   {/* Meeting Details Bar */}
                   <View style={styles.groupedSection}>

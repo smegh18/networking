@@ -315,7 +315,7 @@ export function generateTournamentWorkbookXml(params: {
     let statVal: number | string = '';
 
     if (idx === 0) {
-      statMetric = 'Total R-2-R';
+      statMetric = 'Total B-2-B';
       statVal = overallStats.totalR2R;
     } else if (idx === 1) {
       statMetric = 'Total Inside Business (₹)';
@@ -373,9 +373,9 @@ export function generateTournamentWorkbookXml(params: {
     <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Member Name</Data></Cell>
     <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Team</Data></Cell>
     <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Role</Data></Cell>
-    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">R2R Qty</Data></Cell>
-    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">R2R Pts</Data></Cell>
-    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">0 R2R Pen.</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">B2B Qty</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">B2B Pts</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">0 B2B Pen.</Data></Cell>
     <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Business (₹)</Data></Cell>
     <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Business Pts</Data></Cell>
     <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Ref Pts</Data></Cell>

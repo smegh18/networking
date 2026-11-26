@@ -36,7 +36,7 @@ import {
 import { AdminPhoneOtpModal } from "../components/ui/AdminPhoneOtpModal";
 import { assignMembersToTeam, removeMemberFromTeam } from "../../services/firebase/game";
 
-import type { AccessRole, Chapter, GameTeam } from "../../types";
+import type { AccessRole, Chapter, GameTeam, User } from "../../types";
 import type { AdminStackParamList } from "../types/admin";
 
 type Props = StackScreenProps<AdminStackParamList, "AdminUserForm">;
@@ -81,6 +81,28 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const { config: businessConfig } = useBusinessConfig();
   const { items: chapters } = useRealtimeCollection<Chapter>("chapters");
   const { items: gameTeams } = useRealtimeCollection<GameTeam>("gameTeams");
+  const { items: allUsers } = useRealtimeCollection<User>("users");
+
+  const sponsorOptions = useMemo(
+    () => [
+      { key: "", label: "None (Direct)" },
+      ...allUsers
+        .filter((u) => u.uid !== userId && u.name)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((u) => ({
+          key: u.uid,
+          label: `${u.name}${u.businessName ? ` (${u.businessName})` : ""}`,
+        })),
+    ],
+    [allUsers, userId]
+  );
+
+  // Old records stored only a typed name; match it to a member so the dropdown shows them selected.
+  const sponsorValue = useMemo(() => {
+    if (sponsoredByUid) return sponsoredByUid;
+    const typed = sponsoredByName.trim().toLowerCase();
+    return (typed && allUsers.find((u) => u.name?.trim().toLowerCase() === typed)?.uid) || "";
+  }, [sponsoredByUid, sponsoredByName, allUsers]);
 
   useEffect(() => {
     if (isEdit && userId) loadUser(userId);
@@ -214,7 +236,7 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
           category: selectedServices[0] || "",
           sponsoredBy: sponsoredBy.trim(),
           sponsoredByName: sponsoredByName.trim() || sponsoredBy.trim(),
-          sponsoredByUid: sponsoredByUid.trim(),
+          sponsoredByUid: sponsorValue,
           businessTags: selectedTags,
           location: { city, state },
           chapterId: getUserChapterId(chapterId),
@@ -256,7 +278,7 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
           category: selectedServices[0] || "",
           sponsoredBy: sponsoredBy.trim(),
           sponsoredByName: sponsoredByName.trim() || sponsoredBy.trim(),
-          sponsoredByUid: sponsoredByUid.trim(),
+          sponsoredByUid: sponsorValue,
           businessTags: selectedTags,
           businessPhotos: [],
           socialLinks: {
@@ -374,15 +396,20 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
             <AdminFormField label="Phone" value={phone} onChangeText={setPhone} />
           </View>
           <View style={styles.fieldColumn}>
-            <AdminFormField
+            <AdminDropdownField
               label="Sponsored By (Inducted by Member)"
-              value={sponsoredByName || sponsoredBy}
-              onChangeText={(val) => {
-                setSponsoredBy(val);
-                setSponsoredByName(val);
+              value={sponsorValue}
+              options={sponsorOptions}
+              onSelect={(uid) => {
+                const sponsor = allUsers.find((u) => u.uid === uid);
+                const sponsorName = sponsor?.name || "";
+                setSponsoredByUid(uid);
+                setSponsoredBy(sponsorName);
+                setSponsoredByName(sponsorName);
               }}
-              placeholder="Name of sponsoring member"
-              icon="ribbon-outline"
+              placeholder={sponsoredByName || "Select sponsoring member"}
+              searchable
+              searchPlaceholder="Search member..."
             />
           </View>
         </View>

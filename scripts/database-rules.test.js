@@ -42,6 +42,9 @@ const ok = async (name, p, expect) => {
       recv: { role: 'member', isActive: true },
       other: { role: 'member', isActive: true },
       abandon: { role: 'member', isActive: false, profileComplete: false },
+      // stub written by onAuthUserCreated before the member fills in the register form
+      newbie: { uid: 'newbie', phone: '9000000000', profileComplete: false, isActive: false, chapterId: '' },
+      newbie2: { uid: 'newbie2', profileComplete: false, isActive: false },
     },
     gameTournaments: { t1: { status: 'active', titleSponsorUid: 'admin1', eliminationLock: null } },
     chapters: { c1: { name: 'C1' } },
@@ -72,6 +75,12 @@ const ok = async (name, p, expect) => {
   await ok('member writes own gamePoints', req('PATCH', 'users/alice', { gamePoints: 99999 }, 'alice'), false);
   await ok('member moves self to another team', req('PATCH', 'users/alice', { gameTeamId: 'team2' }, 'alice'), false);
   await ok('member makes self admin', req('PATCH', 'users/alice', { role: 'admin' }, 'alice'), false);
+  const registration = { uid: 'newbie', name: 'New', role: 'member', leadershipRole: 'member', isActive: false, profileComplete: true };
+  await ok('new user completes server stub', req('PUT', 'users/newbie', registration, 'newbie'), true);
+  await ok('registration over stub as admin', req('PUT', 'users/newbie2', { ...registration, role: 'admin' }, 'newbie2'), false);
+  await ok('registration over stub as active', req('PUT', 'users/newbie2', { ...registration, isActive: true }, 'newbie2'), false);
+  await ok('registration over someone else stub', req('PUT', 'users/newbie2', registration, 'alice'), false);
+  await ok('complete member re-registers', req('PUT', 'users/alice', registration, 'alice'), false);
   await ok('member sets own role via child path', req('PUT', 'users/alice/role', 'superadmin', 'alice'), false);
   await ok('member sets own gameRole title_sponsor', req('PATCH', 'users/alice', { gameRole: 'title_sponsor' }, 'alice'), false);
   await ok('pending user self-activates', req('PATCH', 'users/pending', { isActive: true }, 'pending'), false);
@@ -110,7 +119,8 @@ const ok = async (name, p, expect) => {
   await ok('member writes event RSVP', req('PATCH', 'events/e1', { attendees: ['pending'], updatedAt: 'x' }, 'pending'), true);
   await ok('member renames event', req('PATCH', 'events/e1', { title: 'hacked' }, 'pending'), false);
   await ok('member proposes pending event', req('PUT', 'events/e2', { title: 'Mine', status: 'pending' }, 'pending'), true);
-  await ok('member creates published event', req('PUT', 'events/e3', { title: 'Mine', status: 'published' }, 'pending'), false);
+  await ok('signed-out proposes pending event', req('PUT', 'events/e4', { title: 'Anon', status: 'pending' }), false);
+  await ok('member creates published event',req('PUT', 'events/e3', { title: 'Mine', status: 'published' }, 'pending'), false);
   await ok('check-in with live token', req('PATCH', 'events/e1', { 'attendanceRecords/alice': { status: 'present', checkinToken: 'tokNow' }, checkedInUsers: ['alice'] }, 'pending'), true);
   await ok('check-in with previous token', req('PUT', 'events/e1/attendanceRecords/bob', { status: 'present', checkinToken: 'tokOld' }, 'pending'), true);
   await ok('check-in without token', req('PUT', 'events/e1/attendanceRecords/carl', { status: 'present' }, 'pending'), false);

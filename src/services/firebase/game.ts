@@ -168,8 +168,8 @@ export async function removeMemberFromTeam(
  * Reflects in both tournament game points and regular member point structures (Item 39).
  */
 export async function grantJayThakarMiscPoints(params: {
-  memberUid: string;
-  memberName: string;
+  memberUid?: string;
+  memberName?: string;
   teamId?: string;
   points: number;
   reason: string;
@@ -179,8 +179,8 @@ export async function grantJayThakarMiscPoints(params: {
   const miscKey = push(ref(rtdb, 'gameMiscPoints')).key || `misc_${Date.now()}`;
   const record: GameMiscPointsEvent = {
     id: miscKey,
-    memberUid: params.memberUid,
-    memberName: params.memberName,
+    memberUid: params.memberUid || '',
+    memberName: params.memberName || (params.teamId ? 'Team Award' : 'Member'),
     teamId: params.teamId || '',
     points: params.points,
     reason: params.reason,
@@ -192,10 +192,12 @@ export async function grantJayThakarMiscPoints(params: {
   const updates: Record<string, any> = {};
   updates[`gameMiscPoints/${miscKey}`] = record;
 
-  // Credit user's gamePoints in RTDB
-  const userSnap = await get(ref(rtdb, `users/${params.memberUid}`));
-  const currentPoints = userSnap.exists() ? Number(userSnap.val().gamePoints || 0) : 0;
-  updates[`users/${params.memberUid}/gamePoints`] = currentPoints + params.points;
+  // Credit user's gamePoints in RTDB if memberUid is provided
+  if (params.memberUid) {
+    const userSnap = await get(ref(rtdb, `users/${params.memberUid}`));
+    const currentPoints = userSnap.exists() ? Number(userSnap.val().gamePoints || 0) : 0;
+    updates[`users/${params.memberUid}/gamePoints`] = currentPoints + params.points;
+  }
 
   // If assigned to a team, credit team points as well
   if (params.teamId) {

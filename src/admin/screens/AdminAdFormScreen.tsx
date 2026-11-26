@@ -33,6 +33,8 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
     [chapters],
   );
 
+  const [adType, setAdType] = useState<'banner' | 'fullscreen'>('banner');
+  const isFullscreen = adType === 'fullscreen';
   const [targetType, setTargetType] = useState<'user' | 'event' | 'url'>('url');
   const [targetId, setTargetId] = useState('');
   const [redirectUrl, setRedirectUrl] = useState('');
@@ -77,6 +79,7 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
       const ads = await getAllAds();
       const ad = ads.find((a) => a.id === id);
       if (ad) {
+        setAdType(ad.adType || 'banner');
         setTitle(ad.title || '');
         setDescription(ad.description || '');
         setBusinessName(ad.businessName || '');
@@ -119,7 +122,16 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
   };
 
   const handleSave = async () => {
-    if (!title.trim() || !businessName.trim()) {
+    if (isFullscreen) {
+      if (!redirectUrl.trim()) {
+        Alert.alert('Error', 'Please enter a Redirect URL for this full screen ad.');
+        return;
+      }
+      if (!localImageUri && !imageURL.trim()) {
+        Alert.alert('Error', 'Please add an image for this full screen ad.');
+        return;
+      }
+    } else if (!title.trim() || !businessName.trim()) {
       Alert.alert('Error', 'Title and Business Name are required.');
       return;
     }
@@ -129,17 +141,17 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
       return;
     }
 
-    if (targetType === 'url' && !redirectUrl.trim()) {
+    if (!isFullscreen && targetType === 'url' && !redirectUrl.trim()) {
       Alert.alert('Error', 'Please enter a Redirect / Website URL for this banner.');
       return;
     }
 
-    if (targetType === 'event' && !targetId.trim() && !redirectUrl.trim()) {
+    if (!isFullscreen && targetType === 'event' && !targetId.trim() && !redirectUrl.trim()) {
       Alert.alert('Error', 'Please select an event or enter a redirect URL for this banner.');
       return;
     }
 
-    if (targetType === 'user' && !targetId.trim() && !redirectUrl.trim()) {
+    if (!isFullscreen && targetType === 'user' && !targetId.trim() && !redirectUrl.trim()) {
       Alert.alert('Error', 'Please select a target user or enter a redirect URL for this banner.');
       return;
     }
@@ -166,7 +178,29 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
       const syncedChapterIds = isAll ? ['all'] : selectedChapterIds;
       const syncedChapterId = isAll ? 'all' : (selectedChapterIds[0] || '');
 
-      const adData = {
+      const expiresIso = expiresAt
+        ? expiresAt.trim() + 'T23:59:59Z'
+        : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+
+      // Full screen ads carry only an image, a URL, an expiry and chapter targeting.
+      const adData = isFullscreen ? {
+        adType: 'fullscreen' as const,
+        title: title.trim() || 'Full Screen Ad',
+        description: '',
+        businessName: businessName.trim(),
+        imageURL: finalImageURL,
+        userId: '',
+        targetType: 'url' as const,
+        targetId: '',
+        redirectUrl: finalRedirectUrl,
+        targetUrl: finalRedirectUrl,
+        targetAudience: isAll ? ('all' as const) : ('specific_chapters' as const),
+        chapterIds: syncedChapterIds,
+        chapterId: syncedChapterId,
+        active: true,
+        expiresAt: expiresIso,
+      } : {
+        adType: 'banner' as const,
         title: title.trim(),
         description: description.trim(),
         businessName: businessName.trim(),
@@ -182,9 +216,7 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
         placement,
         sponsorType,
         active: true,
-        expiresAt: expiresAt
-          ? expiresAt.trim() + 'T23:59:59Z'
-          : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        expiresAt: expiresIso,
       };
 
       if (isEdit && adId) {
@@ -209,11 +241,24 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
       onBack={() => navigation.goBack()}
     >
       <View style={styles.formContainer}>
-        {/* Audience / Chapter Targeting Section */}
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Ad Type</Text>
+          <AdminDropdownField
+            label="Type *"
+            value={adType}
+            options={[
+              { key: 'banner', label: 'Banner' },
+              { key: 'fullscreen', label: 'Full Screen (shown when the app opens)' },
+            ]}
+            onSelect={(val) => setAdType(val as 'banner' | 'fullscreen')}
+          />
+        </View>
+
+        {/* Audience / Chapter Targeting Section (both ad types) */}
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Chapter Targeting</Text>
           <Text style={styles.sectionSubtitle}>
-            Specify whether all users or only members in specific chapters will see this banner.
+            Specify whether all users or only members in specific chapters will see this ad.
           </Text>
 
           <AdminDropdownField
@@ -246,7 +291,40 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
           )}
         </View>
 
-        {/* Banner Click Action & Redirection Section */}
+        {isFullscreen ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>Full Screen Ad</Text>
+            <Text style={styles.sectionSubtitle}>
+              Shown on the dashboard when the app opens. Tapping the image opens the URL; users can close it with the X button.
+            </Text>
+            <AdminFormField
+              label="Redirect URL *"
+              value={redirectUrl}
+              onChangeText={setRedirectUrl}
+              placeholder="https://example.com"
+              icon="globe-outline"
+            />
+            <AdminImageUpload
+              label="Image *"
+              imageSource={localImageUri || imageURL}
+              onImageSelected={(uri) => setLocalImageUri(uri)}
+              onRemove={() => {
+                setLocalImageUri(null);
+                setImageURL('');
+              }}
+              uploading={saving && !!localImageUri}
+            />
+            <AdminFormField
+              label="Expires (YYYY-MM-DD)"
+              value={expiresAt}
+              onChangeText={setExpiresAt}
+              placeholder="2026-12-31"
+              icon="calendar-outline"
+            />
+          </View>
+        ) : (
+        <>
+
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Banner Click Action & URL</Text>
           <Text style={styles.sectionSubtitle}>
@@ -388,6 +466,8 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
             icon="calendar-outline"
           />
         </View>
+        </>
+        )}
 
         <TouchableOpacity
           style={[styles.saveButton, saving && { opacity: 0.6 }]}
