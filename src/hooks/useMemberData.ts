@@ -6,18 +6,18 @@ import { subscribeDirectory } from '../services/firebase/directoryCache';
 import { OWNER_FIELDS, mergeById, type BusinessTotals } from '../utils/memberData';
 
 // The signed-in member's records: one indexed query per owner field, merged by id.
+// State is keyed by path+uid so a changed member or path never shows the previous rows.
 export function useMyRecords<T extends { id: string }>(path: keyof typeof OWNER_FIELDS) {
   const uid = useAuthStore((s) => s.user?.uid);
-  const [items, setItems] = useState<T[]>([]);
-  const [loading, setLoading] = useState(true);
+  const key = `${path}|${uid ?? ''}`;
+  const [state, setState] = useState<{ key: string; items: T[]; loading: boolean }>({
+    key,
+    items: [],
+    loading: true,
+  });
 
   useEffect(() => {
-    setItems([]);
-    if (!uid) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+    if (!uid) return;
 
     let cancelled = false;
     const fields = OWNER_FIELDS[path];
@@ -29,8 +29,7 @@ export function useMyRecords<T extends { id: string }>(path: keyof typeof OWNER_
         if (cancelled) return;
         lists[i] = next;
         delivered[i] = true;
-        setItems(mergeById(lists));
-        if (delivered.every(Boolean)) setLoading(false);
+        setState({ key, items: mergeById(lists), loading: !delivered.every(Boolean) });
       }),
     );
 
@@ -38,9 +37,11 @@ export function useMyRecords<T extends { id: string }>(path: keyof typeof OWNER_
       cancelled = true;
       unsubscribes.forEach((unsubscribe) => unsubscribe());
     };
-  }, [path, uid]);
+  }, [path, uid, key]);
 
-  return { items, loading };
+  if (!uid) return { items: [] as T[], loading: false };
+  if (state.key !== key) return { items: [] as T[], loading: true };
+  return { items: state.items, loading: state.loading };
 }
 
 export function useDirectory() {
@@ -86,24 +87,17 @@ export function useBusinessTotals(): BusinessTotals | null {
 }
 
 export function useUserProfile(uid: string | undefined) {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(!!uid);
+  const [state, setState] = useState<{ uid: string | undefined; user: User | null }>({ uid: undefined, user: null });
 
   useEffect(() => {
-    setUser(null);
-    if (!uid) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+    if (!uid) return;
 
     let cancelled = false;
     const unsubscribe = subscribeToPath<Partial<User> | null>(
       `users/${uid}`,
       (record) => {
         if (cancelled) return;
-        setUser(record ? ({ ...record, uid } as User) : null);
-        setLoading(false);
+        setState({ uid, user: record ? ({ ...record, uid } as User) : null });
       },
       null,
     );
@@ -113,5 +107,7 @@ export function useUserProfile(uid: string | undefined) {
     };
   }, [uid]);
 
-  return { user, loading };
+  if (!uid) return { user: null, loading: false };
+  if (state.uid !== uid) return { user: null, loading: true };
+  return { user: state.user, loading: false };
 }
