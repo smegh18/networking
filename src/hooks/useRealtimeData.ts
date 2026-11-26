@@ -13,6 +13,7 @@ import {
 } from '../services/firebase/realtimeDb';
 import { DEFAULT_CHAPTER_ID, getUserChapterId } from '../utils/chapter';
 import type { AppNotification } from '../types';
+import { useDirectory } from './useMemberData';
 
 export function useRealtimeCollection<T>(path: string, idKey: string = 'id') {
   const [items, setItems] = useState<T[]>([]);
@@ -111,7 +112,7 @@ export function useRealtimeRecord<T>(path: string, fallback: T) {
 
 export function useBusinessConfig() {
   const { value, loading } = useRealtimeRecord<unknown>(APP_CONFIG_PATH, EMPTY_BUSINESS_CONFIG);
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users } = useDirectory();
   const config = useMemo(() => {
     const normalized = normalizeBusinessConfig(value);
 
