@@ -11,11 +11,11 @@ import { Button } from '../../components/ui/Button';
 import { TextInput } from '../../components/ui/TextInput';
 import { Avatar } from '../../components/ui/Avatar';
 import { useAuthStore } from '../../stores/authStore';
-import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useDirectory } from '../../hooks/useMemberData';
 import { createCollectionItem } from '../../services/firebase/realtimeDb';
 import { colors, typography, spacing } from '../../theme';
 import { MEETING_TYPES } from '../../utils/constants';
-import type { NetworkStackParamList, User } from '../../types';
+import type { NetworkStackParamList } from '../../types';
 
 type Props = StackScreenProps<NetworkStackParamList, 'Request'>;
 
@@ -26,7 +26,7 @@ const RequestScreen: React.FC<Props> = ({ navigation, route }) => {
   const { userId, type } = route.params;
   const meetingType = type as keyof typeof MEETING_TYPES;
   const currentUser = useAuthStore((s) => s.user);
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users } = useDirectory();
   const recipient = users.find((user) => user.uid === userId);
   const recipientName = recipient?.name || t('common.member');
 

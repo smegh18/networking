@@ -18,7 +18,7 @@ import type { StackNavigationProp } from '@react-navigation/stack';
 import type { RouteProp } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { get, ref, set } from 'firebase/database';
+import { ref, set } from 'firebase/database';
 import { rtdb } from '../../../firebase.config';
 import { checkIdentifiersAvailability, getCurrentUser, sendOTPEmail, verifyEmailOtpAndAttach, restartRegistration, signOut } from '../../services/firebase/auth';
 import { getUser } from '../../services/firebase/userProfile';
@@ -29,6 +29,7 @@ import { TextInput } from '../../components/ui/TextInput';
 import { Button } from '../../components/ui/Button';
 import { useAuthStore } from '../../stores/authStore';
 import { useBusinessConfig, useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useDirectory } from '../../hooks/useMemberData';
 import { useDropdownMaxHeight, useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 import { borderRadius, colors, spacing, typography } from '../../theme';
 import type { AuthStackParamList, Chapter, User } from '../../types';
@@ -88,11 +89,6 @@ const getAuthErrorCode = (err: unknown): string =>
   err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
     ? (err as { code: string }).code
     : '';
-
-const userMatchesEmail = (user: Record<string, unknown>, normalizedEmail: string): boolean => {
-  const candidates = [user.email, user.businessEmail, user.contactEmail];
-  return candidates.some((candidate) => normalizeEmail(String(candidate ?? '')) === normalizedEmail);
-};
 
 const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) => {
   const { t } = useTranslation();
@@ -155,7 +151,7 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
         : fallbackBusinessCategories,
     [businessConfig.businessCategories, fallbackBusinessCategories],
   );
-  const { items: userProfiles, loading: usersLoading } = useRealtimeCollection<User>('users', 'uid');
+  const { items: userProfiles, loading: usersLoading } = useDirectory();
 
   const filteredSponsors = useMemo(() => {
     const q = normalizeTextLower(sponsorSearch || sponsoredBy);
@@ -524,21 +520,18 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
         );
         return;
       }
-      {
-        const usersRef = ref(rtdb, 'users');
-        const usersSnap = await get(usersRef);
-        const existingByEmail = usersSnap.exists()
-          ? Object.entries(usersSnap.val() as Record<string, Record<string, unknown>>).find(([, user]) =>
-              userMatchesEmail(user, finalEmail),
-            )?.[0]
-          : undefined;
-
-        if (existingByEmail && existingByEmail !== uid) {
-          await AsyncStorage.setItem('netconnect_signin_email', finalEmail);
-          setNewUser(false);
-          navigation.reset({ index: 0, routes: [{ name: 'LanguageSelect' }] });
-          return;
-        }
+      // A failed check must not block registration; the final safety check below repeats it.
+      let emailBelongsToOther = false;
+      try {
+        ({ emailInUse: emailBelongsToOther } = await checkIdentifiersAvailability({ email: finalEmail, excludeUid: uid }));
+      } catch {
+        // continue
+      }
+      if (emailBelongsToOther) {
+        await AsyncStorage.setItem('netconnect_signin_email', finalEmail);
+        setNewUser(false);
+        navigation.reset({ index: 0, routes: [{ name: 'LanguageSelect' }] });
+        return;
       }
 
       const now = new Date().toISOString();

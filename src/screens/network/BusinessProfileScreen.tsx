@@ -14,11 +14,12 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useUserProfile } from '../../hooks/useMemberData';
 import { useAuthStore } from '../../stores/authStore';
 import { getChapterName } from '../../utils/chapter';
 import { openWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import { colors, typography, spacing, borderRadius } from '../../theme';
-import type { NetworkStackParamList, User, Chapter } from '../../types';
+import type { NetworkStackParamList, Chapter } from '../../types';
 
 type Props = StackScreenProps<NetworkStackParamList, 'BusinessProfile'>;
 
@@ -26,9 +27,9 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t } = useTranslation();
   const { userId } = route.params;
   const authUser = useAuthStore((s) => s.user);
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
-  const user = useMemo(() => users.find((item) => item.uid === userId) ?? null, [userId, users]);
+  // While loading, user is null: same not-found view the screen showed before the list arrived.
+  const { user } = useUserProfile(userId);
   const chapterName = useMemo(
     () => (user ? getChapterName(user.chapterId, chapters) : undefined),
     [user?.chapterId, chapters],

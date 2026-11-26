@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Alert, Platform, useWindowDim
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
-import { ref, get, push, set } from 'firebase/database';
+import { ref, push, set } from 'firebase/database';
 import { rtdb } from '../../../firebase.config';
 import { ScreenWrapper } from '../../components/layout/ScreenWrapper';
 import { Header } from '../../components/layout/Header';
@@ -13,6 +13,7 @@ import { TextInput } from '../../components/ui/TextInput';
 import { Avatar } from '../../components/ui/Avatar';
 import { useAuthStore } from '../../stores/authStore';
 import { useDropdownMaxHeight } from '../../hooks/useKeyboardHeight';
+import { useDirectory } from '../../hooks/useMemberData';
 import { colors, typography, spacing, borderRadius, layout, breakpoints, shadows } from '../../theme';
 import type { DashboardStackParamList, User } from '../../types';
 import { normalizeText, normalizeTextLower } from '../../utils/helpers';
@@ -72,7 +73,7 @@ const GiveDirectReferralScreen: React.FC<Props> = ({ navigation }) => {
   const isWideWeb = isWeb && width > breakpoints.lg;
   const currentUser = useAuthStore((s) => s.user);
 
-  const [members, setMembers] = useState<User[]>([]);
+  const { items: directoryUsers } = useDirectory();
 
   // Reference contact (Outside referral - no database search)
   const [referenceName, setReferenceName] = useState('');
@@ -92,28 +93,15 @@ const GiveDirectReferralScreen: React.FC<Props> = ({ navigation }) => {
   const [showSuccess, setShowSuccess] = useState(false);
   const [successMemberName, setSuccessMemberName] = useState('');
 
-  useEffect(() => {
-    const loadMembers = async () => {
-      try {
-        const snap = await get(ref(rtdb, 'users'));
-        if (snap.exists()) {
-          const val = snap.val();
-          const list = Object.entries(val)
-            .map(([key, data]) => ({ ...(data as any), uid: key } as User))
-            .filter((u) => (
-              u.uid !== currentUser?.uid
-              && u.isActive !== false
-              && u.profileComplete !== false
-              && normalizeText(u.name).length > 0
-            ));
-          setMembers(list);
-        }
-      } catch (err) {
-        console.error('Failed to load members:', err);
-      }
-    };
-    loadMembers();
-  }, [currentUser?.uid]);
+  const members = useMemo(
+    () => directoryUsers.filter((u) => (
+      u.uid !== currentUser?.uid
+      && u.isActive !== false
+      && u.profileComplete !== false
+      && normalizeText(u.name).length > 0
+    )),
+    [directoryUsers, currentUser?.uid],
+  );
 
   const filteredReceivers = useMemo(() => {
     if (!receiverSearch.trim()) return members;

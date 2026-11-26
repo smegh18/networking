@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableWithoutFeedback, Keyboard, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableWithoutFeedback, Keyboard, Platform, RefreshControl } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { ScreenWrapper } from '../../components/layout/ScreenWrapper';
@@ -9,8 +9,10 @@ import { FilterBar } from '../../components/network/FilterBar';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
 import { useBusinessConfig, useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useDirectory } from '../../hooks/useMemberData';
+import { refreshDirectory } from '../../services/firebase/directoryCache';
 import { colors, typography, spacing, layout } from '../../theme';
-import type { NetworkStackParamList, User, Chapter } from '../../types';
+import type { NetworkStackParamList, Chapter } from '../../types';
 import { getUserChapterId } from '../../utils/chapter';
 import { normalizeStringArray, normalizeText, normalizeTextLower } from '../../utils/helpers';
 import { fetchPinCodeInfo } from '../../services/googlePlaces';
@@ -24,9 +26,10 @@ const NetworkScreen: React.FC<Props> = ({ navigation }) => {
   const { t } = useTranslation();
   const currentUser = useAuthStore((s) => s.user);
   const { config: businessConfig } = useBusinessConfig();
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users } = useDirectory();
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
 
+  const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedChapter, setSelectedChapter] = useState('');
   const [selectedLocation, setSelectedLocation] = useState('');
@@ -101,6 +104,15 @@ const NetworkScreen: React.FC<Props> = ({ navigation }) => {
       .filter((user) => (!selectedCategory || normalizeText(user.businessCategory) === selectedCategory));
   }, [currentUser?.uid, searchQuery, selectedCategory, selectedChapter, selectedLocation, users, areaToPincode]);
 
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refreshDirectory();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const handleBackgroundPress = (e?: any) => {
     if (Platform.OS === 'web') {
         const target = e?.nativeEvent?.target || e?.target;
@@ -133,6 +145,7 @@ const NetworkScreen: React.FC<Props> = ({ navigation }) => {
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           >
             <View style={styles.filterBarWrap}>
               <FilterBar

@@ -3,6 +3,7 @@ import { get, ref } from 'firebase/database';
 import { rtdb } from '../../../firebase.config';
 import type { User } from '../../types';
 import { getUserChapterId } from '../../utils/chapter';
+import { fetchQueryByChild } from './realtimeDb';
 
 type UserRecord = Record<string, unknown>;
 
@@ -44,6 +45,14 @@ function userMatchesPhone(raw: UserRecord, phoneTail: string): boolean {
 export async function findUserProfileByPhone(phone: string): Promise<User | null> {
   const phoneTail = getPhoneTail(phone);
   if (!phoneTail) return null;
+
+  // Indexed lookup on the stored phone; the full scan below also matches WhatsApp fields.
+  try {
+    const [hit] = await fetchQueryByChild<User>('users', 'phone', phoneTail, 'uid');
+    if (hit) return toUser(hit.uid, hit as unknown as UserRecord);
+  } catch {
+    // fall through to the scan
+  }
 
   const usersSnap = await get(ref(rtdb, 'users'));
   if (!usersSnap.exists()) return null;

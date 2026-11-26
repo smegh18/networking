@@ -9,8 +9,9 @@ import { Section } from '../../components/layout/Section';
 import { Button } from '../../components/ui/Button';
 import { Chip } from '../../components/ui/Chip';
 import { useBusinessConfig, useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useDirectory } from '../../hooks/useMemberData';
 import { colors, typography, spacing, borderRadius } from '../../theme';
-import type { NetworkStackParamList, Chapter, User } from '../../types';
+import type { NetworkStackParamList, Chapter } from '../../types';
 
 type Props = StackScreenProps<NetworkStackParamList, 'Filter'>;
 
@@ -18,7 +19,7 @@ const FilterScreen: React.FC<Props> = ({ navigation }) => {
   const { t } = useTranslation();
   const { config: businessConfig } = useBusinessConfig();
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users } = useDirectory();
 
   const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
   const [selectedLocation, setSelectedLocation] = useState('');

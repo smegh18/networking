@@ -7,7 +7,7 @@ import { Header } from '../../components/layout/Header';
 import { SearchBar } from '../../components/ui/SearchBar';
 import { BusinessCard } from '../../components/network/BusinessCard';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useDirectory } from '../../hooks/useMemberData';
 import { colors, typography, spacing, layout } from '../../theme';
 import type { DashboardStackParamList, User } from '../../types';
 import { normalizeStringArray, normalizeTextLower } from '../../utils/helpers';
@@ -18,7 +18,7 @@ const SearchResultsScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t } = useTranslation();
   const initialQuery = route.params.query;
   const [query, setQuery] = useState(initialQuery);
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users } = useDirectory();
 
   const sections = useMemo(() => {
     const q = normalizeTextLower(query);

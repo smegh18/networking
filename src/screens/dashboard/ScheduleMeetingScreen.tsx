@@ -31,6 +31,8 @@ import { colors, typography, spacing, borderRadius, layout, breakpoints, shadows
 import type { DashboardStackParamList, User, Chapter, Ask } from '../../types';
 import { normalizeText, normalizeTextLower, openWhatsAppWithMessage, shareToWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import { fetchCollection } from '../../services/firebase/realtimeDb';
+import { getUser } from '../../services/firebase/userProfile';
+import { useDirectory } from '../../hooks/useMemberData';
 import { getChapterName } from '../../utils/chapter';
 import { createAppNotification } from '../../utils/notifications';
 
@@ -175,7 +177,6 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
   const [contactNumber, setContactNumber] = useState('');
 
   // Member picker state (in give-referral mode: name can be free text or selected member)
-  const [members, setMembers] = useState<User[]>([]);
   const [selectedMember, setSelectedMember] = useState<User | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -193,37 +194,42 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
   const [showSuccess, setShowSuccess] = useState(false);
   const [successMemberName, setSuccessMemberName] = useState('');
 
-  // Load members from RTDB
-  useEffect(() => {
-    const loadMembers = async () => {
-      try {
-        const snap = await get(ref(rtdb, 'users'));
-        if (snap.exists()) {
-          const val = snap.val();
-          const list = Object.entries(val)
-            .map(([key, data]) => ({ ...(data as any), uid: key } as User))
-            .filter((u) => (
-              u.uid !== currentUser?.uid
-              && u.isActive !== false
-              && u.profileComplete !== false
-              && normalizeText(u.name).length > 0
-            ));
-          setMembers(list);
+  // The picker list comes from the cached directory (cards have no phone).
+  const { items: directoryUsers } = useDirectory();
+  const members = useMemo(
+    () => directoryUsers.filter((u) => (
+      u.uid !== currentUser?.uid
+      && u.isActive !== false
+      && u.profileComplete !== false
+      && normalizeText(u.name).length > 0
+    )),
+    [directoryUsers, currentUser?.uid],
+  );
 
-          if (preselectedUserId) {
-            const found = list.find((m) => m.uid === preselectedUserId);
-            if (found) {
-              setSelectedMember(found);
-              setMemberSearch(normalizeText(found.name));
-            }
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load members:', err);
-      }
-    };
-    loadMembers();
-  }, [preselectedUserId, currentUser?.uid]);
+  // selectedMember always holds the FULL profile (phone is needed). Stale loads are discarded.
+  const pickSeq = useRef(0);
+  const loadFullMember = async (card: User): Promise<User> => {
+    try {
+      const full = await getUser(card.uid);
+      return full ?? card;
+    } catch {
+      return card;
+    }
+  };
+
+  const preselectDone = useRef(false);
+  useEffect(() => {
+    if (!preselectedUserId || preselectDone.current) return;
+    const found = members.find((m) => m.uid === preselectedUserId);
+    if (!found) return;
+    preselectDone.current = true;
+    const seq = ++pickSeq.current;
+    loadFullMember(found).then((full) => {
+      if (seq !== pickSeq.current) return;
+      setSelectedMember(full);
+      setMemberSearch(normalizeText(full.name));
+    });
+  }, [preselectedUserId, members]);
 
   // Load chapters data
   useEffect(() => {
@@ -253,16 +259,20 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
 
 
 
-  const handleSelectMember = (member: User) => {
-    setSelectedMember(member);
+  const handleSelectMember = async (member: User) => {
+    const seq = ++pickSeq.current;
     setMemberSearch(normalizeText(member.name));
-    if (member.phone) setContactNumber(member.phone);
     setDropdownOpen(false);
+    const full = await loadFullMember(member);
+    if (seq !== pickSeq.current) return;
+    setSelectedMember(full);
+    if (full.phone) setContactNumber(full.phone);
     if (errors.member) setErrors((prev) => ({ ...prev, member: undefined }));
     if (errors.contactNumber) setErrors((prev) => ({ ...prev, contactNumber: undefined }));
   };
 
   const handleClearMember = () => {
+    pickSeq.current++;
     setSelectedMember(null);
     setMemberSearch('');
     setDropdownOpen(true);
@@ -425,7 +435,10 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
               value={memberSearch}
               onChangeText={(text) => {
                 setMemberSearch(text);
-                if (!selectedMember) setDropdownOpen(true);
+                if (!selectedMember) {
+                  pickSeq.current++; // typing again cancels a pending pick
+                  setDropdownOpen(true);
+                }
               }}
               onFocus={() => {
                 if (!selectedMember) setDropdownOpen(true);
