@@ -21,6 +21,13 @@ if (Platform.OS !== 'web') {
  */
 let activeLoad: { uid: string } | null = null;
 
+/**
+ * True until the session restored at app start reaches a final outcome (signed out, loaded, or
+ * confirmed missing). A failed load leaves it true, so the duplicate start callback and Retry still
+ * get the Retry screen. Later callbacks (interactive sign-ins) fail the old way: clearAuth().
+ */
+let startupPending = true;
+
 /** Writes users/{uid}/client only when the running build differs from what the profile holds. */
 function reportClientBuild(user: User): void {
   try {
@@ -37,10 +44,11 @@ function reportClientBuild(user: User): void {
   }
 }
 
-async function loadProfile(firebaseUser: FirebaseUser): Promise<void> {
+async function loadProfile(firebaseUser: FirebaseUser, fromRetry = false): Promise<void> {
   if (activeLoad?.uid === firebaseUser.uid) return;
   const load = { uid: firebaseUser.uid };
   activeLoad = load;
+  const showRetryOnFail = fromRetry || startupPending;
   // A newer callback, a sign-out or a log-out during the load makes this result stale.
   const isStale = () => activeLoad !== load || getCurrentUser()?.uid !== firebaseUser.uid;
   const { setUser, clearAuth, setProfileLoadFailed } = useAuthStore.getState();
@@ -55,9 +63,11 @@ async function loadProfile(firebaseUser: FirebaseUser): Promise<void> {
     if (!user) {
       // Confirmed missing after a successful sync.
       activeLoad = null;
+      startupPending = false;
       clearAuth();
       return;
     }
+    startupPending = false;
     setUser(user);
     reportClientBuild(user);
 
@@ -75,7 +85,9 @@ async function loadProfile(firebaseUser: FirebaseUser): Promise<void> {
     if (isStale()) return;
     console.warn('[auth] profile load failed:', err);
     activeLoad = null;
-    setProfileLoadFailed(true);
+    // Interactive sign-in: leave the login / registration screens mounted to drive their own flow.
+    if (showRetryOnFail) setProfileLoadFailed(true);
+    else clearAuth();
   }
 }
 
@@ -88,9 +100,9 @@ export async function retryProfileLoad(): Promise<void> {
     return;
   }
   if (Platform.OS !== 'web') {
-    await syncJsAuthWithNative().catch((err) => console.warn('[auth] JS auth sync failed:', err));
+    await syncJsAuthWithNative({ force: true }).catch((err) => console.warn('[auth] JS auth sync failed:', err));
   }
-  await loadProfile(firebaseUser);
+  await loadProfile(firebaseUser, true);
 }
 
 /**
@@ -107,6 +119,7 @@ export function useAuthInit() {
     const unsubscribe = onAuthStateChanged(async (firebaseUser) => {
       if (!firebaseUser) {
         activeLoad = null;
+        startupPending = false;
         clearAuth();
         return;
       }

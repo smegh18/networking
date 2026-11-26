@@ -37,8 +37,10 @@ let jsAuthSync: Promise<void> = Promise.resolve();
 /**
  * Native only: sign the JS SDK (used for the database and Cloud Functions) in as the user signed
  * in through React Native Firebase. Without this, DB rules (auth != null) deny every read.
+ * `force` re-signs in with a fresh token even when the uids already match (repairs a bad saved session).
  */
-export function syncJsAuthWithNative(): Promise<void> {
+export function syncJsAuthWithNative(options?: { force?: boolean }): Promise<void> {
+  const force = options?.force === true;
   if (Platform.OS === 'web') return Promise.resolve();
   // Chained, so each call compares against the native user after any earlier sync has finished.
   jsAuthSync = jsAuthSync.catch(() => {}).then(async () => {
@@ -49,7 +51,7 @@ export function syncJsAuthWithNative(): Promise<void> {
       if (auth.currentUser) await firebaseSignOut(auth);
       return;
     }
-    if (auth.currentUser?.uid === nativeUser.uid) return;
+    if (!force && auth.currentUser?.uid === nativeUser.uid) return;
     const idToken: string = await nativeUser.getIdToken();
     const { data } = await getJsAuthTokenCallable({ idToken });
     await signInWithCustomToken(auth, data.token);
