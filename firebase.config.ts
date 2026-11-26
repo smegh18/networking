@@ -1,6 +1,8 @@
 import { Platform } from 'react-native';
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, initializeAuth, inMemoryPersistence } from 'firebase/auth';
+import * as firebaseAuth from 'firebase/auth';
+import { getAuth, initializeAuth, inMemoryPersistence, type Persistence } from 'firebase/auth';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getDatabase } from 'firebase/database';
@@ -20,11 +22,18 @@ export const firebaseConfig = {
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 
+// shortcut: the SDK's public typings omit getReactNativePersistence (only the react-native build
+// of @firebase/auth exports it), so it is read off the module; drop this once the typings include it.
+const { getReactNativePersistence } = firebaseAuth as unknown as {
+  getReactNativePersistence?: (storage: typeof AsyncStorage) => Persistence;
+};
+
 // Initialize auth with the correct persistence behavior for the current platform.
+// Native: persisted, so the database connection is signed in at start without getJsAuthToken.
 const auth = Platform.OS === 'web'
   ? getAuth(app)
   : initializeAuth(app, {
-      persistence: inMemoryPersistence,
+      persistence: getReactNativePersistence ? getReactNativePersistence(AsyncStorage) : inMemoryPersistence,
     });
 
 const db = getFirestore(app);

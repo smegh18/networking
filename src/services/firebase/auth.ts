@@ -43,6 +43,8 @@ export function syncJsAuthWithNative(): Promise<void> {
   // Chained, so each call compares against the native user after any earlier sync has finished.
   jsAuthSync = jsAuthSync.catch(() => {}).then(async () => {
     const nativeUser = require('./authNative').getCurrentUserNative();
+    // With persistence the JS user is restored asynchronously; compare only after it is.
+    await auth.authStateReady();
     if (!nativeUser) {
       if (auth.currentUser) await firebaseSignOut(auth);
       return;
