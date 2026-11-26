@@ -49,4 +49,37 @@ if (process.argv[2]) {
     }
   }
   console.log(`member-data: per-member queries cover every screen filter for all ${uids.length} members`);
+
+  // Dashboard parity: the four given/received numbers from the member's own business records must equal
+  // those from the whole node. Port of the approvedBusiness filter and expressions in DashboardScreen.tsx.
+  const safeUserIds = new Set(
+    Object.entries(db.users || {})
+      .filter(([, u]) => u && u.isActive !== false && u.profileComplete !== false && !!u.uid)
+      .map(([, u]) => u.uid),
+  );
+  const safeChapterIds = new Set(
+    toArr(db.chapters).filter((c) => !!c.id && !!String(c.name || '').trim()).map((c) => c.id),
+  );
+  const dashboardNumbers = (entries, uid) => {
+    const approved = entries.filter((b) => {
+      if (b.status && b.status !== 'approved') return false;
+      if (!b.chapterId || !b.givenById || !b.givenToId) return false;
+      if (!safeChapterIds.has(b.chapterId)) return false;
+      if (!safeUserIds.has(b.givenById) || !safeUserIds.has(b.givenToId)) return false;
+      if (b.referredById && !safeUserIds.has(b.referredById)) return false;
+      return typeof b.amount === 'number' && Number.isFinite(b.amount) && b.amount > 0;
+    });
+    const given = approved.filter((b) => b.givenById === uid || (b.type === 'referral' && b.referredById === uid));
+    const received = approved.filter((b) => b.givenToId === uid);
+    const sum = (list) => list.reduce((t, b) => t + (b.amount || 0), 0);
+    return [given.length, received.length, sum(given), sum(received)];
+  };
+  let nonZero = 0;
+  for (const uid of uids) {
+    const mine = m.mergeById(m.OWNER_FIELDS.business.map((f) => nodes.business.filter((r) => r[f] === uid)));
+    const whole = dashboardNumbers(nodes.business, uid);
+    assert.deepStrictEqual(dashboardNumbers(mine, uid), whole, `dashboard numbers differ for a member`);
+    if (whole.some((n) => n > 0)) nonZero++;
+  }
+  console.log(`member-data: dashboard given/received numbers match for all ${uids.length} members (${nonZero} with business)`);
 }

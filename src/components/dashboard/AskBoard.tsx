@@ -18,6 +18,7 @@ import { SearchBar } from '../ui/SearchBar';
 import { AskCard } from './AskCard';
 import { EmptyState } from '../ui/EmptyState';
 import { useBusinessConfig, useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useDirectory } from '../../hooks/useMemberData';
 import { useDropdownMaxHeight } from '../../hooks/useKeyboardHeight';
 import { createCollectionItem } from '../../services/firebase/realtimeDb';
 import { useAuthStore } from '../../stores/authStore';
@@ -43,7 +44,7 @@ export const AskBoard: React.FC<AskBoardProps> = ({ onGiveReferral, onSchedule }
   const { config: businessConfig } = useBusinessConfig();
   const { items: asks } = useRealtimeCollection<Ask>('asks');
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users } = useDirectory();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');

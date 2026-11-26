@@ -17,12 +17,13 @@ import { AskBoard } from '../../components/dashboard/AskBoard';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useBusinessTotals, useDirectory, useMyRecords } from '../../hooks/useMemberData';
+import { pickBusinessTotals } from '../../utils/memberData';
 import { colors, typography, spacing, borderRadius, shadows } from '../../theme';
 import { isEventVisibleToChapter } from '../../utils/eventAudience';
 import { isAdVisibleToChapter } from '../../utils/adAudience';
 import type {
   DashboardStackParamList,
-  User,
   Ad,
   Event,
   DashboardStats,
@@ -48,10 +49,11 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
   const { items: ads } = useRealtimeCollection<Ad>('ads');
   const { items: events } = useRealtimeCollection<Event>('events');
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
-  const { items: businessEntries } = useRealtimeCollection<Business>('business');
-  const { items: meetings } = useRealtimeCollection<Meeting>('meetings');
-  const { items: allReferrals } = useRealtimeCollection<Referral>('referrals');
+  const { items: users } = useDirectory();
+  const { items: businessEntries } = useMyRecords<Business>('business');
+  const { items: meetings } = useMyRecords<Meeting>('meetings');
+  const { items: allReferrals } = useMyRecords<Referral>('referrals');
+  const businessTotals = useBusinessTotals();
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -79,27 +81,11 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
       return typeof b.amount === 'number' && Number.isFinite(b.amount) && b.amount > 0;
     });
 
-    // Total business in the system
-    const bbcTotal = approvedBusiness.reduce((sum, b) => sum + (b.amount || 0), 0);
-
-    // Total business in the current user's chapter
-    const chapterBusiness = currentUser?.chapterId
-      ? approvedBusiness
-        .filter((b) => b.chapterId === currentUser.chapterId)
-        .reduce((sum, b) => sum + (b.amount || 0), 0)
-      : 0;
-
-    // Total business in the current user's city
-    // Find all users in the current user's city
-    const usersInCity = currentUser?.location?.city
-      ? new Set(safeUsers.filter((u) => (u.location?.city || '') === currentUser.location?.city).map(u => u.uid))
-      : new Set<string>();
-
-    const cityBusiness = currentUser?.location?.city
-      ? approvedBusiness
-        .filter((b) => usersInCity.has(b.givenById) || usersInCity.has(b.givenToId) || (b.referredById && usersInCity.has(b.referredById)))
-        .reduce((sum, b) => sum + (b.amount || 0), 0)
-      : 0;
+    const { bbcTotal, chapterBusiness, cityBusiness } = pickBusinessTotals(
+      businessTotals,
+      currentUser?.chapterId,
+      currentUser?.location?.city,
+    );
 
     const businessGiven = currentUser?.uid
       ? approvedBusiness.filter((b) => b.givenById === currentUser.uid || (b.type === 'referral' && b.referredById === currentUser.uid)).length
@@ -126,7 +112,7 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
       businessGivenAmount,
       businessReceivedAmount,
     };
-  }, [chapters, currentUser?.chapterId, currentUser?.location?.city, currentUser?.uid, users, businessEntries]);
+  }, [chapters, currentUser?.chapterId, currentUser?.location?.city, currentUser?.uid, users, businessEntries, businessTotals]);
 
   const upcomingEvents = useMemo(() => {
     const today = new Date().toISOString().split('T')[0];

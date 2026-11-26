@@ -8,7 +8,7 @@ import { ScreenWrapper } from '../../components/layout/ScreenWrapper';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { useAuthStore } from '../../stores/authStore';
-import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useMyRecords } from '../../hooks/useMemberData';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import type { MoreStackParamList, Business } from '../../types';
 
@@ -25,7 +25,7 @@ interface MoreCardItem {
 export const MoreScreen: React.FC<Props> = ({ navigation }) => {
   const { t } = useTranslation();
   const currentUser = useAuthStore((s) => s.user);
-  const { items: businessEntries } = useRealtimeCollection<Business>('business');
+  const { items: businessEntries } = useMyRecords<Business>('business');
 
   const handleBusiness = () => {
     // MoreScreen is inside MoreTab (stack) -> MainTabs (bottom tabs).
