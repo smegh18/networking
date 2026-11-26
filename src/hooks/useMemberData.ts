@@ -5,6 +5,9 @@ import { subscribeToPath, subscribeToQueryByChild } from '../services/firebase/r
 import { subscribeDirectory } from '../services/firebase/directoryCache';
 import { OWNER_FIELDS, mergeById, type BusinessTotals } from '../utils/memberData';
 
+// Shared empty list so consumers' memo/effect deps see a stable identity.
+const EMPTY: never[] = [];
+
 // The signed-in member's records: one indexed query per owner field, merged by id.
 // State is keyed by path+uid so a changed member or path never shows the previous rows.
 export function useMyRecords<T extends { id: string }>(path: keyof typeof OWNER_FIELDS) {
@@ -12,7 +15,7 @@ export function useMyRecords<T extends { id: string }>(path: keyof typeof OWNER_
   const key = `${path}|${uid ?? ''}`;
   const [state, setState] = useState<{ key: string; items: T[]; loading: boolean }>({
     key,
-    items: [],
+    items: EMPTY as T[],
     loading: true,
   });
 
@@ -39,13 +42,13 @@ export function useMyRecords<T extends { id: string }>(path: keyof typeof OWNER_
     };
   }, [path, uid, key]);
 
-  if (!uid) return { items: [] as T[], loading: false };
-  if (state.key !== key) return { items: [] as T[], loading: true };
+  if (!uid) return { items: EMPTY as T[], loading: false };
+  if (state.key !== key) return { items: EMPTY as T[], loading: true };
   return { items: state.items, loading: state.loading };
 }
 
 export function useDirectory() {
-  const [items, setItems] = useState<User[]>([]);
+  const [items, setItems] = useState<User[]>(EMPTY);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
