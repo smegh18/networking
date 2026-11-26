@@ -118,11 +118,13 @@ export async function checkIdentifiersAvailability(args: {
   }
 }
 
-export async function syncMyAccount(): Promise<void> {
+/** Resolves true when the callable succeeded, false when it failed (never throws). */
+export async function syncMyAccount(): Promise<boolean> {
   try {
     await syncMyAccountCallable();
+    return true;
   } catch {
-    // Non-fatal; auth/profile sync can be retried later.
+    return false;
   }
 }
 

@@ -3,6 +3,7 @@ import { NavigationContainer, DefaultTheme, CommonActions, createNavigationConta
 import { createStackNavigator } from '@react-navigation/stack';
 import * as Linking from 'expo-linking';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { RootStackParamList } from '../types';
 import { AuthStack } from './AuthStack';
 import { MainDrawer } from './MainDrawer';
@@ -14,8 +15,11 @@ import { useAuthStore } from '../stores/authStore';
 import { usePendingRegistrationCleanup } from '../hooks/usePendingRegistrationCleanup';
 import { useCurrentUserRealtime } from '../hooks/useRealtimeData';
 import { useNotificationNavigation } from '../hooks/useNotificationNavigation';
+import { retryProfileLoad } from '../hooks/useAuthInit';
 import { signOut } from '../services/firebase/auth';
 import { DEFAULT_CHAPTER_ID } from '../utils/chapter';
+import { Button } from '../components/ui/Button';
+import { colors, spacing, typography } from '../theme';
 
 const Stack = createStackNavigator<RootStackParamList>();
 export const navRef = createNavigationContainerRef<RootStackParamList>();
@@ -98,6 +102,44 @@ const AuthStackWrapper = () => {
   }
 
   return <AuthStack initialRouteName={initialRoute} />;
+};
+
+async function logOut() {
+  try {
+    await signOut();
+  } finally {
+    useAuthStore.getState().clearAuth();
+  }
+}
+
+/** Shown instead of the login screen when a signed-in member's profile could not be loaded. */
+const ProfileLoadFailedScreen: React.FC = () => {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const busyRef = React.useRef(false);
+
+  const onRetry = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await retryProfileLoad();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={retryStyles.wrap}>
+      <Text style={retryStyles.title}>{t('auth.profileLoadFailedTitle', 'Could not load your profile')}</Text>
+      <Text style={retryStyles.body}>
+        {t('auth.profileLoadFailedBody', 'Check your internet connection and try again.')}
+      </Text>
+      <Button title={t('common.retry', 'Retry')} onPress={onRetry} loading={busy} fullWidth style={retryStyles.button} />
+      <Button title={t('common.logout', 'Log out')} onPress={() => void logOut()} variant="ghost" fullWidth />
+    </View>
+  );
 };
 
 const DEV_AUTH_ENABLED = __DEV__ && process.env.EXPO_PUBLIC_ENABLE_DEV_AUTH === 'true';
@@ -188,8 +230,8 @@ export const AppNavigator: React.FC = () => {
   usePendingRegistrationCleanup();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
-  const clearAuth = useAuthStore((s) => s.clearAuth);
   const adminSession = useAuthStore((s) => s.adminSession);
+  const profileLoadFailed = useAuthStore((s) => s.profileLoadFailed);
   const isChapterAdmin = user?.leadershipRole === 'president';
   const isGlobalAdmin = user?.role === 'superadmin' || (user?.role === 'admin' && !isChapterAdmin);
   /** Presidents only enter admin when they explicitly used the Admin Login screen. */
@@ -208,6 +250,9 @@ export const AppNavigator: React.FC = () => {
           ) : (
             <Stack.Screen name="Main" component={MainDrawer} />
           )
+        ) : profileLoadFailed ? (
+          // Same route name as the login stack so the navigator and deep-link config stay valid.
+          <Stack.Screen name="Auth" component={ProfileLoadFailedScreen} />
         ) : (
           <Stack.Screen name="Auth" component={AuthStackWrapper} />
         )}
@@ -215,13 +260,7 @@ export const AppNavigator: React.FC = () => {
       {isAuthenticated && user && !isAdmin && isApproved ? <EventInvitationPopup /> : null}
       <ApprovalPendingModal
         visible={!!(isAuthenticated && user && !isAdmin && user.profileComplete !== false && user.isActive === false)}
-        onLogout={async () => {
-          try {
-            await signOut();
-          } finally {
-            clearAuth();
-          }
-        }}
+        onLogout={logOut}
       />
       <CompleteProfileModal
         visible={!!(isAuthenticated && user && !isAdmin && isApproved && !user.businessCategory && !hasPromptedProfile)}
@@ -299,5 +338,30 @@ const devStyles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 12,
+  },
+});
+
+const retryStyles = StyleSheet.create({
+  wrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xl,
+    backgroundColor: colors.background,
+  },
+  title: {
+    ...typography.h3,
+    color: colors.text,
+    textAlign: 'center',
+  },
+  body: {
+    ...typography.body,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginTop: spacing.md,
+    marginBottom: spacing.xl,
+  },
+  button: {
+    marginBottom: spacing.sm,
   },
 });

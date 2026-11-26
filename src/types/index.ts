@@ -98,6 +98,9 @@ export interface User {
   isActive?: boolean;
   /** Set true once the user finishes registration. */
   profileComplete?: boolean;
+  pushToken?: string;
+  /** Build last seen running for this member: app version, OTA update id, platform. */
+  client?: { v?: string; u?: string; p?: string };
   createdAt: string;
   updatedAt: string;
 }
