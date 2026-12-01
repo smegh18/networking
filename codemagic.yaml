@@ -1,0 +1,40 @@
+workflows:
+  ios-release:
+    name: iOS release (TestFlight)
+    max_build_duration: 90
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: NetConnect ASC Key # must match the API key name in Codemagic > Team integrations
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.netconnect.app
+      vars:
+        APP_STORE_APPLE_ID: 6841628974 # replace with the Apple ID number from App Store Connect > App Information
+      node: 22
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Install npm dependencies
+        script: npm ci
+      - name: Expo prebuild (generates ios/ and installs pods)
+        script: npx expo prebuild --platform ios --non-interactive
+      - name: Set up code signing
+        script: xcode-project use-profiles
+      - name: Set build number
+        script: |
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0)
+          PLIST=$(ls ios/*/Info.plist | head -1)
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $((LATEST + 1))" "$PLIST"
+      - name: Build ipa
+        script: |
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcode-project build-ipa --workspace "$WORKSPACE" --scheme "$SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

@@ -90,6 +90,10 @@ const isWeb = Platform.OS === 'web';
 
 type StatMetricKey = 'b2b' | 'referrals' | 'totalBusiness' | 'refBusiness' | 'visitors' | 'inductions';
 
+/** "Mobile: … · Email: …" for visitor entries; '' for everything else. */
+const visitorContact = (e: { visitorPhone?: string; visitorEmail?: string }) =>
+  [e.visitorPhone && `Mobile: ${e.visitorPhone}`, e.visitorEmail && `Email: ${e.visitorEmail}`].filter(Boolean).join(' · ');
+
 const STAT_METRIC_TITLES: Record<
   StatMetricKey,
   { label: string; icon: keyof typeof Ionicons.glyphMap; color: string; bg: string; subtitle: string }
@@ -781,7 +785,8 @@ export const AdminGameScreen: React.FC<Props> = () => {
       if (tb) {
         b2b += tb.r2rCount || 0;
         referrals += tb.referralsCount || 0;
-        totalBusiness += tb.businessGivenAmount || 0;
+        // Total Business = inside business + referral business; Referral Business is also shown on its own.
+        totalBusiness += (tb.businessGivenAmount || 0) + (tb.refBusinessAmount || 0);
         refBusiness += tb.refBusinessAmount || 0;
         visitors += tb.visitorsCount || 0;
         inductions += tb.inductionsCount || 0;
@@ -1171,6 +1176,11 @@ export const AdminGameScreen: React.FC<Props> = () => {
             <Text style={{ fontSize: 13, color: colors.text }} numberOfLines={2}>
               {item.description}
             </Text>
+            {visitorContact(item) ? (
+              <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }} selectable>
+                {visitorContact(item)}
+              </Text>
+            ) : null}
             {item.typeLabel ? (
               <Text style={{ fontSize: 11, color: colors.textTertiary, marginTop: 2 }}>
                 {item.typeLabel}
@@ -4615,6 +4625,11 @@ export const AdminGameScreen: React.FC<Props> = () => {
                               <Text style={styles.entryDescription}>
                                 {entry.description}
                               </Text>
+                              {visitorContact(entry) ? (
+                                <Text style={styles.entryDescription} selectable>
+                                  {visitorContact(entry)}
+                                </Text>
+                              ) : null}
 
                               <Text style={styles.entryCalculationFormula}>
                                 Base: {entry.basePoints.toLocaleString('en-IN')} pts × {entry.multiplier}X

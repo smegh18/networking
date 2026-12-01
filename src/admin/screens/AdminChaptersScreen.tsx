@@ -9,6 +9,7 @@ import {
   Alert,
   ScrollView,
   Platform,
+  Switch,
 } from 'react-native';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -109,7 +110,8 @@ const AdminChaptersScreen: React.FC<Props> = () => {
     allUsers.forEach((u) => {
       if (u.chapterId) {
         userToChapterMap[u.uid] = u.chapterId;
-        if (!u.isDummy) {
+        // Members column counts active members only (deactivated and pending-approval excluded).
+        if (!u.isDummy && u.isActive !== false) {
           chapterMembersCount[u.chapterId] = (chapterMembersCount[u.chapterId] || 0) + 1;
         }
       }
@@ -172,7 +174,8 @@ const AdminChaptersScreen: React.FC<Props> = () => {
         referralsCount,
         businessTotalAmount,
         visitorsCount,
-        calculatedMemberCount: chapterMembersCount[chId] || ch.memberCount || 0,
+        // No fallback to the stored memberCount: it includes inactive members.
+        calculatedMemberCount: chapterMembersCount[chId] || 0,
         formattedLocation,
         formattedLaunchDate,
       };
@@ -240,6 +243,20 @@ const AdminChaptersScreen: React.FC<Props> = () => {
     }
   };
 
+  // Only flips the chapter's own flag: members, their chapterId and all stats stay as they are.
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const toggleChapterActive = async (chapter: Chapter) => {
+    setTogglingId(chapter.id);
+    try {
+      await updateChapter(chapter.id, { isActive: chapter.isActive === false });
+      await loadData();
+    } catch {
+      Alert.alert('Error', 'Failed to update chapter status.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
   // Requirement 37: Excel sheet with automatic formulae download
   const handleExportExcel = async () => {
     const columns: ExcelColumn<ChapterAggregatedRow>[] = [
@@ -275,6 +292,29 @@ const AdminChaptersScreen: React.FC<Props> = () => {
   // B2B, Referrals, Business, Visitors, Date of Launch, Location
   const chapterColumns = [
     { key: 'name', label: 'Chapter Name', sortable: true, width: 220 },
+    {
+      key: 'isActive',
+      label: 'Status',
+      width: 130,
+      render: (item: ChapterAggregatedRow) => {
+        const active = item.isActive !== false;
+        return (
+          <View style={styles.statusCell}>
+            {isGlobalAdmin ? (
+              <Switch
+                value={active}
+                disabled={togglingId === item.id}
+                onValueChange={() => toggleChapterActive(item)}
+                accessibilityLabel={`${item.name} is ${active ? 'active' : 'inactive'}`}
+              />
+            ) : null}
+            <Text style={[styles.statusText, { color: active ? '#059669' : colors.textTertiary }]}>
+              {active ? 'Active' : 'Inactive'}
+            </Text>
+          </View>
+        );
+      },
+    },
     {
       key: 'location',
       label: 'Location',
@@ -540,6 +580,15 @@ const styles = StyleSheet.create({
     ...typography.captionMedium,
     color: '#FFFFFF',
     fontWeight: '700',
+  },
+  statusCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  statusText: {
+    ...typography.caption,
+    fontWeight: '600',
   },
   actionRow: {
     flexDirection: 'row',

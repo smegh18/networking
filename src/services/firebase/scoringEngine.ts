@@ -521,6 +521,9 @@ export interface AwardedPointEntry {
   teamId: string;
   teamName: string;
   description: string;
+  /** Visitor entries only: contact details for admin screens (kept out of `description`, which members see). */
+  visitorPhone?: string;
+  visitorEmail?: string;
   rawAmount?: number;
   basePoints: number;
   multiplier: number;
@@ -1012,6 +1015,8 @@ export function computeTournamentScores(raw: RawTournamentData, now: number = Da
         teamId: inviter.teamId,
         teamName: inviter.teamName,
         description: `Visitor: ${v.name}${v.businessName ? ` (${v.businessName})` : ''} - ${v.eventTitle || 'Meeting'}`,
+        visitorPhone: v.contactNumber || '',
+        visitorEmail: v.email || '',
         basePoints: basePts,
         multiplier: inviter.multiplier,
         awardedPoints: pts,

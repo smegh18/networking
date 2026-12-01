@@ -6,6 +6,7 @@ import { AdminLayout } from '../components/layout/AdminLayout';
 import { AdminDataTable } from '../components/ui/AdminDataTable';
 import { AdminTabFilter } from '../components/ui/AdminTabFilter';
 import { AdminStatusBadge } from '../components/ui/AdminStatusBadge';
+import { AdminTooltipText } from '../components/ui/AdminTooltipText';
 import { AdminModal } from '../components/ui/AdminModal';
 import { ADMIN_LAYOUT } from '../constants/layout';
 import { colors, typography, spacing, borderRadius } from '../../theme';
@@ -164,7 +165,13 @@ const AdminEventsScreen: React.FC<Props> = ({ navigation }) => {
   };
 
   const columns = [
-    { key: 'title', label: 'Title', sortable: true, width: 220 },
+    {
+      key: 'title',
+      label: 'Title',
+      sortable: true,
+      width: 220,
+      render: (item: Event) => <AdminTooltipText text={item.title || ''} />,
+    },
     {
       key: 'type',
       label: 'Type',

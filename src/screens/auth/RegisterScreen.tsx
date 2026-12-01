@@ -232,10 +232,12 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
     const uniqueOptions = Array.from(new Set([...(query ? options.filter((name) => name.toLowerCase().includes(query)) : options), query].filter(Boolean)));
     return uniqueOptions.slice(0, 10);
   }, [areas, businessArea]);
+  // New members can only join active chapters; existing members of inactive chapters are unaffected.
+  const activeChapters = useMemo(() => chapters.filter((c) => c.isActive !== false), [chapters]);
   const chapterOptions = useMemo<Chapter[]>(
     () =>
-      chapters.length > 0
-        ? chapters
+      activeChapters.length > 0
+        ? activeChapters
         : [{
             id: DEFAULT_CHAPTER_ID,
             name: DEFAULT_CHAPTER_NAME,
@@ -243,7 +245,7 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
             memberCount: 0,
             createdAt: '',
           }],
-    [chapters],
+    [activeChapters],
   );
   const filteredChapters = useMemo(() => {
     const queryText = normalizeTextLower(chapterSearch);

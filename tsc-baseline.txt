@@ -1,0 +1,4 @@
+src/admin/screens/AdminGameScreen.tsx(1016,22): error TS2314: Generic type 'ExcelColumn<T>' requires 1 type argument(s).
+src/admin/screens/AdminGameScreen.tsx(2019,55): error TS2345: Argument of type 'GameTeam' is not assignable to parameter of type '{ b2b: number; referrals: number; totalBusiness: number; refBusiness: number; visitors: number; inductions: number; id: string; tournamentId?: string; name: string; color: string; chapterId?: string; ... 13 more ...; createdAt?: string; }'.
+  Type 'GameTeam' is missing the following properties from type '{ b2b: number; referrals: number; totalBusiness: number; refBusiness: number; visitors: number; inductions: number; id: string; tournamentId?: string | undefined; name: string; color: string; chapterId?: string | undefined; ... 13 more ...; createdAt?: string | undefined; }': b2b, referrals, totalBusiness, refBusiness, and 2 more.
+exit 2

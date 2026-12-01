@@ -681,6 +681,11 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
               <View key={v.id} style={visitorStyles.row}>
                 <View style={visitorStyles.info}>
                   <Text style={visitorStyles.name}>{v.name}{v.businessName ? ` (${v.businessName})` : ''}</Text>
+                  {v.contactNumber || v.email ? (
+                    <Text style={styles.sectionHint} selectable>
+                      {[v.contactNumber && `Mobile: ${v.contactNumber}`, v.email && `Email: ${v.email}`].filter(Boolean).join(' · ')}
+                    </Text>
+                  ) : null}
                   <Text style={styles.sectionHint}>Invited by {v.inviterName || 'Member'}</Text>
                 </View>
                 <TouchableOpacity

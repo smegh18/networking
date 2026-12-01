@@ -12,7 +12,10 @@
       "url": "https://u.expo.dev/0ff668e1-dc70-4bd0-8945-afa982a1fd08",
       "enabled": true,
       "checkAutomatically": "ON_LOAD",
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
     },
     "runtimeVersion": {
       "policy": "appVersion"
@@ -25,6 +28,10 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.netconnect.app",
+      "buildNumber": "1",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "googleServicesFile": "./GoogleService-Info.plist",
       "infoPlist": {
         "NSFaceIDUsageDescription": "Use Face ID for quick login",

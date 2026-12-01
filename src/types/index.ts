@@ -129,6 +129,8 @@ export interface Chapter {
   location: Location;
   memberCount: number;
   dateOfLaunch?: string;
+  /** false = inactive: hidden from new-member registration only; existing members and stats unchanged. Missing = active. */
+  isActive?: boolean;
   createdAt: string;
 }
 

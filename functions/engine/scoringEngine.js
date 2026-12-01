@@ -801,6 +801,8 @@ function computeTournamentScores(raw, now = Date.now()) {
                 teamId: inviter.teamId,
                 teamName: inviter.teamName,
                 description: `Visitor: ${v.name}${v.businessName ? ` (${v.businessName})` : ''} - ${v.eventTitle || 'Meeting'}`,
+                visitorPhone: v.contactNumber || '',
+                visitorEmail: v.email || '',
                 basePoints: basePts,
                 multiplier: inviter.multiplier,
                 awardedPoints: pts,
