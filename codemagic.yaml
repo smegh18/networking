@@ -20,7 +20,7 @@ workflows:
       - name: Expo prebuild (generates ios/ and installs pods)
         script: npx expo prebuild --platform ios --non-interactive
       - name: Set up code signing
-        script: xcode-project use-profiles
+        script: xcode-project use-profiles --project "ios/*.xcodeproj" # skip node_modules projects
       - name: Set build number
         script: |
           LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0)
