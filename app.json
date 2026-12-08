@@ -28,6 +28,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.netconnect.app",
+      "scheme": "app-1-327954628816-ios-04227cc8dfa914dea29ed5",
       "buildNumber": "1",
       "config": {
         "usesNonExemptEncryption": false
