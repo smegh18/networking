@@ -419,8 +419,10 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
   const presentCount = event?.checkedInUsers?.length || 0;
   // Rotating check-in token: a static QR (just the event id) could be rebuilt at home.
   const [checkinToken, setCheckinToken] = useState('');
+  // Writing tokens for a deleted event recreates it as a dateless ghost record.
+  const eventExists = !!event?.date;
   useEffect(() => {
-    if (!rtdb || !eventId) return;
+    if (!rtdb || !eventId || !eventExists) return;
     let previous = '';
     const rotate = () => {
       const current = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -432,7 +434,7 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
     rotate();
     const timer = setInterval(rotate, 60 * 1000);
     return () => clearInterval(timer);
-  }, [eventId]);
+  }, [eventId, eventExists]);
   const eventQrValue = checkinToken ? `netconnect:event-checkin:${eventId}:${checkinToken}` : '';
 
   const openEditModal = (row: AttendanceRow) => {

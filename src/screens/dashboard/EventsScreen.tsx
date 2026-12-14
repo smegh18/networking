@@ -34,7 +34,8 @@ const EventsScreen: React.FC<Props> = ({ navigation }) => {
 
   const sortedEvents = useMemo(
     () => events
-      .filter((event) => event.status !== 'pending' && isEventVisibleToChapter(event, currentUser?.chapterId))
+      // Skip leftover nodes with no date (e.g. only checkinTokens): an invalid date crashes EventCard on iOS.
+      .filter((event) => event.status !== 'pending' && !!event.date && isEventVisibleToChapter(event, currentUser?.chapterId))
       .sort((a, b) => (a.date || '').localeCompare(b.date || '')),
     [currentUser?.chapterId, events],
   );
