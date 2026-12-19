@@ -4,10 +4,16 @@
 // The emulator accepts unsigned JWTs, so we mint fake ID tokens per uid.
 const assert = require('assert');
 const NS = 'demo-test-default-rtdb';
-const BASE = `http://127.0.0.1:9000`;
+// RULES_BASE / RULES_JWT_SECRET / RULES_OWNER_KEY point this at the self-hosted server (server/test).
+const BASE = process.env.RULES_BASE || `http://127.0.0.1:9000`;
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const token = (uid) =>
+const hs256 = (uid) => {
+  const now = Math.floor(Date.now() / 1000);
+  const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ uid, sub: uid, iat: now, exp: now + 3600 })}`;
+  return `${body}.${require('crypto').createHmac('sha256', process.env.RULES_JWT_SECRET).update(body).digest('base64url')}`;
+};
+const token = (uid) => process.env.RULES_JWT_SECRET ? hs256(uid) :
   `${b64({ alg: 'none', typ: 'JWT' })}.${b64({
     sub: uid, user_id: uid, aud: 'demo-test', iss: 'https://securetoken.google.com/demo-test',
     iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600,
@@ -16,7 +22,7 @@ const token = (uid) =>
 
 async function req(method, path, body, uid) {
   const auth = uid === 'owner' ? '' : uid ? `&auth=${token(uid)}` : '';
-  const headers = uid === 'owner' ? { Authorization: 'Bearer owner' } : {};
+  const headers = uid === 'owner' ? { Authorization: `Bearer ${process.env.RULES_OWNER_KEY || 'owner'}` } : {};
   const r = await fetch(`${BASE}/${path}.json?ns=${NS}${auth}`, {
     method, headers, body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -130,7 +136,10 @@ const ok = async (name, p, expect) => {
   await ok('member submits twist entry', req('PUT', 'gameTwistEntries/tw2', { memberUid: 'alice', status: 'pending', proofText: 'p' }, 'pending'), true);
   await ok('member self-approves twist', req('PATCH', 'gameTwistEntries/tw1', { status: 'approved' }, 'pending'), false);
   await ok('member submits pre-approved twist', req('PUT', 'gameTwistEntries/tw3', { memberUid: 'alice', status: 'pending', pointsAwarded: 9999 }, 'pending'), false);
-  await ok('admin approves twist', req('PATCH', 'gameTwistEntries/tw1', { status: 'approved', pointsAwarded: 50 }, 'admin1'), true);
+  await ok('admin archives a ledger record', req('PATCH', '', { 'gameLedgerArchive/a1': { deletePath: 'gameTwistEntries/tw1', data: { status: 'pending' } }, 'gameTwistEntries/tw1': null }, 'admin1'), true);
+  await ok('admin restores a ledger record', req('PATCH', '', { 'gameTwistEntries/tw1': { memberUid: 'alice', status: 'pending' }, 'gameLedgerArchive/a1': null }, 'admin1'), true);
+  await ok('member writes ledger archive', req('PUT', 'gameLedgerArchive/a2', { deletePath: 'x' }, 'pending'), false);
+  await ok('admin approves twist',req('PATCH', 'gameTwistEntries/tw1', { status: 'approved', pointsAwarded: 50 }, 'admin1'), true);
   await ok('member writes notification', req('POST', 'notifications', { userId: 'alice', type: 'referral' }, 'pending'), true);
   await ok('member writes team points', req('PATCH', 'gameTeams/team1', { points: 99999 }, 'pending'), false);
   await ok('member edits team roster', req('PUT', 'gameTeams/team1/memberUids', ['pending'], 'pending'), false);
@@ -178,6 +187,14 @@ const ok = async (name, p, expect) => {
   await ok('stranger marks notification read', req('PATCH', 'notifications/n1', { read: true }, 'other'), false);
   await ok('stranger deletes notification', req('DELETE', 'notifications/n1', undefined, 'other'), false);
   await ok('recipient deletes notification', req('DELETE', 'notifications/n1', undefined, 'recv'), true);
+
+  // reports and blocking
+  await ok('member reports an ask', req('PUT', 'reports/p1', { reporterUid: 'giver', targetUid: 'recv', status: 'open' }, 'giver'), true);
+  await ok('report as someone else', req('PUT', 'reports/p2', { reporterUid: 'recv', targetUid: 'other', status: 'open' }, 'giver'), false);
+  await ok('reported member deletes report', req('DELETE', 'reports/p1', undefined, 'recv'), false);
+  await ok('admin resolves report', req('PATCH', 'reports/p1', { status: 'resolved' }, 'admin1'), true);
+  await ok('member blocks another member', req('PUT', 'users/alice/blockedUids/recv', 'Recv', 'alice'), true);
+  await ok('member edits someone else block list', req('PUT', 'users/alice/blockedUids/other', 'X', 'recv'), false);
 
   // server-maintained read models: members read them but cannot write them
   await ok('member overwrites directory card', req('PUT', 'directory/giver', { name: 'x' }, 'giver'), false);

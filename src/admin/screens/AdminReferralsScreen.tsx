@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, Linking } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, Linking, useWindowDimensions } from 'react-native';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
 import { AdminLayout } from '../components/layout/AdminLayout';
@@ -16,7 +16,14 @@ import { useAdminAuth } from '../hooks/useAdminAuth';
 import { canAdminDelete } from '../utils/adminRBAC';
 import { downloadExcelSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
 import type { AdminStackParamList } from '../types/admin';
-import type { Referral } from '../../types';
+import type { Referral, Chapter } from '../../types';
+import { SearchBar } from '../../components/ui/SearchBar';
+import FilterDropdown from '../components/ui/AdminDropdownField';
+import { AdminTimeFilterBar } from '../components/ui/AdminTimeFilterBar';
+import { getTimeFilterRange, isWithinTimeRange, type TimeFilterOption } from '../utils/timeFilter';
+import { normalizeTextLower } from '../../utils/helpers';
+import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAdminUsers } from '../hooks/useAdminUsers';
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminReferrals'>;
 
@@ -25,6 +32,19 @@ const AdminReferralsScreen: React.FC<Props> = () => {
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('all');
+  const { width } = useWindowDimensions();
+  const isCompact = width < 900;
+  const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
+  const { items: users } = useAdminUsers();
+
+  // Same search and filters as the Business Transactions screen.
+  const [search, setSearch] = useState('');
+  const [selectedState, setSelectedState] = useState('');
+  const [selectedCity, setSelectedCity] = useState('');
+  const [selectedChapter, setSelectedChapter] = useState('');
+  const [timeFilter, setTimeFilter] = useState<TimeFilterOption>('all');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
 
   // View / Edit / Delete modals
   const [detailReferral, setDetailReferral] = useState<Referral | null>(null);
@@ -103,18 +123,93 @@ const AdminReferralsScreen: React.FC<Props> = () => {
     }
   };
 
+  // A referral's chapter is the chapter of the member who gave it.
+  const userChapterId = useMemo(() => {
+    const map: Record<string, string> = {};
+    users.forEach((u) => {
+      if (u.uid && u.chapterId) map[u.uid] = u.chapterId;
+    });
+    return map;
+  }, [users]);
+  const chapterNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    chapters.forEach((c) => {
+      map[c.id] = c.name || '';
+    });
+    return map;
+  }, [chapters]);
+
+  const availableStates = useMemo(
+    () => Array.from(new Set(chapters.map((c) => c.location?.state).filter(Boolean) as string[]))
+      .sort().map((v) => ({ key: v, label: v })),
+    [chapters],
+  );
+  const availableCities = useMemo(
+    () => Array.from(new Set(chapters
+      .filter((c) => !selectedState || c.location?.state === selectedState)
+      .map((c) => c.location?.city).filter(Boolean) as string[]))
+      .sort().map((v) => ({ key: v, label: v })),
+    [chapters, selectedState],
+  );
+  const availableChapters = useMemo(
+    () => chapters
+      .filter((c) => (!selectedState || c.location?.state === selectedState) && (!selectedCity || c.location?.city === selectedCity))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+      .map((c) => ({ key: c.id, label: c.name || 'Unnamed Chapter' })),
+    [chapters, selectedState, selectedCity],
+  );
+
+  // Rows carry chapterName so the table can sort by it.
+  const periodReferrals = useMemo(() => {
+    const range = getTimeFilterRange(timeFilter, customStartDate, customEndDate);
+    return referrals
+      .filter((r) => isWithinTimeRange(r.createdAt, range))
+      .map((r) => {
+        const chapterId = userChapterId[r.giverId] || '';
+        return { ...r, chapterId, chapterName: chapterNameById[chapterId] || '' };
+      });
+  }, [referrals, timeFilter, customStartDate, customEndDate, userChapterId, chapterNameById]);
+
   const filteredReferrals = useMemo(() => {
-    if (activeTab === 'all') return referrals;
-    return referrals.filter((r) => r.status === activeTab);
-  }, [referrals, activeTab]);
+    let result = activeTab === 'all' ? periodReferrals : periodReferrals.filter((r) => r.status === activeTab);
+
+    if (search.trim()) {
+      const q = normalizeTextLower(search);
+      result = result.filter(
+        (r) =>
+          normalizeTextLower(r.giverName).includes(q) ||
+          normalizeTextLower(r.receiverName).includes(q) ||
+          normalizeTextLower(r.contactName).includes(q) ||
+          normalizeTextLower(r.chapterName).includes(q),
+      );
+    }
+
+    // Like Business Transactions: a referral is in scope when the giver's or the receiver's chapter is selected.
+    const targetChapterIds = new Set<string>();
+    if (selectedChapter) {
+      targetChapterIds.add(selectedChapter);
+    } else if (selectedCity || selectedState) {
+      chapters.forEach((c) => {
+        if ((!selectedState || c.location?.state === selectedState) && (!selectedCity || c.location?.city === selectedCity)) {
+          targetChapterIds.add(c.id);
+        }
+      });
+    }
+    if (targetChapterIds.size > 0) {
+      result = result.filter(
+        (r) => targetChapterIds.has(r.chapterId) || targetChapterIds.has(userChapterId[r.receiverId] || ''),
+      );
+    }
+    return result;
+  }, [periodReferrals, activeTab, search, selectedState, selectedCity, selectedChapter, chapters, userChapterId]);
 
   const statusKeys = Object.keys(REFERRAL_STATUSES) as Array<keyof typeof REFERRAL_STATUSES>;
   const tabs = [
-    { key: 'all', label: 'All', count: referrals.length },
+    { key: 'all', label: 'All', count: periodReferrals.length },
     ...statusKeys.map((key) => ({
       key,
       label: REFERRAL_STATUSES[key].label,
-      count: referrals.filter((r) => r.status === key).length,
+      count: periodReferrals.filter((r) => r.status === key).length,
     })),
   ];
 
@@ -125,7 +220,6 @@ const AdminReferralsScreen: React.FC<Props> = () => {
     return `₹${amount}`;
   };
 
-  const totalAmount = filteredReferrals.reduce((sum, r) => sum + (r.amount || 0), 0);
   const totalConvertedAmount = filteredReferrals
     .filter((r) => r.status === 'completed')
     .reduce((sum, r) => sum + (r.amount || 0), 0);
@@ -151,6 +245,11 @@ const AdminReferralsScreen: React.FC<Props> = () => {
         header: 'To (Receiver)',
         key: 'receiverName',
         getValue: (r) => r.receiverName || '',
+      },
+      {
+        header: 'Chapter',
+        key: 'chapterName',
+        getValue: (r) => (r as Referral & { chapterName?: string }).chapterName || '',
       },
       {
         header: 'Contact Name',
@@ -204,6 +303,15 @@ const AdminReferralsScreen: React.FC<Props> = () => {
     { key: 'giverName', label: 'From', sortable: true, width: 140 },
     { key: 'receiverName', label: 'To', sortable: true, width: 140 },
     {
+      key: 'chapterName',
+      label: 'Chapter',
+      sortable: true,
+      width: 150,
+      render: (item: Referral & { chapterName?: string }) => (
+        <Text style={styles.nameText}>{item.chapterName || '—'}</Text>
+      ),
+    },
+    {
       key: 'contactName',
       label: 'Contact & Phone',
       width: 170,
@@ -228,6 +336,7 @@ const AdminReferralsScreen: React.FC<Props> = () => {
     {
       key: 'status',
       label: 'Status',
+      sortable: true,
       width: 120,
       render: (item: Referral) => {
         const config = REFERRAL_STATUSES[item.status as keyof typeof REFERRAL_STATUSES];
@@ -294,6 +403,50 @@ const AdminReferralsScreen: React.FC<Props> = () => {
 
   return (
     <AdminLayout title="Referral Management" activeScreen="AdminReferrals">
+      <View style={[styles.topBar, isCompact && styles.topBarCompact, { zIndex: 20, elevation: 20 }]}>
+        <SearchBar value={search} onChangeText={setSearch} placeholder="Search by name, contact or chapter..." />
+        <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.md, flexWrap: 'wrap', zIndex: 10 }}>
+          <View style={{ flex: 1, minWidth: 150 }}>
+            <FilterDropdown
+              value={selectedState}
+              options={[{ key: '', label: 'All States' }, ...availableStates]}
+              onSelect={(val) => {
+                setSelectedState(val);
+                setSelectedCity('');
+                setSelectedChapter('');
+              }}
+            />
+          </View>
+          <View style={{ flex: 1, minWidth: 150 }}>
+            <FilterDropdown
+              value={selectedCity}
+              options={[{ key: '', label: 'All Cities' }, ...availableCities]}
+              onSelect={(val) => {
+                setSelectedCity(val);
+                setSelectedChapter('');
+              }}
+            />
+          </View>
+          <View style={{ flex: 1, minWidth: 150 }}>
+            <FilterDropdown
+              value={selectedChapter}
+              options={[{ key: '', label: 'All Chapters' }, ...availableChapters]}
+              onSelect={setSelectedChapter}
+            />
+          </View>
+        </View>
+        <View style={{ marginTop: spacing.md }}>
+          <AdminTimeFilterBar
+            value={timeFilter}
+            onChange={setTimeFilter}
+            customStart={customStartDate}
+            customEnd={customEndDate}
+            onCustomStartChange={setCustomStartDate}
+            onCustomEndChange={setCustomEndDate}
+          />
+        </View>
+      </View>
+
       <View style={styles.headerRow}>
         <AdminTabFilter tabs={tabs} activeKey={activeTab} onSelect={setActiveTab} />
         <TouchableOpacity
@@ -311,10 +464,6 @@ const AdminReferralsScreen: React.FC<Props> = () => {
         <View style={styles.kpiChip}>
           <Text style={styles.kpiLabel}>Total Referrals:</Text>
           <Text style={styles.kpiValue}>{filteredReferrals.length}</Text>
-        </View>
-        <View style={styles.kpiChip}>
-          <Text style={styles.kpiLabel}>Total Pipeline Value:</Text>
-          <Text style={styles.kpiValueSuccess}>{formatAmount(totalAmount)}</Text>
         </View>
         <View style={styles.kpiChip}>
           <Text style={styles.kpiLabel}>Converted Business:</Text>
@@ -495,6 +644,14 @@ const AdminReferralsScreen: React.FC<Props> = () => {
 export default AdminReferralsScreen;
 
 const styles = StyleSheet.create({
+  topBar: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    marginBottom: ADMIN_LAYOUT.sectionGap,
+  },
+  topBarCompact: {
+    alignItems: 'stretch',
+  },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -541,11 +698,6 @@ const styles = StyleSheet.create({
   kpiValue: {
     ...typography.bodySmallMedium,
     color: colors.text,
-    fontWeight: '700',
-  },
-  kpiValueSuccess: {
-    ...typography.bodySmallMedium,
-    color: colors.success,
     fontWeight: '700',
   },
   kpiValuePrimary: {

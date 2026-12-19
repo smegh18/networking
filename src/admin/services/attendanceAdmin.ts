@@ -1,6 +1,6 @@
-import { get, ref, update } from 'firebase/database';
+import { get, ref, remove, update } from 'firebase/database';
 import { rtdb } from '../../../firebase.config';
-import type { Event, EventCheckInRecord, EventCheckInSource, EventCheckInStatus, User } from '../../types';
+import type { Event, EventCheckInRecord, EventCheckInSource, EventCheckInStatus, User, VisitorInvite } from '../../types';
 
 const PHONE_DIGITS = /\D/g;
 export type AttendanceUserIdentity = Pick<User, 'uid' | 'name' | 'phone' | 'email'>;
@@ -178,4 +178,18 @@ export async function setVisitorAttended(inviteId: string, attended: boolean, ad
     attendedMarkedBy: attended ? adminUid || null : null,
     updatedAt: new Date().toISOString(),
   });
+}
+
+/** Admin correction of a visitor's details. */
+export async function updateVisitorInvite(
+  inviteId: string,
+  data: Pick<VisitorInvite, 'name' | 'businessName' | 'contactNumber' | 'email'>,
+): Promise<void> {
+  if (!rtdb) throw new Error('Realtime Database not initialized');
+  await update(ref(rtdb, `visitorInvites/${inviteId}`), { ...data, updatedAt: new Date().toISOString() });
+}
+
+export async function deleteVisitorInvite(inviteId: string): Promise<void> {
+  if (!rtdb) throw new Error('Realtime Database not initialized');
+  await remove(ref(rtdb, `visitorInvites/${inviteId}`));
 }

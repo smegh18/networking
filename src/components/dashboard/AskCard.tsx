@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Card } from '../ui/Card';
 import { Avatar } from '../ui/Avatar';
+import { ReportBlockButton } from '../ui/ReportBlockButton';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import type { Ask } from '../../types';
 
@@ -119,6 +120,7 @@ export const AskCard: React.FC<AskCardProps> = ({ ask, chapterName, onGiveReferr
           <Text style={styles.askerName}>{ask.askerName}</Text>
           <Text style={styles.askerBusiness}>{ask.askerBusinessName}</Text>
         </View>
+        <ReportBlockButton targetType="ask" targetId={ask.id} targetUid={ask.askerUid} targetName={ask.askerName} />
       </View>
 
       {/* Action buttons */}

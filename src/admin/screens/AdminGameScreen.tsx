@@ -30,6 +30,7 @@ import { normalizeTextLower } from '../../utils/helpers';
 import { ADMIN_LAYOUT } from '../constants/layout';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAdminUsers } from '../hooks/useAdminUsers';
 import { useAdminAuth } from '../hooks/useAdminAuth';
 import { canAdminDelete } from '../utils/adminRBAC';
 import {
@@ -47,6 +48,8 @@ import {
   JAY_THAKAR_NAME,
 } from '../../services/firebase/game';
 import { createRecord, updateRecord, removeRecord } from '../../services/firebase/realtimeDb';
+import { get, push, ref, update } from 'firebase/database';
+import { rtdb } from '../../../firebase.config';
 import { downloadExcelSpreadsheet, downloadXmlSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
 import {
   recalculateTournamentScores,
@@ -54,6 +57,7 @@ import {
   OFFICIAL_BBL_TEAMS,
   ROLE_MULTIPLIERS,
   isTeamInTournament,
+  getMeetingEntryKey,
   type AwardedPointEntry,
   type TeamScoreBreakdown,
   type MemberScoreBreakdown,
@@ -68,6 +72,7 @@ import type {
   User,
   Ad,
   Chapter,
+  VisitorInvite,
 } from '../../types';
 import { getChapterName } from '../../utils/chapter';
 
@@ -91,6 +96,41 @@ const isWeb = Platform.OS === 'web';
 type StatMetricKey = 'b2b' | 'referrals' | 'totalBusiness' | 'refBusiness' | 'visitors' | 'inductions';
 
 /** "Mobile: … · Email: …" for visitor entries; '' for everything else. */
+/** A ledger record moved aside on delete; `data` is the original record, restored to `deletePath`. */
+interface LedgerArchiveItem {
+  id: string;
+  deletePath: string;
+  data: unknown;
+  entry?: { memberUid?: string; memberName?: string; teamId?: string; teamName?: string; typeLabel?: string; description?: string; awardedPoints?: number; date?: string };
+  deletedAt: string;
+  deletedBy: string;
+}
+
+/** Which value of a ledger entry's source record drives its points (and so can be edited). */
+const ledgerEditKind = (path: string): 'business' | 'misc' | 'twist' | 'attendance' | null =>
+  /^(business|businesses)\//.test(path) ? 'business'
+  : path.startsWith('gameMiscPoints/') ? 'misc'
+  : path.startsWith('gameTwistEntries/') ? 'twist'
+  : /^events\/[^/]+\/attendanceRecords\//.test(path) ? 'attendance'
+  : null;
+
+/** Alert.alert does nothing on react-native-web, where the admin panel runs. */
+const notify = (title: string, message: string) =>
+  Platform.OS === 'web' ? window.alert(`${title}\n\n${message}`) : Alert.alert(title, message);
+
+/** When a ledger entry happened, in ms; NaN when unknown. */
+const entryTimeMs = (entry: { timestamp?: number; date?: string }): number => {
+  if (entry.timestamp && !isNaN(entry.timestamp) && entry.timestamp > 0) return entry.timestamp;
+  if (!entry.date) return NaN;
+  return (parseLocalDate(entry.date) ?? new Date(entry.date)).getTime();
+};
+const inTimeRange = (entry: { timestamp?: number; date?: string }, range: { startMs: number | null; endMs: number | null }) => {
+  if (range.startMs === null && range.endMs === null) return true;
+  const ms = entryTimeMs(entry);
+  if (isNaN(ms)) return false;
+  return (range.startMs === null || ms >= range.startMs) && (range.endMs === null || ms <= range.endMs);
+};
+
 const visitorContact = (e: { visitorPhone?: string; visitorEmail?: string }) =>
   [e.visitorPhone && `Mobile: ${e.visitorPhone}`, e.visitorEmail && `Email: ${e.visitorEmail}`].filter(Boolean).join(' · ');
 
@@ -311,10 +351,36 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const { items: chapters, loading: chaptersLoading } = useRealtimeCollection<Chapter>('chapters');
   const { items: teams, loading: teamsLoading } = useRealtimeCollection<GameTeam>('gameTeams');
   const { items: twists, loading: twistsLoading } = useRealtimeCollection<GameTwist>('gameTwists');
+  // Latest released first; older twists have no publishedAt, so fall back to when they were created.
+  const sortedTwists = useMemo(
+    () => [...twists].sort((a, b) => (b.publishedAt || b.createdAt || '').localeCompare(a.publishedAt || a.createdAt || '')),
+    [twists],
+  );
   const { items: twistEntries, loading: entriesLoading } = useRealtimeCollection<GameTwistEntry>('gameTwistEntries');
   const { items: miscPoints } = useRealtimeCollection<GameMiscPointsEvent>('gameMiscPoints');
-  const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
+  const { items: allUsers } = useAdminUsers();
+  const activeUsers = useMemo(
+    () => allUsers.filter((u) => u.isActive !== false && (u.isActive as unknown) !== 'false' && !u.isDummy),
+    [allUsers],
+  );
   const { items: ads } = useRealtimeCollection<Ad>('ads');
+  const { items: visitorInvites } = useRealtimeCollection<VisitorInvite>('visitorInvites');
+  const visitorInviteById = useMemo(() => {
+    const map: Record<string, VisitorInvite> = {};
+    visitorInvites.forEach((v) => {
+      map[v.id] = v;
+    });
+    return map;
+  }, [visitorInvites]);
+  /** The visitor invite behind a visitor ledger entry (its deletePath is visitorInvites/<id>). */
+  const visitorOf = (entry: { deletePath?: string }) =>
+    entry.deletePath?.startsWith('visitorInvites/') ? visitorInviteById[entry.deletePath.slice('visitorInvites/'.length)] : undefined;
+
+  // Main screen period: scopes the stat cards and the standings (same filter as Business Transactions).
+  const [mainTimeFilter, setMainTimeFilter] = useState<TimeFilterOption>('all');
+  const [mainCustomStart, setMainCustomStart] = useState('');
+  const [mainCustomEnd, setMainCustomEnd] = useState('');
+  const [savingScoreVisibility, setSavingScoreVisibility] = useState(false);
 
   // Tournaments List View States
   const [tournamentSearch, setTournamentSearch] = useState('');
@@ -367,6 +433,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const [twistDesc, setTwistDesc] = useState('');
   const [twistPoints, setTwistPoints] = useState('100');
   const [twistStatus, setTwistStatus] = useState<'draft' | 'published'>('published');
+  const [editingTwistId, setEditingTwistId] = useState<string | null>(null);
 
   // Team Elimination Deadline Modal
   const [eliminationModalVisible, setEliminationModalVisible] = useState(false);
@@ -385,7 +452,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
   // Delete Team & Remove Member Modal States
   const [deleteTeamModal, setDeleteTeamModal] = useState<GameTeam | null>(null);
   const [deletingTeam, setDeletingTeam] = useState(false);
-  // Delete team: redistribute members/points across the tournament (default) or delete only
+  // Delete team: move members (with their points) to the remaining teams (default) or delete only
   const [deleteTeamRedistribute, setDeleteTeamRedistribute] = useState(true);
   const [removingLeftoverTeams, setRemovingLeftoverTeams] = useState(false);
   const [removeMemberTarget, setRemoveMemberTarget] = useState<{
@@ -407,6 +474,14 @@ export const AdminGameScreen: React.FC<Props> = () => {
   const [loadingPointsBreakdown, setLoadingPointsBreakdown] = useState(false);
   const [selectedMemberFilterUid, setSelectedMemberFilterUid] = useState<string>('all');
   const [entryToDelete, setEntryToDelete] = useState<AwardedPointEntry | null>(null);
+  const [entryToEdit, setEntryToEdit] = useState<AwardedPointEntry | null>(null);
+  const [editAmount, setEditAmount] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [editStatus, setEditStatus] = useState('present');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [archiveVisible, setArchiveVisible] = useState(false);
+  const [restoringArchiveId, setRestoringArchiveId] = useState<string | null>(null);
+  const { items: ledgerArchive } = useRealtimeCollection<LedgerArchiveItem>('gameLedgerArchive');
   const [deletingEntry, setDeletingEntry] = useState(false);
 
   // Stat Card Drilldown Screen States
@@ -771,9 +846,69 @@ export const AdminGameScreen: React.FC<Props> = () => {
     }
   };
 
+  // Per-team totals from the point entries inside the main period; null for "All time".
+  // Each count matches the engine: one entry per counted item (unique meeting key per team for B2B).
+  const periodBreakdown = useMemo(() => {
+    if (mainTimeFilter === 'all') return null;
+    const range = getTimeFilterRange(mainTimeFilter, mainCustomStart, mainCustomEnd);
+    const empty = () => ({ r2rCount: 0, referralsCount: 0, businessGivenAmount: 0, refBusinessAmount: 0, visitorsCount: 0, inductionsCount: 0, points: 0 });
+    const byTeam: Record<string, ReturnType<typeof empty>> = {};
+    tournamentTeams.forEach((team) => {
+      const t = (byTeam[team.id] = empty());
+      const seen = new Set<string>();
+      const seenMeetings = new Set<string>();
+      (teamScoreBreakdowns[team.id]?.awardedEntries || []).forEach((e) => {
+        if (seen.has(e.id) || !inTimeRange(e, range)) return;
+        seen.add(e.id);
+        t.points += Number(e.awardedPoints) || 0;
+        if (e.type === 'meeting' || e.typeLabel === 'B2B Meeting') {
+          const meetingKey = getMeetingEntryKey(e);
+          if (!seenMeetings.has(meetingKey)) {
+            seenMeetings.add(meetingKey);
+            t.r2rCount += 1;
+          }
+        }
+        else if (e.typeLabel === 'Referral Given') t.referralsCount += 1;
+        else if (e.typeLabel === 'Inside Business Given') t.businessGivenAmount += Number(e.rawAmount) || 0;
+        else if (e.typeLabel === 'Referral Business Deal') t.refBusinessAmount += Number(e.rawAmount) || 0;
+        else if (e.type === 'visitor') t.visitorsCount += 1;
+        else if (e.type === 'induction') t.inductionsCount += 1;
+      });
+    });
+    return byTeam;
+  }, [mainTimeFilter, mainCustomStart, mainCustomEnd, tournamentTeams, teamScoreBreakdowns]);
+
+  const openStatMetric = (metric: StatMetricKey) => {
+    // The detail screen opens on the same period as the main screen.
+    setStatTimeFilter(mainTimeFilter);
+    setStatCustomStart(mainCustomStart);
+    setStatCustomEnd(mainCustomEnd);
+    setSelectedStatMetric(metric);
+  };
+
+  const scoresHidden = !!selectedTournament?.hideOtherTeamScores;
+  const toggleScoreVisibility = async () => {
+    if (!selectedTournament || savingScoreVisibility) return;
+    setSavingScoreVisibility(true);
+    try {
+      await updateRecord(`gameTournaments/${selectedTournament.id}`, { hideOtherTeamScores: !scoresHidden });
+      setSelectedTournament({ ...selectedTournament, hideOtherTeamScores: !scoresHidden });
+    } catch (err: any) {
+      notify('Error', err?.message || 'Failed to update score visibility.');
+    } finally {
+      setSavingScoreVisibility(false);
+    }
+  };
+
+  // Total Business = inside business + referral business; Referral Business is also shown on its own.
+  const getTeamTotalBusiness = (tb?: { businessGivenAmount?: number; refBusinessAmount?: number }) =>
+    (tb?.businessGivenAmount || 0) + (tb?.refBusinessAmount || 0);
+
   // Aggregated stats for the selected tournament
   const tournamentStats = useMemo(() => {
-    let b2b = 0;
+    const uniqueB2BMeetings = new Set<string>();
+    const activeRange =
+      mainTimeFilter === 'all' ? null : getTimeFilterRange(mainTimeFilter, mainCustomStart, mainCustomEnd);
     let referrals = 0;
     let totalBusiness = 0;
     let refBusiness = 0;
@@ -781,12 +916,17 @@ export const AdminGameScreen: React.FC<Props> = () => {
     let inductions = 0;
 
     tournamentTeams.forEach((team) => {
-      const tb = teamScoreBreakdowns[team.id];
+      // Count each unique meeting once at the tournament level (not once per participant/team)
+      (teamScoreBreakdowns[team.id]?.awardedEntries || []).forEach((e) => {
+        if (e.type !== 'meeting') return;
+        if (activeRange && !inTimeRange(e, activeRange)) return;
+        uniqueB2BMeetings.add(getMeetingEntryKey(e));
+      });
+
+      const tb = periodBreakdown ? periodBreakdown[team.id] : teamScoreBreakdowns[team.id];
       if (tb) {
-        b2b += tb.r2rCount || 0;
         referrals += tb.referralsCount || 0;
-        // Total Business = inside business + referral business; Referral Business is also shown on its own.
-        totalBusiness += (tb.businessGivenAmount || 0) + (tb.refBusinessAmount || 0);
+        totalBusiness += getTeamTotalBusiness(tb);
         refBusiness += tb.refBusinessAmount || 0;
         visitors += tb.visitorsCount || 0;
         inductions += tb.inductionsCount || 0;
@@ -794,25 +934,26 @@ export const AdminGameScreen: React.FC<Props> = () => {
     });
 
     return {
-      b2b,
+      b2b: uniqueB2BMeetings.size,
       referrals,
       totalBusiness,
       refBusiness,
       visitors,
       inductions,
     };
-  }, [tournamentTeams, teamScoreBreakdowns]);
+  }, [tournamentTeams, teamScoreBreakdowns, periodBreakdown, mainTimeFilter, mainCustomStart, mainCustomEnd]);
 
-  // Ranked active teams with stats breakdown
+  // Ranked active teams with stats breakdown (for a period: points earned in that period)
   const rankedTeams = useMemo(() => {
     return [...tournamentTeams]
       .map((t) => {
-        const tb = teamScoreBreakdowns[t.id];
+        const tb = periodBreakdown ? periodBreakdown[t.id] : teamScoreBreakdowns[t.id];
         return {
           ...t,
+          ...(periodBreakdown ? { points: periodBreakdown[t.id]?.points || 0 } : {}),
           b2b: tb?.r2rCount || 0,
           referrals: tb?.referralsCount || 0,
-          totalBusiness: tb?.businessGivenAmount || 0,
+          totalBusiness: getTeamTotalBusiness(tb),
           refBusiness: tb?.refBusinessAmount || 0,
           visitors: tb?.visitorsCount || 0,
           inductions: tb?.inductionsCount || 0,
@@ -822,7 +963,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
         if (a.isEliminated !== b.isEliminated) return a.isEliminated ? 1 : -1;
         return (b.points || 0) - (a.points || 0);
       });
-  }, [tournamentTeams, teamScoreBreakdowns]);
+  }, [tournamentTeams, teamScoreBreakdowns, periodBreakdown]);
 
   // Flattened awarded point entries across all teams in this tournament, enriched with chapter info
   const allTournamentAwardedEntries = useMemo(() => {
@@ -888,29 +1029,53 @@ export const AdminGameScreen: React.FC<Props> = () => {
   }, [allTournamentAwardedEntries, selectedStatMetric]);
 
   // Filter options for the stat detail screen
+  // Who belongs to which team and chapter (same chapter rule as the entries: member's chapter, else
+  // the team's). The three filters are linked through these: each one only offers choices that still
+  // match the other two selections.
+  const statFilterLinks = useMemo(() => {
+    const links: Array<{ uid: string; teamId: string; chapterId: string }> = [];
+    tournamentTeams.forEach((t) => {
+      (t.memberUids || []).forEach((uid) => {
+        const u = allUsers.find((x) => x.uid === uid);
+        links.push({ uid, teamId: t.id, chapterId: u?.chapterId || t.chapterId || '' });
+      });
+    });
+    metricEntries.forEach((e) => {
+      if (e.memberUid) links.push({ uid: e.memberUid, teamId: e.teamId, chapterId: e.chapterId });
+    });
+    return links;
+  }, [tournamentTeams, metricEntries, allUsers]);
+
+  type StatFilterDim = 'chapter' | 'team' | 'member';
+  // Links matching every selected filter except `skip` (the dropdown being built).
+  const linksMatching = (skip: StatFilterDim, sel = { chapter: statChapterFilter, team: statTeamFilter, member: statMemberFilter }) =>
+    statFilterLinks.filter(
+      (l) =>
+        (skip === 'chapter' || !sel.chapter || l.chapterId === sel.chapter) &&
+        (skip === 'team' || !sel.team || l.teamId === sel.team) &&
+        (skip === 'member' || !sel.member || l.uid === sel.member),
+    );
+
   const chapterFilterOptions = useMemo(() => {
+    const ids = new Set(linksMatching('chapter').map((l) => l.chapterId));
     const list = chapters
+      .filter((c) => ids.has(c.id))
       .map((c) => ({ key: c.id, label: c.name || 'Unnamed Chapter' }))
       .sort((a, b) => a.label.localeCompare(b.label));
     return [{ key: '', label: 'All Chapters' }, ...list];
-  }, [chapters]);
+  }, [chapters, statFilterLinks, statTeamFilter, statMemberFilter]);
 
   const teamFilterOptions = useMemo(() => {
+    const ids = new Set(linksMatching('team').map((l) => l.teamId));
     const list = tournamentTeams
+      .filter((t) => ids.has(t.id))
       .map((t) => ({ key: t.id, label: t.name }))
       .sort((a, b) => a.label.localeCompare(b.label));
     return [{ key: '', label: 'All Teams' }, ...list];
-  }, [tournamentTeams]);
+  }, [tournamentTeams, statFilterLinks, statChapterFilter, statMemberFilter]);
 
   const memberFilterOptions = useMemo(() => {
-    const memberUids = new Set<string>();
-    tournamentTeams.forEach((t) => {
-      (t.memberUids || []).forEach((uid) => memberUids.add(uid));
-    });
-    metricEntries.forEach((e) => {
-      if (e.memberUid) memberUids.add(e.memberUid);
-    });
-
+    const memberUids = new Set(linksMatching('member').map((l) => l.uid));
     const members = Array.from(memberUids)
       .map((uid) => {
         const u = allUsers.find((x) => x.uid === uid);
@@ -922,24 +1087,25 @@ export const AdminGameScreen: React.FC<Props> = () => {
       .sort((a, b) => a.label.localeCompare(b.label));
 
     return [{ key: '', label: 'All Members' }, ...members];
-  }, [tournamentTeams, metricEntries, allUsers]);
+  }, [statFilterLinks, allUsers, statChapterFilter, statTeamFilter]);
+
+  // Changing one filter clears any other selection that no longer has a matching member.
+  const selectStatFilter = (dim: StatFilterDim, value: string) => {
+    const sel = { chapter: statChapterFilter, team: statTeamFilter, member: statMemberFilter, [dim]: value };
+    const fits = (d: StatFilterDim) =>
+      !sel[d] || linksMatching(d, sel).some((l) => (d === 'chapter' ? l.chapterId : d === 'team' ? l.teamId : l.uid) === sel[d]);
+    setStatChapterFilter(dim === 'chapter' || fits('chapter') ? sel.chapter : '');
+    setStatTeamFilter(dim === 'team' || fits('team') ? sel.team : '');
+    setStatMemberFilter(dim === 'member' || fits('member') ? sel.member : '');
+  };
 
   // Filtered metric entries according to Time, Chapter, Team, Member, and Search filters
   const filteredMetricEntries = useMemo(() => {
     const timeRange = getTimeFilterRange(statTimeFilter, statCustomStart, statCustomEnd);
 
-    return metricEntries.filter((entry) => {
+    let filtered = metricEntries.filter((entry) => {
       // 1. Time filter (same behavior as AdminTransactionScreen)
-      if (timeRange.startMs !== null || timeRange.endMs !== null) {
-        let ms = entry.timestamp && !isNaN(entry.timestamp) && entry.timestamp > 0 ? entry.timestamp : NaN;
-        if (isNaN(ms) && entry.date) {
-          const parsed = parseLocalDate(entry.date) ?? new Date(entry.date);
-          ms = parsed.getTime();
-        }
-        if (isNaN(ms)) return false;
-        if (timeRange.startMs !== null && ms < timeRange.startMs) return false;
-        if (timeRange.endMs !== null && ms > timeRange.endMs) return false;
-      }
+      if (!inTimeRange(entry, timeRange)) return false;
 
       // 2. Chapter filter
       if (statChapterFilter) {
@@ -975,17 +1141,32 @@ export const AdminGameScreen: React.FC<Props> = () => {
       }
 
       return true;
-      })
-      .sort((a, b) => {
-        const ptsA = Number(a.awardedPoints) || 0;
-        const ptsB = Number(b.awardedPoints) || 0;
-        if (ptsB !== ptsA) {
-          return ptsB - ptsA;
+    });
+
+    // Deduplicate B2B entries per meeting after filtering so one meeting isn't listed twice
+    if (selectedStatMetric === 'b2b') {
+      const byMeeting = new Map<string, (typeof filtered)[number]>();
+      filtered.forEach((entry) => {
+        const key = getMeetingEntryKey(entry);
+        const prev = byMeeting.get(key);
+        if (!prev || (Number(entry.awardedPoints) || 0) > (Number(prev.awardedPoints) || 0)) {
+          byMeeting.set(key, entry);
         }
-        return (b.timestamp || 0) - (a.timestamp || 0);
       });
+      filtered = Array.from(byMeeting.values());
+    }
+
+    return filtered.sort((a, b) => {
+      const ptsA = Number(a.awardedPoints) || 0;
+      const ptsB = Number(b.awardedPoints) || 0;
+      if (ptsB !== ptsA) {
+        return ptsB - ptsA;
+      }
+      return (b.timestamp || 0) - (a.timestamp || 0);
+    });
   }, [
     metricEntries,
+    selectedStatMetric,
     statTimeFilter,
     statCustomStart,
     statCustomEnd,
@@ -994,6 +1175,11 @@ export const AdminGameScreen: React.FC<Props> = () => {
     statMemberFilter,
     statSearchQuery,
   ]);
+
+  const metricTotalCount = useMemo(() => {
+    if (selectedStatMetric !== 'b2b') return metricEntries.length;
+    return new Set(metricEntries.map((e) => getMeetingEntryKey(e))).size;
+  }, [metricEntries, selectedStatMetric]);
 
   const totalMetricAmount = useMemo(() => {
     return filteredMetricEntries.reduce((sum, e) => sum + (Number(e.rawAmount) || 0), 0);
@@ -1039,11 +1225,23 @@ export const AdminGameScreen: React.FC<Props> = () => {
         key: 'memberName',
         getValue: (e: any) => e.memberName || '',
       },
-      {
-        header: 'Details / Description',
-        key: 'description',
-        getValue: (e: any) => e.description || '',
-      },
+      ...(selectedStatMetric === 'visitors'
+        ? [
+            { header: 'Visitor Name', key: 'visitorName', getValue: (e: any) => visitorOf(e)?.name || e.description || '' },
+            { header: 'Visitor Business', key: 'visitorBusiness', getValue: (e: any) => visitorOf(e)?.businessName || '' },
+            { header: 'Mobile Number', key: 'visitorPhone', getValue: (e: any) => e.visitorPhone || visitorOf(e)?.contactNumber || '' },
+            {
+              header: 'Presence',
+              key: 'visitorPresence',
+              getValue: (e: any) => ((visitorOf(e)?.status ?? 'attended') === 'attended' ? 'Present' : 'Not present'),
+            },
+            { header: 'Event', key: 'visitorEvent', getValue: (e: any) => visitorOf(e)?.eventTitle || '' },
+          ]
+        : [{
+            header: 'Details / Description',
+            key: 'description',
+            getValue: (e: any) => e.description || '',
+          }]),
     ];
 
     if (isBusiness) {
@@ -1067,7 +1265,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
     });
 
     await downloadExcelSpreadsheet({
-      filename: `BBCN_Tournament_${selectedStatMetric}_${new Date().toISOString().slice(0, 10)}.xls`,
+      filename: `BBC_Tournament_${selectedStatMetric}_${new Date().toISOString().slice(0, 10)}.xls`,
       sheetName: meta.label.slice(0, 31),
       title: `${selectedTournament.name} - ${meta.label} Report`,
       columns: excelCols,
@@ -1167,7 +1365,50 @@ export const AdminGameScreen: React.FC<Props> = () => {
           );
         },
       },
-      {
+      ...(selectedStatMetric === 'visitors'
+        ? [
+            {
+              key: 'visitorName',
+              label: 'Visitor Name',
+              width: 190,
+              render: (item: any) => {
+                const v = visitorOf(item);
+                return (
+                  <View>
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>{v?.name || item.description}</Text>
+                    {v?.businessName ? <Text style={{ fontSize: 11, color: colors.textSecondary }}>{v.businessName}</Text> : null}
+                  </View>
+                );
+              },
+            },
+            {
+              key: 'visitorPhone',
+              label: 'Mobile Number',
+              width: 140,
+              render: (item: any) => (
+                <Text style={{ fontSize: 13, color: colors.text }} selectable>{item.visitorPhone || visitorOf(item)?.contactNumber || '—'}</Text>
+              ),
+            },
+            {
+              key: 'visitorPresence',
+              label: 'Presence',
+              width: 120,
+              render: (item: any) => {
+                // Only attended visitors earn a point entry; the invite's live status is shown when found.
+                const present = (visitorOf(item)?.status ?? 'attended') === 'attended';
+                return <AdminStatusBadge label={present ? 'Present' : 'Not present'} color={present ? colors.success : colors.error} />;
+              },
+            },
+            {
+              key: 'visitorEvent',
+              label: 'Event',
+              width: 180,
+              render: (item: any) => (
+                <Text style={{ fontSize: 12, color: colors.textSecondary }}>{visitorOf(item)?.eventTitle || '—'}</Text>
+              ),
+            },
+          ]
+        : [{
         key: 'description',
         label: 'Details / Description',
         width: 270,
@@ -1188,7 +1429,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
             ) : null}
           </View>
         ),
-      },
+      }]),
     ];
 
     if (isBusinessMetric) {
@@ -1304,11 +1545,11 @@ export const AdminGameScreen: React.FC<Props> = () => {
     })),
   ], [chapters]);
 
-  // Members strictly from the selected team's chapter
+  // Active members strictly from the selected team's chapter
   const chapterMembers = useMemo(() => {
     if (!teamChapterId) return [];
-    return allUsers.filter((u) => u.chapterId === teamChapterId);
-  }, [allUsers, teamChapterId]);
+    return activeUsers.filter((u) => u.chapterId === teamChapterId);
+  }, [activeUsers, teamChapterId]);
 
   // Title Sponsor options (from chapter only)
   const titleSponsorOptions = useMemo(() => [
@@ -1516,15 +1757,13 @@ export const AdminGameScreen: React.FC<Props> = () => {
     return allUsers.filter((u) => currentModalTeam.memberUids.includes(u.uid));
   }, [allUsers, currentModalTeam]);
 
-  // Available members to add to selected team (filtered strictly by team's chapter)
+  // Available active members to add to selected team (filtered strictly by team's chapter)
   const availableMembersToAdd = useMemo(() => {
     const q = memberSearchQuery.trim().toLowerCase();
     const enrolledUids = new Set(currentModalTeam?.memberUids || []);
     const teamChapter = currentModalTeam?.chapterId;
 
-    const filtered = allUsers.filter((u) => {
-      // Inactive (deactivated in admin) users can't join a team
-      if (u.isActive === false) return false;
+    const filtered = activeUsers.filter((u) => {
       // Must belong to the team's chapter (if team has chapterId)
       if (teamChapter && u.chapterId !== teamChapter) return false;
       if (enrolledUids.has(u.uid)) return false;
@@ -1542,7 +1781,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
       if (aInOther === bInOther) return (a.name || '').localeCompare(b.name || '');
       return aInOther ? 1 : -1;
     });
-  }, [allUsers, currentModalTeam, memberSearchQuery, userToTeamMap]);
+  }, [activeUsers, currentModalTeam, memberSearchQuery, userToTeamMap]);
 
   // Open Roster modal for a specific team
   const openManageMembersModal = (team: GameTeam) => {
@@ -1600,7 +1839,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
       Alert.alert(
         deleteTeamRedistribute ? 'Team Deleted & Members Distributed! 🔄' : 'Team Deleted',
         deleteTeamRedistribute
-          ? `Team "${teamToDelete.name}" was deleted. ${res.distributedMembers.length} member(s) and ${res.pointsPerTeam} points per team were distributed across surviving teams.`
+          ? `Team "${teamToDelete.name}" was deleted. ${res.distributedMembers.length} member(s) moved to other teams, each taking their points with them.`
           : `Team "${teamToDelete.name}" was deleted. Its members are now unassigned and can be added to other teams.`,
       );
     } catch (err: any) {
@@ -1629,32 +1868,108 @@ export const AdminGameScreen: React.FC<Props> = () => {
     }
   };
 
-  // Confirm delete of an individual point-earning activity entry
+  // Recalculate scores and refresh the open team ledger after a change to a source record.
+  const refreshLedgerAfterChange = async () => {
+    await triggerBackgroundSync();
+    const res = await recalculateTournamentScores();
+    updateScoreBreakdownsFromRes(res);
+    if (selectedTeamForPoints) {
+      const updatedTb = res.teams.find((t) => t.teamId === selectedTeamForPoints.id);
+      setTeamPointsBreakdown(updatedTb || null);
+    }
+  };
+
+  // Confirm delete of an individual point-earning activity entry: the source record is moved to
+  // gameLedgerArchive in the same atomic write, so it can be restored later.
   const handleConfirmDeleteEntry = async () => {
     if (!entryToDelete) return;
     setDeletingEntry(true);
     try {
-      await removeRecord(entryToDelete.deletePath);
-
-      await triggerBackgroundSync();
-
-      const res = await recalculateTournamentScores();
-      updateScoreBreakdownsFromRes(res);
-      if (selectedTeamForPoints) {
-        const updatedTb = res.teams.find((t) => t.teamId === selectedTeamForPoints.id);
-        setTeamPointsBreakdown(updatedTb || null);
-      }
-
+      const path = entryToDelete.deletePath;
+      const snap = await get(ref(rtdb, path));
+      if (!snap.exists()) throw new Error('The record behind this entry no longer exists.');
+      const archiveKey = push(ref(rtdb, 'gameLedgerArchive')).key as string;
+      const { memberUid, memberName, teamId, teamName, typeLabel, description, awardedPoints, date } = entryToDelete;
+      await update(ref(rtdb), {
+        [`gameLedgerArchive/${archiveKey}`]: {
+          deletePath: path,
+          data: snap.val(),
+          entry: { memberUid, memberName, teamId, teamName, typeLabel, description, awardedPoints, date },
+          deletedAt: new Date().toISOString(),
+          deletedBy: adminUser?.name || 'Admin',
+        },
+        [path]: null,
+      });
+      await refreshLedgerAfterChange();
       setEntryToDelete(null);
-      Alert.alert(
-        'Entry Deleted! 🗑️',
-        `Point entry for "${entryToDelete.memberName}" has been removed and scores recalculated immediately.`
-      );
+      notify('Entry Deleted', `Point entry for "${memberName}" was moved to the archive and scores recalculated. Restore it from Archive.`);
     } catch (err: any) {
       console.error('Failed to delete point entry:', err);
-      Alert.alert('Error', err?.message || 'Failed to delete point entry.');
+      notify('Error', err?.message || 'Failed to delete point entry.');
     } finally {
       setDeletingEntry(false);
+    }
+  };
+
+  const handleRestoreArchivedEntry = async (item: LedgerArchiveItem) => {
+    setRestoringArchiveId(item.id);
+    try {
+      // Never overwrite: a newer record may have been created at the same place since.
+      if ((await get(ref(rtdb, item.deletePath))).exists()) {
+        throw new Error('A record already exists at that place, so this entry was not restored.');
+      }
+      await update(ref(rtdb), { [item.deletePath]: item.data, [`gameLedgerArchive/${item.id}`]: null });
+      await refreshLedgerAfterChange();
+      notify('Entry Restored', `Point entry for "${item.entry?.memberName || 'member'}" is back and scores recalculated.`);
+    } catch (err: any) {
+      notify('Error', err?.message || 'Failed to restore entry.');
+    } finally {
+      setRestoringArchiveId(null);
+    }
+  };
+
+  const openEditEntry = async (entry: AwardedPointEntry) => {
+    const kind = ledgerEditKind(entry.deletePath);
+    if (!kind) return;
+    try {
+      const rec = (await get(ref(rtdb, entry.deletePath))).val() || {};
+      setEditAmount(String(kind === 'business' ? rec.amount ?? '' : kind === 'misc' ? rec.points ?? '' : kind === 'twist' ? rec.pointsAwarded ?? '' : ''));
+      setEditReason(kind === 'misc' ? rec.reason || '' : '');
+      setEditStatus(kind === 'attendance' ? rec.status || 'present' : 'present');
+      setEntryToEdit(entry);
+    } catch (err: any) {
+      notify('Error', err?.message || 'Failed to load entry.');
+    }
+  };
+
+  const handleSaveEditEntry = async () => {
+    if (!entryToEdit) return;
+    const kind = ledgerEditKind(entryToEdit.deletePath);
+    const value = Number(editAmount);
+    if (kind !== 'attendance' && (!editAmount.trim() || !Number.isFinite(value) || (kind === 'business' && value < 0))) {
+      notify('Required', 'Please enter a valid number.');
+      return;
+    }
+    if (kind === 'misc' && !editReason.trim()) {
+      notify('Required', 'Please enter a reason.');
+      return;
+    }
+    const now = new Date().toISOString();
+    const patch: Record<string, unknown> =
+      kind === 'business' ? { amount: value, updatedAt: now }
+      : kind === 'misc' ? { points: value, reason: editReason.trim() }
+      : kind === 'twist' ? { pointsAwarded: value }
+      : { status: editStatus, updatedAt: now, updatedBy: adminUser?.uid || '' };
+    setSavingEdit(true);
+    try {
+      await update(ref(rtdb, entryToEdit.deletePath), patch);
+      await refreshLedgerAfterChange();
+      setEntryToEdit(null);
+      notify('Entry Updated', 'The entry was updated and scores recalculated.');
+    } catch (err: any) {
+      notify('Error', err?.message || 'Failed to update entry.');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -1725,16 +2040,16 @@ export const AdminGameScreen: React.FC<Props> = () => {
     }
   };
 
-  // Filtered members for misc points multi-select
+  // Filtered active members for misc points multi-select
   const filteredMiscMembers = useMemo(() => {
     const q = miscMemberSearch.trim().toLowerCase();
-    if (!q) return allUsers;
-    return allUsers.filter(
+    if (!q) return activeUsers;
+    return activeUsers.filter(
       (u) =>
         (u.name && u.name.toLowerCase().includes(q)) ||
         (u.businessName && u.businessName.toLowerCase().includes(q))
     );
-  }, [allUsers, miscMemberSearch]);
+  }, [activeUsers, miscMemberSearch]);
 
   const toggleMiscMember = (uid: string) => {
     setMiscTargetMemberUids((prev) =>
@@ -1776,6 +2091,10 @@ export const AdminGameScreen: React.FC<Props> = () => {
         Alert.alert('Required', 'Please select a team from the dropdown.');
         return;
       }
+      if (!miscReason.trim()) {
+        Alert.alert('Required', 'Please enter a reason / occasion for granting points.');
+        return;
+      }
 
       const targetTeam = teams.find((t) => t.id === miscTargetTeamId);
       const teamName = targetTeam?.name || 'Team';
@@ -1786,7 +2105,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           teamId: miscTargetTeamId,
           memberName: `${teamName} (Team Award)`,
           points: pts,
-          reason: miscReason.trim() || `Team Award for ${teamName}`,
+          reason: miscReason.trim(),
         });
 
         setMiscModalVisible(false);
@@ -1862,26 +2181,50 @@ export const AdminGameScreen: React.FC<Props> = () => {
     }
 
     try {
-      const twistId = `twist_${Date.now()}`;
-      const newTwist: GameTwist = {
-        id: twistId,
-        tournamentId: tournament?.id || 'bbcn_cup_2026',
+      const now = new Date().toISOString();
+      const fields = {
         title: twistTitle.trim(),
         description: twistDesc.trim(),
         points: parseInt(twistPoints, 10) || 100,
-        createdBy: adminUser?.name || 'Admin',
         status: twistStatus,
-        createdAt: new Date().toISOString(),
       };
-
-      await createRecord(`gameTwists/${twistId}`, newTwist);
+      const editing = editingTwistId ? twists.find((t) => t.id === editingTwistId) : undefined;
+      if (editing) {
+        await updateRecord(`gameTwists/${editing.id}`, {
+          ...fields,
+          updatedAt: now,
+          // first publish of a draft stamps its release time
+          ...(twistStatus === 'published' && !editing.publishedAt && editing.status !== 'published' ? { publishedAt: now } : {}),
+        });
+      } else {
+        const twistId = `twist_${Date.now()}`;
+        const newTwist: GameTwist = {
+          id: twistId,
+          tournamentId: tournament?.id || 'bbcn_cup_2026',
+          ...fields,
+          createdBy: adminUser?.name || 'Admin',
+          createdAt: now,
+          ...(twistStatus === 'published' ? { publishedAt: now } : {}),
+        };
+        await createRecord(`gameTwists/${twistId}`, newTwist);
+      }
       setTwistModalVisible(false);
+      setEditingTwistId(null);
       setTwistTitle('');
       setTwistDesc('');
-      Alert.alert('Success', `Twist challenge ${twistStatus === 'draft' ? 'saved as draft' : 'published'}!`);
-    } catch {
-      Alert.alert('Error', 'Failed to create twist.');
+      notify('Success', editing ? 'Twist challenge updated.' : `Twist challenge ${twistStatus === 'draft' ? 'saved as draft' : 'published'}!`);
+    } catch (err: any) {
+      notify('Error', `Failed to save twist: ${err?.message || 'unknown error'}`);
     }
+  };
+
+  const openTwistForm = (twist?: GameTwist) => {
+    setEditingTwistId(twist?.id ?? null);
+    setTwistTitle(twist?.title ?? '');
+    setTwistDesc(twist?.description ?? '');
+    setTwistPoints(String(twist?.points ?? 100));
+    setTwistStatus(twist?.status ?? 'published');
+    setTwistModalVisible(true);
   };
 
   // Review Twist Entry (Approve / Reject) (Item 46)
@@ -1893,10 +2236,20 @@ export const AdminGameScreen: React.FC<Props> = () => {
         reviewerName: adminUser?.name || 'Tournament Admin',
         reviewNotes: newStatus === 'approved' ? 'Verified by Tournament Admin' : 'Insufficient verification proof',
       });
-      triggerBackgroundSync();
-      Alert.alert('Updated', `Entry marked as ${newStatus}. Points ${newStatus === 'approved' ? 'awarded!' : 'declined.'}`);
-    } catch {
-      Alert.alert('Error', 'Failed to review entry.');
+      triggerBackgroundSync(); // server recalculation adds an approved entry's points to member and team
+      const wasApproved = entry.status === 'approved';
+      notify(
+        'Updated',
+        `Entry marked as ${newStatus}.${
+          newStatus === 'approved'
+            ? ' Points are added to the member and team within a minute.'
+            : wasApproved
+            ? ' Its points are removed from the member and team within a minute.'
+            : ''
+        }`,
+      );
+    } catch (err: any) {
+      notify('Error', `Failed to review entry: ${err?.message || 'unknown error'}`);
     }
   };
 
@@ -2009,7 +2362,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
     try {
       const res = await recalculateTournamentScores();
       const xml = generateTournamentWorkbookXml({
-        tournamentName: tournament?.name || 'BBCN Tournament Game',
+        tournamentName: tournament?.name || 'BBC Tournament Game',
         teams: res.teams,
         members: res.members,
         overallStats: res.overallStats,
@@ -2077,7 +2430,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           header: 'Total Business (₹)',
           key: 'totalBusiness',
           type: 'Number',
-          getValue: (team: any) => team.totalBusiness ?? teamScoreBreakdowns[team.id]?.businessGivenAmount ?? 0,
+          getValue: (team: any) => team.totalBusiness ?? getTeamTotalBusiness(teamScoreBreakdowns[team.id]),
           includeInTotal: true,
           totalFormula: 'SUM',
         },
@@ -2122,9 +2475,9 @@ export const AdminGameScreen: React.FC<Props> = () => {
       ];
 
       await downloadExcelSpreadsheet({
-        filename: `BBCN_Admin_Tournament_${new Date().toISOString().slice(0, 10)}.xls`,
+        filename: `BBC_Admin_Tournament_${new Date().toISOString().slice(0, 10)}.xls`,
         sheetName: 'Tournament Standings',
-        title: `${tournament?.name || 'BBCN Tournament Game'} - Official Standings`,
+        title: `${tournament?.name || 'BBC Tournament Game'} - Official Standings`,
         columns: excelColumns,
         data: rankedTeams,
         includeSummaryRow: true,
@@ -2459,7 +2812,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Ionicons name="filter" size={18} color={colors.primary} />
               <Text style={{ ...typography.bodySmallMedium, color: colors.text, fontWeight: '700' }}>
-                Filter Entries ({filteredMetricEntries.length} of {metricEntries.length})
+                Filter Entries ({filteredMetricEntries.length} of {metricTotalCount})
               </Text>
             </View>
             {hasActiveFilters && (
@@ -2485,7 +2838,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
                 label="Chapter"
                 value={statChapterFilter}
                 options={chapterFilterOptions}
-                onSelect={setStatChapterFilter}
+                onSelect={(v) => selectStatFilter('chapter', v)}
               />
             </View>
 
@@ -2494,7 +2847,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
                 label="Team"
                 value={statTeamFilter}
                 options={teamFilterOptions}
-                onSelect={setStatTeamFilter}
+                onSelect={(v) => selectStatFilter('team', v)}
               />
             </View>
 
@@ -2503,7 +2856,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
                 label="Member"
                 value={statMemberFilter}
                 options={memberFilterOptions}
-                onSelect={setStatMemberFilter}
+                onSelect={(v) => selectStatFilter('member', v)}
                 searchable
                 searchPlaceholder="Search member name..."
               />
@@ -2542,10 +2895,10 @@ export const AdminGameScreen: React.FC<Props> = () => {
           title="Delete Awarded Point Entry? 🗑️"
           message={
             entryToDelete
-              ? `Are you sure you want to delete this point entry for "${entryToDelete.memberName}"?\n\n• Category: ${entryToDelete.typeLabel}\n• Description: ${entryToDelete.description}\n• Points: ${entryToDelete.awardedPoints} PTS\n• Date: ${entryToDelete.date}\n\nThis will permanently delete the underlying record and deduct the points immediately.`
+              ? `Are you sure you want to delete this point entry for "${entryToDelete.memberName}"?\n\n• Category: ${entryToDelete.typeLabel}\n• Description: ${entryToDelete.description}\n• Points: ${entryToDelete.awardedPoints} PTS\n• Date: ${entryToDelete.date}\n\nThe record moves to the archive (you can restore it there) and the points are removed immediately.`
               : ''
           }
-          confirmLabel={deletingEntry ? 'Deleting...' : 'Delete & Deduct Points'}
+          confirmLabel={deletingEntry ? 'Deleting...' : 'Delete & Move to Archive'}
           confirmColor={colors.error}
           onConfirm={handleConfirmDeleteEntry}
           onCancel={() => setEntryToDelete(null)}
@@ -2556,7 +2909,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
 
   if (!selectedTournament) {
     return (
-      <AdminLayout title="BBCN Tournament Game" activeScreen="AdminGame">
+      <AdminLayout title="BBC Tournament Game" activeScreen="AdminGame">
         <View style={styles.sectionHeaderRow}>
           <View>
             <Text style={styles.sectionTitle}>Tournaments</Text>
@@ -2694,7 +3047,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
                 label="Tournament Name *"
                 value={tournName}
                 onChangeText={setTournName}
-                placeholder="e.g. BBCN Premier League 2026"
+                placeholder="e.g. BBC Premier League 2026"
               />
 
               <AdminDropdownField
@@ -2764,7 +3117,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
   }
 
   return (
-    <AdminLayout title={`BBCN Tournament: ${selectedTournament.name}`} activeScreen="AdminGame">
+    <AdminLayout title={`BBC Tournament: ${selectedTournament.name}`} activeScreen="AdminGame">
       {/* Back to Tournaments button */}
       <TouchableOpacity
         style={styles.backToTournamentsBtn}
@@ -2780,7 +3133,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
         <View style={{ flex: 1, minWidth: 260 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Ionicons name="trophy" size={24} color="#F59E0B" />
-            <Text style={styles.tournamentTitle}>{selectedTournament.name || tournament?.name || 'BBCN Premier League'}</Text>
+            <Text style={styles.tournamentTitle}>{selectedTournament.name || tournament?.name || 'BBC Premier League'}</Text>
             <View
               style={{
                 backgroundColor: selectedTournament.status === 'active' ? '#DCFCE7' : selectedTournament.status === 'completed' ? '#F3F4F6' : '#FEF3C7',
@@ -2833,6 +3186,19 @@ export const AdminGameScreen: React.FC<Props> = () => {
           ) : null}
 
           <TouchableOpacity
+            style={[styles.actionBtnPrimary, { backgroundColor: scoresHidden ? '#0F766E' : '#475569' }]}
+            onPress={toggleScoreVisibility}
+            disabled={savingScoreVisibility}
+            activeOpacity={0.8}
+            accessibilityLabel={scoresHidden ? "Show all teams' scores to members" : "Hide other teams' scores from members"}
+          >
+            <Ionicons name={scoresHidden ? 'eye-outline' : 'eye-off-outline'} size={16} color="#FFFFFF" />
+            <Text style={styles.actionBtnText}>
+              {savingScoreVisibility ? 'Saving…' : scoresHidden ? "Show All Teams' Scores" : "Hide Other Teams' Scores"}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
             style={[styles.actionBtnPrimary, { backgroundColor: '#7C3AED' }]}
             onPress={() => setRulesModalVisible(true)}
             activeOpacity={0.8}
@@ -2870,6 +3236,23 @@ export const AdminGameScreen: React.FC<Props> = () => {
         </View>
       </View>
 
+      {/* Period for the stat cards and standings (same filter as Business Transactions) */}
+      <View style={{ marginBottom: spacing.md }}>
+        <AdminTimeFilterBar
+          value={mainTimeFilter}
+          onChange={setMainTimeFilter}
+          customStart={mainCustomStart}
+          customEnd={mainCustomEnd}
+          onCustomStartChange={setMainCustomStart}
+          onCustomEndChange={setMainCustomEnd}
+        />
+        {mainTimeFilter !== 'all' ? (
+          <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 6 }}>
+            Showing activity and points earned in this period. Eliminations always use total points.
+          </Text>
+        ) : null}
+      </View>
+
       {/* Tournament Stats Cards */}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.lg }}>
         <AdminKPICard
@@ -2878,7 +3261,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           icon="chatbubbles-outline"
           iconColor="#2563EB"
           iconBg="#DBEAFE"
-          onPress={() => setSelectedStatMetric('b2b')}
+          onPress={() => openStatMetric('b2b')}
         />
         <AdminKPICard
           title="Referrals"
@@ -2886,7 +3269,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           icon="swap-horizontal-outline"
           iconColor="#7C3AED"
           iconBg="#F3E8FF"
-          onPress={() => setSelectedStatMetric('referrals')}
+          onPress={() => openStatMetric('referrals')}
         />
         <AdminKPICard
           title="Total Business"
@@ -2894,7 +3277,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           icon="cash-outline"
           iconColor="#16A34A"
           iconBg="#DCFCE7"
-          onPress={() => setSelectedStatMetric('totalBusiness')}
+          onPress={() => openStatMetric('totalBusiness')}
         />
         <AdminKPICard
           title="Referral Business"
@@ -2902,7 +3285,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           icon="trending-up-outline"
           iconColor="#0D9488"
           iconBg="#CCFBF1"
-          onPress={() => setSelectedStatMetric('refBusiness')}
+          onPress={() => openStatMetric('refBusiness')}
         />
         <AdminKPICard
           title="Visitors"
@@ -2910,7 +3293,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           icon="eye-outline"
           iconColor="#D97706"
           iconBg="#FEF3C7"
-          onPress={() => setSelectedStatMetric('visitors')}
+          onPress={() => openStatMetric('visitors')}
         />
         <AdminKPICard
           title="Inductions"
@@ -2918,7 +3301,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           icon="shield-checkmark-outline"
           iconColor="#DC2626"
           iconBg="#FEE2E2"
-          onPress={() => setSelectedStatMetric('inductions')}
+          onPress={() => openStatMetric('inductions')}
         />
       </View>
 
@@ -3115,7 +3498,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
                 sortable: true,
                 width: 130,
                 render: (item: any) => {
-                  const amt = item.totalBusiness ?? teamScoreBreakdowns[item.id]?.businessGivenAmount ?? 0;
+                  const amt = item.totalBusiness ?? getTeamTotalBusiness(teamScoreBreakdowns[item.id]);
                   return (
                     <Text style={{ fontWeight: '700', color: '#16A34A' }}>
                       ₹{amt.toLocaleString('en-IN')}
@@ -3261,6 +3644,52 @@ export const AdminGameScreen: React.FC<Props> = () => {
             loading={teamsLoading}
             emptyMessage="No teams found. Click '+ Create Team' above."
           />
+
+          <Text style={[styles.sectionTitle, { marginTop: spacing.lg, marginBottom: spacing.md }]}>
+            Members Moved on Elimination
+          </Text>
+          <AdminDataTable
+            columns={[
+              { key: 'member', label: 'Member Name', width: 200, sortable: true },
+              { key: 'chapter', label: 'Chapter', width: 140, sortable: true },
+              { key: 'points', label: 'Points', width: 110, sortable: true },
+              { key: 'from', label: 'Eliminated Team', width: 240, sortable: true },
+              { key: 'to', label: 'Moved To', width: 240, sortable: true },
+              { key: 'date', label: 'Eliminated On', width: 180 },
+              {
+                key: 'description',
+                label: 'Description',
+                width: 320,
+                render: (item: any) => (
+                  <Text style={{ ...typography.bodySmall, color: colors.text }}>{item.description}</Text>
+                ),
+              },
+            ]}
+            data={rankedTeams.flatMap((team) =>
+              (team.movedMembers || []).map((m) => {
+                const user = allUsers.find((u) => u.uid === m.memberUid);
+                const withChapter = (name: string, chapterId?: string) => {
+                  const chapter = chapters.find((c) => c.id === chapterId)?.name;
+                  return chapter ? `${name} (${chapter})` : name;
+                };
+                return {
+                  id: `${team.id}_${m.memberUid}`,
+                  member: user?.name || 'Member',
+                  chapter: chapters.find((c) => c.id === user?.chapterId)?.name || user?.chapterName || '—',
+                  // Points earned for the eliminated team, as they stood at elimination.
+                  points: m.points ?? '—',
+                  from: withChapter(team.name, team.chapterId),
+                  to: withChapter(m.targetTeamName, rankedTeams.find((t) => t.id === m.targetTeamId)?.chapterId),
+                  date: team.eliminatedAt ? new Date(team.eliminatedAt).toLocaleString('en-IN') : '',
+                  description: `Team before elimination: ${team.name}\nTeam after elimination: ${m.targetTeamName}`,
+                };
+              }),
+            )}
+            keyExtractor={(item) => item.id}
+            paginate={false}
+            loading={teamsLoading}
+            emptyMessage="No members have been moved by an elimination yet."
+          />
         </View>
       )}
 
@@ -3271,7 +3700,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
             <Text style={styles.sectionTitle}>Twist Challenges Management</Text>
             <TouchableOpacity
               style={styles.primaryBtn}
-              onPress={() => setTwistModalVisible(true)}
+              onPress={() => openTwistForm()}
             >
               <Ionicons name="add" size={16} color="#FFFFFF" />
               <Text style={styles.primaryBtnText}>Create Twist</Text>
@@ -3309,9 +3738,12 @@ export const AdminGameScreen: React.FC<Props> = () => {
                   width: 120,
                   render: (item: GameTwist) => (
                     <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <TouchableOpacity onPress={() => openTwistForm(item)} accessibilityLabel="Edit twist">
+                        <Ionicons name="create-outline" size={18} color={colors.primary} />
+                      </TouchableOpacity>
                       {item.status === 'draft' && (
                         <TouchableOpacity
-                          onPress={() => updateRecord(`gameTwists/${item.id}`, { status: 'published' })}
+                          onPress={() => updateRecord(`gameTwists/${item.id}`, { status: 'published', publishedAt: item.publishedAt || new Date().toISOString() })}
                         >
                           <Ionicons name="cloud-upload-outline" size={18} color={colors.primary} />
                         </TouchableOpacity>
@@ -3325,7 +3757,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
                   ),
                 },
               ]}
-              data={twists}
+              data={sortedTwists}
               keyExtractor={(item) => item.id}
               loading={twistsLoading}
               emptyMessage="No twists created yet."
@@ -3366,7 +3798,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
               {
                 key: 'actions',
                 label: 'Review Actions',
-                width: 160,
+                width: 180,
                 render: (item: GameTwistEntry) => (
                   <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                     {item.status === 'pending' || item.status === 'draft' ? (
@@ -3387,7 +3819,17 @@ export const AdminGameScreen: React.FC<Props> = () => {
                         </TouchableOpacity>
                       </>
                     ) : (
-                      <Text style={{ ...typography.captionSmall, color: colors.textTertiary }}>Reviewed</Text>
+                      // Reviewed: allow changing the decision; server scoring follows the new status.
+                      <TouchableOpacity
+                        style={item.status === 'approved' ? styles.reviewRejectBtn : styles.reviewApproveBtn}
+                        onPress={() => handleReviewEntry(item, item.status === 'approved' ? 'rejected' : 'approved')}
+                        accessibilityLabel={`Change review to ${item.status === 'approved' ? 'rejected' : 'approved'}`}
+                      >
+                        <Ionicons name="swap-horizontal" size={14} color="#FFFFFF" />
+                        <Text style={styles.reviewBtnText}>
+                          {item.status === 'approved' ? 'Change to Reject' : 'Change to Approve'}
+                        </Text>
+                      </TouchableOpacity>
                     )}
                   </View>
                 ),
@@ -3605,7 +4047,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
           <AdminDropdownField
             label="Commissioner Member *"
             value={selectedCommUid}
-            options={allUsers.map((u) => ({ key: u.uid, label: `${u.name} (${u.email})` }))}
+            options={activeUsers.map((u) => ({ key: u.uid, label: `${u.name} (${u.email})` }))}
             onSelect={setSelectedCommUid}
           />
 
@@ -3734,6 +4176,15 @@ export const AdminGameScreen: React.FC<Props> = () => {
                   onChangeText={setMiscPointsAmt}
                   keyboardType="numeric"
                   placeholder="e.g. 50, 100, 200"
+                />
+              </View>
+
+              <View style={{ marginTop: spacing.md }}>
+                <AdminFormField
+                  label="Reason / Occasion *"
+                  value={miscReason}
+                  onChangeText={setMiscReason}
+                  placeholder="e.g. Best team presentation, event hosting"
                 />
               </View>
             </>
@@ -3865,11 +4316,11 @@ export const AdminGameScreen: React.FC<Props> = () => {
       {/* MODAL 4: Create Twist (Draft / Publish) (Items 41, 45) */}
       <AdminModal
         visible={twistModalVisible}
-        title="Create Twist Challenge"
-        confirmLabel="Save Twist"
+        title={editingTwistId ? "Edit Twist Challenge" : "Create Twist Challenge"}
+        confirmLabel={editingTwistId ? "Save Changes" : "Save Twist"}
         confirmColor={colors.primary}
         onConfirm={handleSaveTwist}
-        onCancel={() => setTwistModalVisible(false)}
+        onCancel={() => { setTwistModalVisible(false); setEditingTwistId(null); }}
       >
         <View style={{ gap: spacing.md }}>
           <AdminFormField
@@ -4399,7 +4850,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
       >
         <View style={{ gap: spacing.sm }}>
           {[
-            { value: true, title: 'Delete & redistribute members', hint: 'Members and points are spread across the remaining teams, like an elimination.' },
+            { value: true, title: 'Delete & redistribute members', hint: 'Members are spread across the remaining teams and each takes their own points along.' },
             { value: false, title: 'Delete only', hint: 'Members become unassigned (add them to teams later). The team\'s points are dropped.' },
           ].map((opt) => {
             const selected = deleteTeamRedistribute === opt.value;
@@ -4593,6 +5044,10 @@ export const AdminGameScreen: React.FC<Props> = () => {
                           typeBg = '#F8FAFC';
                           typeText = '#334155';
                           typeBorder = '#CBD5E1';
+                        } else if (entry.type === 'penalty') {
+                          typeBg = '#FEF2F2';
+                          typeText = '#B91C1C';
+                          typeBorder = '#FECACA';
                         } else if (entry.type === 'twist') {
                           typeBg = '#FFF7ED';
                           typeText = '#C2410C';
@@ -4642,6 +5097,16 @@ export const AdminGameScreen: React.FC<Props> = () => {
                                 {entry.awardedPoints > 0 ? `+${entry.awardedPoints.toLocaleString('en-IN')}` : entry.awardedPoints.toLocaleString('en-IN')} PTS
                               </Text>
 
+                              {entry.canDelete && ledgerEditKind(entry.deletePath) && (
+                                <TouchableOpacity
+                                  onPress={() => openEditEntry(entry)}
+                                  style={[styles.deleteEntryBtn, { borderColor: colors.primary }]}
+                                  activeOpacity={0.7}
+                                >
+                                  <Ionicons name="create-outline" size={13} color={colors.primary} />
+                                  <Text style={[styles.deleteEntryBtnText, { color: colors.primary }]}>Edit</Text>
+                                </TouchableOpacity>
+                              )}
                               {entry.canDelete && (
                                 <TouchableOpacity
                                   onPress={() => setEntryToDelete(entry)}
@@ -4665,8 +5130,17 @@ export const AdminGameScreen: React.FC<Props> = () => {
             {/* Footer */}
             <View style={styles.pointsModalFooter}>
               <Text style={{ ...typography.captionSmall, color: colors.textSecondary, flex: 1 }}>
-                Deleting an entry removes the source record from the database and recalculates all team standings dynamically.
+                Deleted entries move to the archive and can be restored. Weekly penalties are calculated and cannot be edited.
               </Text>
+              <TouchableOpacity
+                onPress={() => setArchiveVisible(true)}
+                style={[styles.pointsModalCloseBtn, { backgroundColor: colors.textSecondary }]}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.pointsModalCloseBtnText}>
+                  Archive ({ledgerArchive.filter((a) => a.entry?.teamId === selectedTeamForPoints?.id).length})
+                </Text>
+              </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => setPointsModalVisible(false)}
                 style={styles.pointsModalCloseBtn}
@@ -4685,14 +5159,103 @@ export const AdminGameScreen: React.FC<Props> = () => {
         title="Delete Awarded Point Entry? 🗑️"
         message={
           entryToDelete
-            ? `Are you sure you want to delete this point entry for "${entryToDelete.memberName}"?\n\n• Category: ${entryToDelete.typeLabel}\n• Description: ${entryToDelete.description}\n• Points: ${entryToDelete.awardedPoints} PTS\n• Date: ${entryToDelete.date}\n\nThis will permanently delete the underlying record and deduct the points immediately.`
+            ? `Are you sure you want to delete this point entry for "${entryToDelete.memberName}"?\n\n• Category: ${entryToDelete.typeLabel}\n• Description: ${entryToDelete.description}\n• Points: ${entryToDelete.awardedPoints} PTS\n• Date: ${entryToDelete.date}\n\nThe record moves to the archive (you can restore it there) and the points are removed immediately.`
             : ''
         }
-        confirmLabel={deletingEntry ? 'Deleting...' : 'Delete & Deduct Points'}
+        confirmLabel={deletingEntry ? 'Deleting...' : 'Delete & Move to Archive'}
         confirmColor={colors.error}
         onConfirm={handleConfirmDeleteEntry}
         onCancel={() => setEntryToDelete(null)}
       />
+
+      {/* Edit a ledger entry: only the value that drives its points */}
+      <AdminModal
+        visible={!!entryToEdit}
+        title="Edit Point Entry"
+        message={
+          entryToEdit
+            ? `${entryToEdit.memberName} • ${entryToEdit.typeLabel}\n${entryToEdit.description}\nCurrently ${entryToEdit.awardedPoints} PTS. Points are recalculated from the new value.`
+            : ''
+        }
+        confirmLabel={savingEdit ? 'Saving...' : 'Save Changes'}
+        confirmColor={colors.primary}
+        onConfirm={handleSaveEditEntry}
+        onCancel={() => setEntryToEdit(null)}
+      >
+        {entryToEdit && ledgerEditKind(entryToEdit.deletePath) === 'attendance' ? (
+          <AdminDropdownField
+            label="Attendance Status"
+            value={editStatus}
+            options={[
+              { key: 'present', label: 'Present' },
+              { key: 'late', label: 'Late' },
+              { key: 'absent', label: 'Absent' },
+            ]}
+            onSelect={setEditStatus}
+          />
+        ) : (
+          <AdminFormField
+            label={
+              entryToEdit && ledgerEditKind(entryToEdit.deletePath) === 'business'
+                ? 'Business Amount (₹) *'
+                : 'Points *'
+            }
+            value={editAmount}
+            onChangeText={setEditAmount}
+            keyboardType="numeric"
+          />
+        )}
+        {entryToEdit && ledgerEditKind(entryToEdit.deletePath) === 'misc' ? (
+          <AdminFormField label="Reason / Occasion *" value={editReason} onChangeText={setEditReason} />
+        ) : null}
+      </AdminModal>
+
+      {/* Archive of deleted ledger entries, with restore */}
+      <AdminModal
+        visible={archiveVisible}
+        title={`Deleted Entries Archive${selectedTeamForPoints ? ` — ${selectedTeamForPoints.name}` : ''}`}
+        confirmLabel="Close"
+        confirmColor={colors.primary}
+        onConfirm={() => setArchiveVisible(false)}
+        onCancel={() => setArchiveVisible(false)}
+        maxWidth={640}
+      >
+        <ScrollView style={{ maxHeight: 420 }}>
+          {(() => {
+            const items = ledgerArchive
+              .filter((a) => !selectedTeamForPoints || a.entry?.teamId === selectedTeamForPoints.id)
+              .sort((a, b) => (b.deletedAt || '').localeCompare(a.deletedAt || ''));
+            if (items.length === 0) {
+              return <Text style={styles.emptyPointsSubtitle}>No deleted entries for this team.</Text>;
+            }
+            return items.map((a) => (
+              <View key={a.id} style={[styles.entryRowCard, { marginBottom: 8 }]}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.entryMemberName}>{a.entry?.memberName || 'Member'}</Text>
+                  <Text style={styles.entryDescription}>
+                    {a.entry?.typeLabel || 'Entry'} • {a.entry?.description || a.deletePath}
+                  </Text>
+                  <Text style={styles.entryCalculationFormula}>
+                    {a.entry?.awardedPoints ?? 0} PTS • deleted{' '}
+                    {new Date(a.deletedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} by {a.deletedBy}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => handleRestoreArchivedEntry(a)}
+                  disabled={restoringArchiveId === a.id}
+                  style={[styles.deleteEntryBtn, { borderColor: colors.success }]}
+                  activeOpacity={0.7}
+                >
+                  <Ionicons name="refresh-outline" size={13} color={colors.success} />
+                  <Text style={[styles.deleteEntryBtnText, { color: colors.success }]}>
+                    {restoringArchiveId === a.id ? 'Restoring…' : 'Restore'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ));
+          })()}
+        </ScrollView>
+      </AdminModal>
 
       {/* Create / Edit Tournament Modal */}
       <AdminModal
@@ -4712,7 +5275,7 @@ export const AdminGameScreen: React.FC<Props> = () => {
               label="Tournament Name *"
               value={tournName}
               onChangeText={setTournName}
-              placeholder="e.g. BBCN Premier League 2026"
+              placeholder="e.g. BBC Premier League 2026"
             />
 
             <AdminDropdownField

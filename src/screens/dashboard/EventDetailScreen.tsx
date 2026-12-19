@@ -3,8 +3,6 @@ import { View, Text, StyleSheet, Image, TouchableOpacity, Share, Linking, Alert 
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
-import { ref, update } from 'firebase/database';
-import { rtdb } from '../../../firebase.config';
 import { ScreenWrapper } from '../../components/layout/ScreenWrapper';
 import { Header } from '../../components/layout/Header';
 import { Section } from '../../components/layout/Section';
@@ -16,8 +14,8 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { colors, typography, spacing, borderRadius } from '../../theme';
-import { isEventVisibleToChapter } from '../../utils/eventAudience';
 import { createAppNotification } from '../../utils/notifications';
+import { saveMyEventResponse } from '../../services/firebase/eventRsvp';
 import type { DashboardStackParamList, Event, EventAttendanceStatus, EventAttendanceDetail } from '../../types';
 
 const MAX_SUBSTITUTIONS = 2;
@@ -28,6 +26,7 @@ const TYPE_COLORS: Record<string, string> = {
   meeting: colors.info,
   event: colors.accent,
   webinar: colors.success,
+  training: colors.warning,
 };
 
 const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
@@ -79,17 +78,9 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const handleSetAttending = async () => {
     if (!event?.id || !uid) return;
-    const attendees = Array.isArray(event.attendees) ? [...event.attendees] : [];
-    const nextAttendees = attendees.includes(uid) ? attendees : [...attendees, uid];
-    const details = { ...(event.attendanceDetails || {}) };
-    details[uid] = { status: 'attending', updatedAt: now() };
     setShowSubstituteForm(false);
     try {
-      await update(ref(rtdb, `events/${event.id}`), {
-        attendees: nextAttendees,
-        attendanceDetails: details,
-        updatedAt: now(),
-      });
+      await saveMyEventResponse(event.id, uid, { status: 'attending', updatedAt: now() });
       await createAppNotification({
         userId: uid,
         type: 'event',
@@ -104,17 +95,9 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const handleSetNotAttending = async () => {
     if (!event?.id || !uid) return;
-    const attendees = Array.isArray(event.attendees) ? [...event.attendees] : [];
-    const nextAttendees = attendees.filter((id) => id !== uid);
-    const details = { ...(event.attendanceDetails || {}) };
-    details[uid] = { status: 'not_attending', updatedAt: now() };
     setShowSubstituteForm(false);
     try {
-      await update(ref(rtdb, `events/${event.id}`), {
-        attendees: nextAttendees,
-        attendanceDetails: details,
-        updatedAt: now(),
-      });
+      await saveMyEventResponse(event.id, uid, { status: 'not_attending', updatedAt: now() });
     } catch {
       Alert.alert(t('common.error'), t('events.rsvpFailed', 'Unable to update RSVP'));
     }
@@ -142,21 +125,12 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
     if (!event?.id || !uid) return;
     setIsSubmitting(true);
     setSubstituteError('');
-    const attendees = Array.isArray(event.attendees) ? [...event.attendees] : [];
-    const nextAttendees = attendees.filter((id) => id !== uid);
-    const details = { ...(event.attendanceDetails || {}) };
-    const nextCount = (detail?.substitutionCount ?? 0) + 1;
-    details[uid] = {
-      status: 'substituted',
-      substituteName: name,
-      substitutePhone: phone,
-      substitutionCount: nextCount,
-      updatedAt: now(),
-    };
     try {
-      await update(ref(rtdb, `events/${event.id}`), {
-        attendees: nextAttendees,
-        attendanceDetails: details,
+      await saveMyEventResponse(event.id, uid, {
+        status: 'substituted',
+        substituteName: name,
+        substitutePhone: phone,
+        substitutionCount: (detail?.substitutionCount ?? 0) + 1,
         updatedAt: now(),
       });
       await createAppNotification({
@@ -181,19 +155,6 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
       <ScreenWrapper>
         <Header title={t('events.eventDetail')} onBack={() => navigation.goBack()} />
         <EmptyState icon="calendar-outline" title={t('events.noEvents')} message={t('events.noEventsMessage')} />
-      </ScreenWrapper>
-    );
-  }
-
-  if (!isEventVisibleToChapter(event, currentUser?.chapterId)) {
-    return (
-      <ScreenWrapper>
-        <Header title={t('events.eventDetail')} onBack={() => navigation.goBack()} />
-        <EmptyState
-          icon="lock-closed-outline"
-          title={t('events.noEvents', 'Event unavailable')}
-          message="This event is not available for your chapter."
-        />
       </ScreenWrapper>
     );
   }

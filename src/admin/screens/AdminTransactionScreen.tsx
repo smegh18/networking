@@ -20,6 +20,7 @@ import type { AdminStackParamList } from '../types/admin';
 import type { Business, Chapter, User } from '../../types';
 import { normalizeTextLower } from '../../utils/helpers';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAdminUsers } from '../hooks/useAdminUsers';
 import { useAdminAuth } from '../hooks/useAdminAuth';
 import { canAdminDelete } from '../utils/adminRBAC';
 import { downloadExcelSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
@@ -29,13 +30,22 @@ import { getTimeFilterRange, isWithinTimeRange, type TimeFilterOption } from '..
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminTransactions'>;
 
+// Same labels members see in their business list; old records without a type were B2B.
+const BUSINESS_TYPE_LABELS: Record<string, string> = {
+  one_on_one: 'B2B',
+  ask_board: 'Ask Board',
+  referral: 'Referral',
+  lead: 'Leads',
+};
+const businessTypeLabel = (type?: string) => BUSINESS_TYPE_LABELS[type || 'one_on_one'] || type || 'B2B';
+
 const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
   const { width } = useWindowDimensions();
   const isCompact = width < 900;
   
   const { data: transactions, loading } = useFirestoreListener<Business>('business');
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users } = useAdminUsers();
   const { user: adminUser, isGlobalAdmin } = useAdminAuth();
   
   const [search, setSearch] = useState('');
@@ -274,6 +284,14 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
         },
       },
       {
+        key: 'type',
+        label: 'Type',
+        width: 130,
+        render: (item: Business) => (
+          <Text style={styles.nameText}>{businessTypeLabel(item.type)}</Text>
+        ),
+      },
+      {
         key: 'amount',
         label: 'Amount',
         width: 180,
@@ -372,7 +390,7 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
       {
         header: 'Business Type',
         key: 'type',
-        getValue: (b) => b.type || 'one_on_one',
+        getValue: (b) => businessTypeLabel(b.type),
       },
     ];
 

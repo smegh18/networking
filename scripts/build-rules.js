@@ -131,6 +131,16 @@ const categoryRequests = {
   },
 };
 
+// Members report an ask or a member; only admins act on a report.
+const reports = {
+  $id: {
+    '.write': `${SIGNED_IN} && ${any(
+      ADMIN,
+      all('!data.exists()', me("newData.child('reporterUid').val()"), "newData.child('status').val() === 'open'"),
+    )}`,
+  },
+};
+
 const notifications = {
   '.indexOn': ['userId'],
   $id: {
@@ -179,6 +189,8 @@ const rules = {
     gameTournaments: adminOnly,
     gameMiscPoints: { '.indexOn': ['memberUid'], ...adminOnly },
     gameTwists: adminOnly,
+    // deleted points-ledger records, kept so an admin can restore them
+    gameLedgerArchive: adminOnly,
     gameTwistEntries: {
       '.indexOn': ['memberUid'],
       $entryId: {
@@ -195,6 +207,7 @@ const rules = {
     notifications,
     asks,
     categoryRequests,
+    reports,
     // Server-maintained read models (Cloud Functions write them with the Admin SDK): without these
     // entries they would fall under $other and any member could overwrite them.
     directory: { '.write': false },

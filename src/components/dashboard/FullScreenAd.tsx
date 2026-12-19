@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, View, Image, TouchableOpacity, StyleSheet } from 'react-native';
+import { Modal, View, Image, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import type { Ad } from '../../types';
@@ -22,6 +22,9 @@ export const FullScreenAd: React.FC<Props> = ({ ad, onPress, onClose }) => (
           accessibilityLabel={ad.title || 'Advertisement'}
         >
           <Image source={{ uri: ad.imageURL }} style={styles.image} resizeMode="contain" />
+          {/* 'Full Screen Ad' is the form's fallback title, not text the admin wrote. */}
+          {ad.title && ad.title !== 'Full Screen Ad' ? <Text style={styles.title}>{ad.title}</Text> : null}
+          {ad.description ? <Text style={styles.description}>{ad.description}</Text> : null}
         </TouchableOpacity>
       ) : null}
       <View style={styles.closeWrap}>
@@ -42,7 +45,9 @@ export const FullScreenAd: React.FC<Props> = ({ ad, onPress, onClose }) => (
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.9)' },
   imageWrap: { flex: 1, padding: 16 },
-  image: { width: '100%', height: '100%' },
+  image: { width: '100%', flex: 1 },
+  title: { color: '#FFFFFF', fontSize: 20, fontWeight: '700', textAlign: 'center', marginTop: 16 },
+  description: { color: 'rgba(255,255,255,0.85)', fontSize: 15, textAlign: 'center', marginTop: 8, marginBottom: 8 },
   closeWrap: { position: 'absolute', top: 0, right: 0, left: 0, alignItems: 'flex-end' },
   close: {
     marginTop: 48,

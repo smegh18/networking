@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, Alert, ActivityIndicator, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,18 +13,42 @@ import { colors, typography, spacing, borderRadius, layout, shadows } from '../.
 import type { ProfileStackParamList } from '../../types';
 import { useAppUpdates } from '../../hooks/useAppUpdates';
 import { AppUpdateModal } from '../../components/ui/AppUpdateModal';
+import { DeleteAccountModal } from '../../components/profile/DeleteAccountModal';
+import { setPushEnabled } from '../../services/firebase/messaging';
+import { setMemberBlocked } from '../../services/moderation';
+import { APP_VERSION, openPrivacyPolicy, openTerms } from '../../utils/legal';
 
 type Props = StackScreenProps<ProfileStackParamList, 'Settings'>;
-
-const APP_VERSION = '0.15';
 
 // ── Screen ─────────────────────────────────────────────────────────────────────
 
 const SettingsScreen: React.FC<Props> = ({ navigation }) => {
   const { t } = useTranslation();
   const clearAuth = useAuthStore((s) => s.clearAuth);
-  const [biometricEnabled, setBiometricEnabled] = useState(false);
-  const [pushNotifications, setPushNotifications] = useState(true);
+  const user = useAuthStore((s) => s.user);
+  const [savingPush, setSavingPush] = useState(false);
+  const [showDelete, setShowDelete] = useState(false);
+  const blocked = Object.entries(user?.blockedUids ?? {});
+
+  const handlePushToggle = async (enabled: boolean) => {
+    if (!user?.uid || savingPush) return;
+    setSavingPush(true);
+    try {
+      const token = await setPushEnabled(user.uid, enabled);
+      const { user: current, setUser } = useAuthStore.getState();
+      if (current?.uid === user.uid) setUser({ ...current, pushOptOut: !enabled, pushToken: token ?? undefined });
+    } catch (err) {
+      Alert.alert(t('common.error', 'Error'), err instanceof Error ? err.message : '');
+    } finally {
+      setSavingPush(false);
+    }
+  };
+
+  const handleUnblock = (uid: string) => {
+    setMemberBlocked(uid, null).catch(() =>
+      Alert.alert(t('common.error', 'Error'), t('common.somethingWentWrong', 'Something went wrong')),
+    );
+  };
 
   const {
     isChecking,
@@ -62,22 +86,15 @@ const SettingsScreen: React.FC<Props> = ({ navigation }) => {
           type: 'navigate' as const,
           onPress: () => navigation.navigate('LanguageSettings'),
         },
-        {
-          key: 'biometric',
-          icon: 'finger-print-outline' as keyof typeof Ionicons.glyphMap,
-          label: t('settings.biometric'),
-          type: 'toggle' as const,
-          value: biometricEnabled,
-          onToggle: setBiometricEnabled,
-        },
-        {
+        // The web app has no push notifications.
+        ...(Platform.OS !== 'web' ? [{
           key: 'notifications',
           icon: 'notifications-outline' as keyof typeof Ionicons.glyphMap,
           label: t('settings.pushNotifications'),
           type: 'toggle' as const,
-          value: pushNotifications,
-          onToggle: setPushNotifications,
-        },
+          value: !user?.pushOptOut,
+          onToggle: handlePushToggle,
+        }] : []),
       ],
     },
     {
@@ -118,14 +135,14 @@ const SettingsScreen: React.FC<Props> = ({ navigation }) => {
           icon: 'shield-outline' as keyof typeof Ionicons.glyphMap,
           label: t('settings.privacyPolicy'),
           type: 'navigate' as const,
-          onPress: () => {},
+          onPress: openPrivacyPolicy,
         },
         {
           key: 'terms',
           icon: 'document-text-outline' as keyof typeof Ionicons.glyphMap,
           label: t('settings.termsOfService'),
           type: 'navigate' as const,
-          onPress: () => {},
+          onPress: openTerms,
         },
         {
           key: 'aboutDeveloper',
@@ -197,6 +214,20 @@ const SettingsScreen: React.FC<Props> = ({ navigation }) => {
         </View>
       ))}
 
+      {blocked.length > 0 ? (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Blocked members</Text>
+          <Card style={styles.sectionCard} padded={false}>
+            {blocked.map(([uid, name]) => (
+              <View key={uid} style={styles.settingRow}>
+                <Text style={styles.settingLabel}>{name}</Text>
+                <Button title="Unblock" size="sm" variant="outline" onPress={() => handleUnblock(uid)} />
+              </View>
+            ))}
+          </Card>
+        </View>
+      ) : null}
+
       {/* Logout */}
       <Button
         title={t('settings.logout')}
@@ -206,6 +237,16 @@ const SettingsScreen: React.FC<Props> = ({ navigation }) => {
         fullWidth
         style={styles.logoutButton}
       />
+
+      <Button
+        title={t('settings.deleteAccount')}
+        onPress={() => setShowDelete(true)}
+        variant="ghost"
+        icon="trash-outline"
+        fullWidth
+        textStyle={{ color: colors.error }}
+      />
+      {showDelete ? <DeleteAccountModal onClose={() => setShowDelete(false)} /> : null}
 
       {/* Version */}
       <Text style={styles.version}>

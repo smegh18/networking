@@ -33,6 +33,7 @@ import type {
 import type { AdminDashboardStats } from '../types/admin';
 import { APP_CONFIG_PATH, EMPTY_BUSINESS_CONFIG, normalizeBusinessConfig } from '../../services/firebase/realtimeDb';
 import { DEFAULT_CHAPTER_ID, getUserChapterId } from '../../utils/chapter';
+import { byMemberName } from '../hooks/useAdminUsers';
 import {
   filterUsersByAdminScope,
   filterEventsByAdminScope,
@@ -275,7 +276,8 @@ export async function getAdminDashboardStats(
 
   return {
     totalUsers: rawUsers.length,
-    totalChapters: rawChapters.length,
+    // Active chapters only; isActive missing means active.
+    totalChapters: rawChapters.filter((c) => (c as Chapter).isActive !== false).length,
     totalEvents: rawEvents.length,
     totalMeetings: rawMeetings.length,
     totalReferrals: rawReferrals.length,
@@ -302,7 +304,7 @@ export async function getAllUsersAdmin(): Promise<User[]> {
   const snap = await get(ref(rtdb, 'users'));
   const users = snapToArray<User>(snap, 'uid');
   await backfillMissingUserChapters(users);
-  return users.map(normalizeUserChapter);
+  return users.map(normalizeUserChapter).sort(byMemberName);
 }
 
 export async function getUserAdmin(uid: string): Promise<User | null> {

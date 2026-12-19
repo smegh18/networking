@@ -20,7 +20,6 @@ import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useBusinessTotals, useDirectory, useMyRecords } from '../../hooks/useMemberData';
 import { pickBusinessTotals } from '../../utils/memberData';
 import { colors, typography, spacing, borderRadius, shadows } from '../../theme';
-import { isEventVisibleToChapter } from '../../utils/eventAudience';
 import { isAdVisibleToChapter } from '../../utils/adAudience';
 import type {
   DashboardStackParamList,
@@ -118,20 +117,18 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
     const today = new Date().toISOString().split('T')[0];
     return events
       .filter((event) => (event.date || '').slice(0, 10) >= today)
-      .filter((event) => isEventVisibleToChapter(event, currentUser?.chapterId))
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
       .slice(0, 6);
-  }, [currentUser?.chapterId, events]);
+  }, [events]);
 
   const unseenEventsCount = useMemo(() => {
     if (!currentUser?.uid) return 0;
     const today = new Date().toISOString().split('T')[0];
     return events
       .filter((event) => (event.date || '').slice(0, 10) >= today)
-      .filter((event) => isEventVisibleToChapter(event, currentUser?.chapterId))
       .filter((event) => !event.viewedBy?.includes(currentUser.uid))
       .length;
-  }, [currentUser?.uid, currentUser?.chapterId, events]);
+  }, [currentUser?.uid, events]);
 
   const interactionsCount = useMemo(() => {
     if (!currentUser?.uid) return 0;
@@ -323,7 +320,7 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
           </View>
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.tournamentBannerTitle}>BBCN Premier League</Text>
+              <Text style={styles.tournamentBannerTitle}>BBC Premier League</Text>
               <View style={styles.tournamentLiveBadge}>
                 <Text style={styles.tournamentLiveText}>LIVE</Text>
               </View>

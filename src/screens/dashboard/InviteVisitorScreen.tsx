@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Alert, ScrollView, TouchableOpacity, TextInput as RNTextInput, Linking } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, StyleSheet, Alert, ScrollView, TouchableOpacity, TextInput as RNTextInput, Linking, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,11 +11,13 @@ import { Button } from '../../components/ui/Button';
 import { useAuthStore } from '../../stores/authStore';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useDropdownMaxHeight } from '../../hooks/useKeyboardHeight';
-import { createCollectionItem } from '../../services/firebase/realtimeDb';
-import { openWhatsAppWithMessage, openWhatsAppShare, getEventShareLink } from '../../utils/helpers';
-import { isEventVisibleToChapter } from '../../utils/eventAudience';
+import { createCollectionItem, fetchQueryByChild } from '../../services/firebase/realtimeDb';
+import { format, parseISO } from 'date-fns';
+import { openWhatsAppWithMessage, openWhatsAppShare } from '../../utils/helpers';
+import { checkIdentifiersAvailability } from '../../services/firebase/auth';
+import { prepareShareImage, shareImageWithText, type PreparedImage } from '../../utils/shareImage';
 import { spacing, layout, colors, typography, borderRadius } from '../../theme';
-import type { DashboardStackParamList, Event } from '../../types';
+import type { DashboardStackParamList, Event, VisitorInvite } from '../../types';
 
 type Props = StackScreenProps<DashboardStackParamList, 'InviteVisitor'>;
 
@@ -37,6 +39,24 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
   const [contactNumber, setContactNumber] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [isSending, setIsSending] = useState(false);
+  // A second tap before the button disables itself created the same invite twice.
+  const sendingRef = useRef(false);
+  // Set once the invite is saved: sharing waits for a fresh tap (browsers only share files from a tap).
+  const [pendingShare, setPendingShare] = useState<{ visitorName: string; phone: string; message: string; image: PreparedImage } | null>(null);
+  const [preparedImage, setPreparedImage] = useState<{ eventId: string; image: PreparedImage } | null>(null);
+
+  // Download the event image as soon as an event is picked, so it is ready before the share tap.
+  useEffect(() => {
+    if (!selectedEvent?.imageURL) return;
+    let cancelled = false;
+    const eventId = selectedEvent.id;
+    prepareShareImage(selectedEvent.imageURL).then((image) => {
+      if (!cancelled) setPreparedImage({ eventId, image });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedEvent?.id, selectedEvent?.imageURL]);
 
   const [errors, setErrors] = useState<{
     event?: string;
@@ -49,9 +69,8 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
   const upcomingEvents = useMemo(
     () => events
       .filter((e) => (e.date || '').slice(0, 10) >= now())
-      .filter((e) => isEventVisibleToChapter(e, user?.chapterId))
       .sort((a, b) => (a.date || '').localeCompare(b.date || '')),
-    [events, user?.chapterId],
+    [events],
   );
 
   const filteredEvents = useMemo(() => {
@@ -68,9 +87,7 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
     const nextErrors: typeof errors = {};
     if (!selectedEvent) nextErrors.event = t('inviteVisitor.errorEvent', 'Please select an event');
     if (!name.trim()) nextErrors.name = t('inviteVisitor.errorName', 'Name is required');
-    if (!email.trim()) {
-      nextErrors.email = t('inviteVisitor.errorEmail', 'Email is required');
-    } else if (!EMAIL_REGEX.test(email.trim())) {
+    if (email.trim() && !EMAIL_REGEX.test(email.trim())) {
       nextErrors.email = t('inviteVisitor.errorEmailInvalid', 'Enter a valid email');
     }
     const cleanedPhone = contactNumber.replace(/\D/g, '');
@@ -86,11 +103,68 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
     return Object.keys(nextErrors).length === 0;
   };
 
-  const handleSendInvite = async () => {
-    if (!validate() || !selectedEvent) return;
+  const buildInviteMessage = (event: Event): string => {
+    let when = event.date || '';
+    try {
+      when = format(parseISO(event.date), 'EEEE, dd MMM yyyy');
+    } catch {
+      // keep the stored text
+    }
+    const inviter = [user?.name || t('inviteVisitor.aMember', 'A member'), user?.businessName].filter(Boolean).join(', ');
+    const details = [
+      when && `📅 ${t('inviteVisitor.msgDate', 'Date')}: ${when}`,
+      event.time && `⏰ ${t('inviteVisitor.msgTime', 'Time')}: ${event.time}`,
+      event.location && `📍 ${t('inviteVisitor.msgVenue', 'Venue')}: ${event.location}`,
+    ].filter(Boolean).join('\n');
+    return [
+      t('inviteVisitor.msgIntro', 'You are invited to *{{eventName}}*', { eventName: event.title }),
+      details,
+      event.description?.trim(),
+      `${t('inviteVisitor.msgInvitedBy', 'Invited by')}: *${inviter}*`,
+    ].filter(Boolean).join('\n\n');
+  };
 
+  const handleSendInvite = async () => {
+    if (!validate() || !selectedEvent || sendingRef.current) return;
+
+    sendingRef.current = true;
     setIsSending(true);
     try {
+      // A visitor must not already be a member. Checked on the server: members' numbers aren't on this device.
+      let memberExists = false;
+      try {
+        ({ phoneInUse: memberExists } = await checkIdentifiersAvailability({
+          phone: `+91${contactNumber.replace(/\D/g, '')}`,
+        }));
+      } catch {
+        Alert.alert(
+          t('common.error', 'Error'),
+          t('inviteVisitor.errorVerify', 'Could not check the number right now. Please try again.'),
+        );
+        return;
+      }
+      if (memberExists) {
+        setErrors((prev) => ({
+          ...prev,
+          contactNumber: t('inviteVisitor.errorMemberExists', 'A member already exists with this number'),
+        }));
+        return;
+      }
+
+      // One invite per person per event, whoever invited them.
+      const phoneTail = contactNumber.replace(/D/g, '').slice(-10);
+      const existing = (await fetchQueryByChild<VisitorInvite>('visitorInvites', 'eventId', selectedEvent.id))
+        .find((v) => v.status !== 'rejected' && String(v.contactNumber || '').replace(/D/g, '').slice(-10) === phoneTail);
+      if (existing) {
+        setErrors((prev) => ({
+          ...prev,
+          contactNumber: t('inviteVisitor.errorAlreadyInvited', 'This visitor is already invited to this event by {{name}}', {
+            name: existing.inviterName || t('inviteVisitor.aMember', 'a member'),
+          }),
+        }));
+        return;
+      }
+
       await createCollectionItem('visitorInvites', {
         name: name.trim(),
         email: email.trim().toLowerCase(),
@@ -104,18 +178,12 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
         createdAt: new Date().toISOString(),
       });
 
-      const eventLink = getEventShareLink(selectedEvent.id);
-      const message = t('inviteVisitor.inviteMessage', 'You have been invited to the event *{{eventName}}* by *{{inviterName}}*.\n\nEvent link: {{eventLink}}', {
-        eventName: selectedEvent.title,
-        inviterName: user?.name || 'A member',
-        eventLink,
+      setPendingShare({
+        visitorName: name.trim(),
+        phone: contactNumber,
+        message: buildInviteMessage(selectedEvent),
+        image: preparedImage?.eventId === selectedEvent.id ? preparedImage.image : null,
       });
-      await openWhatsAppShare(contactNumber, message);
-      Alert.alert(
-        t('inviteVisitor.successTitle', 'Invite Sent'),
-        t('inviteVisitor.successMessage', 'Visitor invite has been sent. Opening WhatsApp to share the event.'),
-        [{ text: t('common.ok', 'OK'), onPress: () => navigation.goBack() }],
-      );
       setSelectedEvent(null);
       setEventSearch('');
       setName('');
@@ -129,9 +197,53 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
         t('inviteVisitor.errorSend', 'Failed to send invite. Please try again.'),
       );
     } finally {
+      sendingRef.current = false;
       setIsSending(false);
     }
   };
+
+  const handleShareInvite = async () => {
+    if (!pendingShare) return;
+    // Nothing may be awaited before this: on the web the share must start inside the tap.
+    const result = await shareImageWithText(pendingShare.image, pendingShare.message);
+    if (!result.shared) await openWhatsAppShare(pendingShare.phone, pendingShare.message);
+  };
+
+  if (pendingShare) {
+    return (
+      <ScreenWrapper padded={false}>
+        <Header title={t('inviteVisitor.title', 'Invite Visitor')} onBack={() => navigation.goBack()} />
+        <View style={styles.container}>
+          <Card style={styles.formCard}>
+            <Text style={styles.inputLabel}>{t('inviteVisitor.savedTitle', 'Invite Saved')}</Text>
+            <Text style={styles.shareHint}>
+              {t('inviteVisitor.shareNow', 'Now share the invite with {{name}} on WhatsApp.', { name: pendingShare.visitorName })}
+            </Text>
+            {pendingShare.image && Platform.OS === 'android' ? (
+              <Text style={styles.shareHint}>
+                {t('inviteVisitor.pasteCaption', 'The message is copied for you: paste it as the caption with the image.')}
+              </Text>
+            ) : null}
+            <Button
+              title={t('inviteVisitor.shareOnWhatsApp', 'Share on WhatsApp')}
+              onPress={handleShareInvite}
+              fullWidth
+              icon="logo-whatsapp"
+              iconPosition="right"
+              style={styles.submitButton}
+            />
+            <Button
+              title={t('common.done', 'Done')}
+              onPress={() => navigation.goBack()}
+              variant="outline"
+              fullWidth
+              style={styles.submitButton}
+            />
+          </Card>
+        </View>
+      </ScreenWrapper>
+    );
+  }
 
   return (
     <ScreenWrapper padded={false}>
@@ -243,7 +355,7 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
           />
 
           <TextInput
-            label={t('inviteVisitor.email', 'Email')}
+            label={t('inviteVisitor.emailOptional', 'Email (optional)')}
             placeholder={t('inviteVisitor.emailPlaceholder', 'you@example.com')}
             value={email}
             onChangeText={(value) => {
@@ -301,6 +413,11 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
 export default InviteVisitorScreen;
 
 const styles = StyleSheet.create({
+  shareHint: {
+    ...typography.body,
+    color: colors.textSecondary,
+    marginTop: spacing.sm,
+  },
   container: {
     flex: 1,
     paddingHorizontal: layout.screenPadding,

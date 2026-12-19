@@ -8,12 +8,16 @@ import { StackScreenProps } from '@react-navigation/stack';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { AdminLayout } from '../components/layout/AdminLayout';
 import { AdminDataTable } from '../components/ui/AdminDataTable';
-import { AdminDropdownField } from '../components/ui/AdminFormField';
+import { AdminDropdownField, AdminFormField } from '../components/ui/AdminFormField';
+import { downloadExcelSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
+import { useAdminAuth } from '../hooks/useAdminAuth';
+import { canAdminDelete } from '../utils/adminRBAC';
 import { AdminModal } from '../components/ui/AdminModal';
 import { AdminStatusBadge } from '../components/ui/AdminStatusBadge';
 import { QrCode } from '../../components/ui/QrCode';
 import { ADMIN_LAYOUT } from '../constants/layout';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAdminUsers } from '../hooks/useAdminUsers';
 import { useAuthStore } from '../../stores/authStore';
 import { borderRadius, colors, shadows, spacing, typography } from '../../theme';
 import type { Event, EventCheckInSource, EventCheckInStatus, User, Chapter, VisitorInvite } from '../../types';
@@ -24,6 +28,8 @@ import {
   parseAttendanceLocalInput,
   saveEventCheckInRecord,
   setVisitorAttended,
+  updateVisitorInvite,
+  deleteVisitorInvite,
   getEventStartMs,
   computeStatusFromRecordedAt,
 } from '../services/attendanceAdmin';
@@ -46,7 +52,38 @@ type AttendanceRow = {
   hasBadge?: boolean;
   hasDressCode?: boolean;
   isSubstitute?: boolean;
+  /** Answered "not attending" to the invite and has no attendance record. */
+  notAttending?: boolean;
+  /** Invited (event open to their chapter) but never answered the invite and has no record. */
+  noResponse?: boolean;
+  /** Member of a chapter the event is not for, who answered or checked in. */
+  isGuest?: boolean;
+  /** The member's RSVP answer. */
+  rsvp?: string;
+  substituteName?: string;
+  substitutePhone?: string;
 };
+
+type ExportRow = {
+  type: string;
+  name: string;
+  chapter: string;
+  mobile: string;
+  email: string;
+  rsvp: string;
+  attendance: string;
+  recordedAt: string;
+  substitute: string;
+  invitedBy: string;
+};
+
+/** The attendance label shown in the table and the export. */
+function attendanceLabel(row: AttendanceRow): string {
+  if (row.isSubstitute && !row.recordedAt) return 'Substituted';
+  if (row.noResponse) return 'No Response';
+  if (row.notAttending) return 'Not Attending';
+  return row.status === 'present' ? 'Present' : row.status === 'late' ? 'Late' : 'Absent';
+}
 
 const STATUS_OPTIONS: Array<{ key: EventCheckInStatus; label: string }> = [
   { key: 'present', label: 'Present' },
@@ -321,7 +358,7 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
   const { eventId } = route.params;
   const currentAdmin = useAuthStore((s) => s.user);
   const { items: events, loading: eventsLoading } = useRealtimeCollection<Event>('events');
-  const { items: users, loading: usersLoading } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users, loading: usersLoading } = useAdminUsers();
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
   const { items: allVisitorInvites } = useRealtimeCollection<VisitorInvite>('visitorInvites');
   const eventVisitors = useMemo(
@@ -329,6 +366,67 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
     [allVisitorInvites, eventId],
   );
   const [savingVisitorId, setSavingVisitorId] = useState<string | null>(null);
+  const duplicateVisitorIds = useMemo(() => {
+    const groups: Record<string, VisitorInvite[]> = {};
+    eventVisitors.forEach((v) => {
+      const key = String(v.contactNumber || '').replace(/\D/g, '').slice(-10);
+      if (key) (groups[key] = groups[key] || []).push(v);
+    });
+    const ids = new Set<string>();
+    Object.values(groups).forEach((group) => {
+      if (group.length < 2) return;
+      const keep = group.find((v) => v.status === 'attended')
+        ?? [...group].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))[0];
+      group.forEach((v) => { if (v !== keep) ids.add(v.id); });
+    });
+    return ids;
+  }, [eventVisitors]);
+  const { user: adminAuthUser, isGlobalAdmin } = useAdminAuth();
+  const canDeleteVisitors = canAdminDelete(adminAuthUser, isGlobalAdmin);
+  const [editingVisitor, setEditingVisitor] = useState<VisitorInvite | null>(null);
+  const [visitorForm, setVisitorForm] = useState({ name: '', businessName: '', contactNumber: '', email: '' });
+  const [visitorFormError, setVisitorFormError] = useState('');
+  const [deletingVisitor, setDeletingVisitor] = useState<VisitorInvite | null>(null);
+
+  const openVisitorEdit = (v: VisitorInvite) => {
+    setEditingVisitor(v);
+    setVisitorForm({ name: v.name || '', businessName: v.businessName || '', contactNumber: v.contactNumber || '', email: v.email || '' });
+    setVisitorFormError('');
+  };
+
+  const saveVisitorEdit = async () => {
+    if (!editingVisitor || savingVisitorId) return;
+    const name = visitorForm.name.trim();
+    const contactNumber = visitorForm.contactNumber.replace(/\D/g, '');
+    const email = visitorForm.email.trim().toLowerCase();
+    // Same rules as the member's Invite Visitor form.
+    if (!name) return setVisitorFormError('Name is required.');
+    if (contactNumber.length !== 10) return setVisitorFormError('Enter a valid 10-digit mobile number.');
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setVisitorFormError('Enter a valid email or leave it empty.');
+    setSavingVisitorId(editingVisitor.id);
+    try {
+      await updateVisitorInvite(editingVisitor.id, { name, businessName: visitorForm.businessName.trim(), contactNumber, email });
+      setEditingVisitor(null);
+    } catch (err: any) {
+      setVisitorFormError(err?.message || 'Failed to save visitor.');
+    } finally {
+      setSavingVisitorId(null);
+    }
+  };
+
+  const confirmVisitorDelete = async () => {
+    if (!deletingVisitor || !canDeleteVisitors) return;
+    setSavingVisitorId(deletingVisitor.id);
+    try {
+      await deleteVisitorInvite(deletingVisitor.id);
+      setDeletingVisitor(null);
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to delete visitor.');
+    } finally {
+      setSavingVisitorId(null);
+    }
+  };
+
   const toggleVisitorAttended = async (v: VisitorInvite) => {
     setSavingVisitorId(v.id);
     try {
@@ -357,20 +455,29 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [autoStatusHint, setAutoStatusHint] = useState('');
 
-  const attendanceRows = useMemo<AttendanceRow[]>(() => {
+  // Invited = active members the event is open to (by chapter).
+  const invitedUsers = useMemo(
+    () => (event ? users.filter((u) => u.isActive !== false && isEventVisibleToChapter(event, u.chapterId)) : []),
+    [event, users],
+  );
+
+  const allRows = useMemo<AttendanceRow[]>(() => {
     if (!event) return [];
     const candidateIds = new Set<string>([
       ...(event.attendees || []),
       ...Object.keys(event.attendanceRecords || {}),
       // Members who sent a substitute leave `attendees`; keep them listed so the +500 can be awarded.
       ...Object.entries(event.attendanceDetails || {})
-        .filter(([, d]) => d?.status === 'substituted')
+        .filter(([, d]) => d?.status === 'substituted' || d?.status === 'not_attending')
         .map(([uid]) => uid),
+      // Invited active members who never responded.
+      ...invitedUsers.map((u) => u.uid),
     ]);
 
     return Array.from(candidateIds)
       .map((uid) => {
         const record = event.attendanceRecords?.[uid];
+        const detail = event.attendanceDetails?.[uid];
         const matchedUser = users.find((user) => user.uid === uid);
         const matchedChapter = chapters.find((c) => c.id === matchedUser?.chapterId);
         return {
@@ -389,6 +496,16 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
           isSubstitute:
             record?.isSubstitute === true ||
             (!record && event.attendanceDetails?.[uid]?.status === 'substituted'),
+          notAttending: !record && event.attendanceDetails?.[uid]?.status === 'not_attending',
+          noResponse: !record && !event.attendanceDetails?.[uid]?.status && !(event.attendees || []).includes(uid),
+          isGuest: !!matchedUser && !isEventVisibleToChapter(event, matchedUser.chapterId),
+          rsvp: detail?.status === 'attending' ? 'Attending'
+            : detail?.status === 'not_attending' ? 'Not attending'
+            : detail?.status === 'substituted' ? 'Substituted'
+            : (event.attendees || []).includes(uid) ? 'Attending' : 'No response',
+          ...(detail?.status === 'substituted'
+            ? { substituteName: detail.substituteName || '', substitutePhone: detail.substitutePhone || '' }
+            : {}),
         };
       })
       .sort((a, b) => {
@@ -399,12 +516,63 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
         if (bTime) return 1;
         return a.name.localeCompare(b.name);
       });
-  }, [event, users, chapters]);
+  }, [event, users, chapters, invitedUsers]);
 
-  const invitedCount = useMemo(() => {
-    if (!event) return 0;
-    return users.filter((user) => isEventVisibleToChapter(event, user.chapterId)).length;
-  }, [event, users]);
+  const exportAttendanceExcel = async () => {
+    const memberRow = (r: AttendanceRow, type: string): ExportRow => ({
+      type,
+      name: r.name,
+      chapter: r.chapterName || '',
+      mobile: r.phone,
+      email: r.email,
+      rsvp: r.rsvp || '',
+      attendance: attendanceLabel(r),
+      recordedAt: r.recordedAt ? formatAttendanceDisplay(r.recordedAt) : '',
+      substitute: r.substituteName ? [r.substituteName, r.substitutePhone].filter(Boolean).join(' · ') : '',
+      invitedBy: '',
+    });
+    const data: ExportRow[] = [
+      ...attendanceRows.map((r) => memberRow(r, 'Member')),
+      ...guestRows.map((r) => memberRow(r, 'Guest Member')),
+      ...eventVisitors.map((v) => ({
+        type: 'Visitor',
+        name: v.businessName ? `${v.name} (${v.businessName})` : v.name,
+        chapter: '',
+        mobile: v.contactNumber || '',
+        email: v.email || '',
+        rsvp: '',
+        attendance: v.status === 'attended' ? 'Attended' : 'Not attended',
+        recordedAt: '',
+        substitute: '',
+        invitedBy: v.inviterName || '',
+      })),
+    ];
+    const columns: ExcelColumn<ExportRow>[] = [
+      { header: 'Type', key: 'type', getValue: (r) => r.type },
+      { header: 'Name', key: 'name', getValue: (r) => r.name },
+      { header: 'Chapter', key: 'chapter', getValue: (r) => r.chapter },
+      { header: 'Mobile', key: 'mobile', getValue: (r) => r.mobile },
+      { header: 'Email', key: 'email', getValue: (r) => r.email },
+      { header: 'RSVP', key: 'rsvp', getValue: (r) => r.rsvp },
+      { header: 'Attendance', key: 'attendance', getValue: (r) => r.attendance },
+      { header: 'Checked In At', key: 'recordedAt', getValue: (r) => r.recordedAt },
+      { header: 'Substitute', key: 'substitute', getValue: (r) => r.substitute },
+      { header: 'Invited By', key: 'invitedBy', getValue: (r) => r.invitedBy },
+    ];
+    await downloadExcelSpreadsheet({
+      filename: `BBCN_Attendance_${(event?.title || 'Event').replace(/[^A-Za-z0-9]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.xls`,
+      sheetName: 'Attendance',
+      title: `Attendance - ${event?.title || 'Event'}`,
+      columns,
+      data,
+    });
+  };
+
+  // Chapter members in the main table; members of other chapters in Guest Members.
+  const attendanceRows = useMemo(() => allRows.filter((r) => !r.isGuest), [allRows]);
+  const guestRows = useMemo(() => allRows.filter((r) => r.isGuest), [allRows]);
+
+  const invitedCount = invitedUsers.length;
 
   const rsvpCount = useMemo(() => {
     if (!event?.attendanceDetails) return event?.attendees?.length || 0;
@@ -416,7 +584,11 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
     return Object.values(event.attendanceDetails).filter((d) => d.status === 'not_attending').length;
   }, [event]);
 
-  const presentCount = event?.checkedInUsers?.length || 0;
+  // From the list rows so the cards match the table: present includes late; not-attending is separate.
+  const presentCount = attendanceRows.filter((r) => r.status === 'present' || r.status === 'late').length;
+  const absentCount = attendanceRows.filter((r) => !r.notAttending && !r.noResponse && !(r.isSubstitute && !r.recordedAt) && r.status === 'absent').length;
+  const noResponseCount = attendanceRows.filter((r) => r.noResponse).length;
+  const visitorsAttended = eventVisitors.filter((v) => v.status === 'attended').length;
   // Rotating check-in token: a static QR (just the event id) could be rebuilt at home.
   const [checkinToken, setCheckinToken] = useState('');
   // Writing tokens for a deleted event recreates it as a dateless ghost record.
@@ -432,7 +604,7 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
       previous = current;
     };
     rotate();
-    const timer = setInterval(rotate, 60 * 1000);
+    const timer = setInterval(rotate, 5 * 60 * 1000);
     return () => clearInterval(timer);
   }, [eventId, eventExists]);
   const eventQrValue = checkinToken ? `netconnect:event-checkin:${eventId}:${checkinToken}` : '';
@@ -513,7 +685,12 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
       render: (item: AttendanceRow) => (
         <View>
           <Text style={styles.cellTitle}>{item.name}</Text>
-          <Text style={styles.cellSubtext}>{item.email || item.uid}</Text>
+          <Text style={styles.cellSubtext}>{item.isGuest ? `Guest · ${item.chapterName}` : item.email || item.uid}</Text>
+          {item.substituteName ? (
+            <Text style={styles.cellSubtext}>
+              Substitute: {item.substituteName}{item.substitutePhone ? ` · ${item.substitutePhone}` : ''}
+            </Text>
+          ) : null}
         </View>
       ),
     },
@@ -531,8 +708,8 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
       width: 120,
       render: (item: AttendanceRow) => (
         <AdminStatusBadge
-          label={item.status === 'present' ? 'Present' : item.status === 'late' ? 'Late' : 'Absent'}
-          color={STATUS_COLORS[item.status]}
+          label={attendanceLabel(item)}
+          color={item.isSubstitute && !item.recordedAt ? colors.info : item.noResponse ? colors.warning : item.notAttending ? colors.textTertiary : STATUS_COLORS[item.status]}
         />
       ),
     },
@@ -565,11 +742,12 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
       label: 'BBL Badge & Dress',
       width: 160,
       render: (item: AttendanceRow) => {
-        if (item.status === 'absent') {
-          return <Text style={styles.cellSubtext}>Absent (-2000)</Text>;
-        }
+        // Before the absent check: a substitute with no check-in yet has status 'absent'.
         if (item.isSubstitute) {
           return <AdminStatusBadge label="Substitute (+500)" color={colors.info} />;
+        }
+        if (item.status === 'absent') {
+          return <Text style={styles.cellSubtext}>Absent (-2000)</Text>;
         }
         const badgeOk = item.hasBadge !== false;
         const dressOk = item.hasDressCode !== false;
@@ -637,14 +815,29 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
           <Text style={styles.summaryHint}>Accepted invites</Text>
         </View>
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Declined</Text>
-          <Text style={styles.summaryValue}>{declinedCount}</Text>
-          <Text style={styles.summaryHint}>Declined invites</Text>
-        </View>
-        <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Present</Text>
           <Text style={styles.summaryValue}>{presentCount}</Text>
-          <Text style={styles.summaryHint}>Marked present</Text>
+          <Text style={styles.summaryHint}>Checked in (incl. late)</Text>
+        </View>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryLabel}>Absent</Text>
+          <Text style={styles.summaryValue}>{absentCount}</Text>
+          <Text style={styles.summaryHint}>Expected but not checked in</Text>
+        </View>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryLabel}>Not Attending</Text>
+          <Text style={styles.summaryValue}>{declinedCount}</Text>
+          <Text style={styles.summaryHint}>Declined the invite</Text>
+        </View>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryLabel}>No Response</Text>
+          <Text style={styles.summaryValue}>{noResponseCount}</Text>
+          <Text style={styles.summaryHint}>Invited, never answered</Text>
+        </View>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryLabel}>Visitors</Text>
+          <Text style={styles.summaryValue}>{eventVisitors.length}</Text>
+          <Text style={styles.summaryHint}>{visitorsAttended} attended</Text>
         </View>
       </View>
 
@@ -653,7 +846,7 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
           <View style={styles.qrTextWrap}>
             <Text style={styles.sectionTitle}>Event Attendance QR</Text>
             <Text style={styles.sectionHint}>
-              Show this live QR to attendees. It changes every minute, so screenshots stop working. Keep this screen open during check-in.
+              Show this live QR to attendees. It changes every 5 minutes, so screenshots stop working. Keep this screen open during check-in.
             </Text>
           </View>
           <Ionicons name="qr-code-outline" size={22} color={colors.primary} />
@@ -670,7 +863,9 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
       </View>
 
       <View style={styles.qrCard}>
-        <Text style={styles.sectionTitle}>Visitors ({eventVisitors.length})</Text>
+        <View style={visitorStyles.header}>
+          <Text style={styles.sectionTitle}>Visitors ({eventVisitors.length})</Text>
+        </View>
         <Text style={styles.sectionHint}>
           Mark visitors who actually came. Only attended visitors earn the inviter tournament points.
         </Text>
@@ -689,6 +884,9 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
                     </Text>
                   ) : null}
                   <Text style={styles.sectionHint}>Invited by {v.inviterName || 'Member'}</Text>
+                  {duplicateVisitorIds.has(v.id) ? (
+                    <Text style={visitorStyles.duplicate}>Duplicate entry: same number already invited to this event</Text>
+                  ) : null}
                 </View>
                 <TouchableOpacity
                   accessibilityRole="button"
@@ -701,6 +899,26 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
                     {savingVisitorId === v.id ? 'Saving…' : attended ? 'Attended ✓' : 'Mark attended'}
                   </Text>
                 </TouchableOpacity>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit ${v.name}`}
+                  disabled={savingVisitorId === v.id}
+                  onPress={() => openVisitorEdit(v)}
+                  style={visitorStyles.iconButton}
+                >
+                  <Ionicons name="create-outline" size={18} color={colors.accent} />
+                </TouchableOpacity>
+                {canDeleteVisitors ? (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete ${v.name}`}
+                    disabled={savingVisitorId === v.id}
+                    onPress={() => setDeletingVisitor(v)}
+                    style={visitorStyles.iconButton}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={colors.error} />
+                  </TouchableOpacity>
+                ) : null}
               </View>
             );
           })
@@ -709,10 +927,41 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
 
       <View style={styles.tableSection}>
         <View style={styles.tableHeader}>
-          <View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.sectionTitle}>Guest Members ({guestRows.length})</Text>
+            <Text style={styles.sectionHint}>Members of other chapters who answered or checked in to this event.</Text>
+          </View>
+        </View>
+        <AdminDataTable
+          columns={columns}
+          data={guestRows}
+          keyExtractor={(item) => item.uid}
+          emptyMessage="No guest members for this event"
+          loading={usersLoading}
+          onRowPress={(item) => setViewingRow(item)}
+          actions={(item) => (
+            <TouchableOpacity onPress={() => openEditModal(item)} activeOpacity={0.7}>
+              <Ionicons name="create-outline" size={18} color={colors.primary} />
+            </TouchableOpacity>
+          )}
+        />
+      </View>
+
+      <View style={styles.tableSection}>
+        <View style={styles.tableHeader}>
+          <View style={{ flex: 1 }}>
             <Text style={styles.sectionTitle}>Attendance Records</Text>
             <Text style={styles.sectionHint}>Users mark attendance themselves from the event QR. You can review and edit any row here later.</Text>
           </View>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Export full event attendance to Excel"
+            onPress={exportAttendanceExcel}
+            style={visitorStyles.exportButton}
+          >
+            <Ionicons name="download-outline" size={16} color="#FFFFFF" />
+            <Text style={visitorStyles.exportText}>Export Excel</Text>
+          </TouchableOpacity>
         </View>
 
         <AdminDataTable
@@ -734,6 +983,33 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
         visible={!!viewingRow}
         row={viewingRow}
         onClose={() => setViewingRow(null)}
+      />
+
+      <AdminModal
+        visible={!!editingVisitor}
+        title={editingVisitor ? `Edit Visitor · ${editingVisitor.name}` : 'Edit Visitor'}
+        confirmLabel={savingVisitorId && editingVisitor && savingVisitorId === editingVisitor.id ? 'Saving...' : 'Save'}
+        onConfirm={saveVisitorEdit}
+        onCancel={() => {
+          if (savingVisitorId) return;
+          setEditingVisitor(null);
+        }}
+      >
+        <AdminFormField label="Name *" value={visitorForm.name} onChangeText={(name) => setVisitorForm((f) => ({ ...f, name }))} />
+        <AdminFormField label="Business Name" value={visitorForm.businessName} onChangeText={(businessName) => setVisitorForm((f) => ({ ...f, businessName }))} />
+        <AdminFormField label="Mobile *" value={visitorForm.contactNumber} keyboardType="phone-pad" onChangeText={(contactNumber) => setVisitorForm((f) => ({ ...f, contactNumber }))} />
+        <AdminFormField label="Email" value={visitorForm.email} keyboardType="email-address" placeholder="Optional" onChangeText={(email) => setVisitorForm((f) => ({ ...f, email }))} />
+        {visitorFormError ? <Text style={{ color: colors.error, marginTop: spacing.sm }}>{visitorFormError}</Text> : null}
+      </AdminModal>
+
+      <AdminModal
+        visible={!!deletingVisitor}
+        title="Delete Visitor"
+        message={`Delete visitor "${deletingVisitor?.name || ''}" invited by ${deletingVisitor?.inviterName || 'a member'}? This cannot be undone${deletingVisitor?.status === 'attended' ? ', and the inviter loses the points for this visitor' : ''}.`}
+        confirmLabel="Delete"
+        confirmColor={colors.error}
+        onConfirm={confirmVisitorDelete}
+        onCancel={() => setDeletingVisitor(null)}
       />
 
       <AdminModal
@@ -905,7 +1181,7 @@ const styles = StyleSheet.create({
   },
   summaryCard: {
     flex: 1,
-    minWidth: 180,
+    minWidth: 150,
     backgroundColor: colors.surface,
     borderRadius: borderRadius.lg,
     borderWidth: 1,
@@ -973,6 +1249,10 @@ const styles = StyleSheet.create({
   },
   tableHeader: {
     marginBottom: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    flexWrap: 'wrap',
   },
   sectionTitle: {
     ...typography.h4,
@@ -1064,6 +1344,11 @@ const styles = StyleSheet.create({
 });
 
 const visitorStyles = StyleSheet.create({
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, flexWrap: 'wrap' },
+  exportButton: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.success, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: borderRadius.md },
+  exportText: { ...typography.caption, color: '#FFFFFF', fontWeight: '600' },
+  iconButton: { padding: spacing.sm },
+  duplicate: { ...typography.caption, color: colors.error, fontWeight: '600', marginTop: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
   info: { flex: 1 },
   name: { ...typography.body, color: colors.text, fontWeight: '600' },

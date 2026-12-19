@@ -8,6 +8,8 @@ import { ADMIN_LAYOUT } from '../constants/layout';
 import { colors, typography, spacing, borderRadius, shadows } from '../../theme';
 import { getAdminDashboardStats, getAllChapters } from '../services/adminFirestore';
 import { useAdminAuth } from '../hooks/useAdminAuth';
+import { Ionicons } from '@expo/vector-icons';
+import { buildStatsReportHtml, downloadStatsPdf } from '../utils/statsPdf';
 import type { AdminStackParamList, AdminDashboardStats } from '../types/admin';
 import type { Chapter } from '../../types';
 
@@ -163,7 +165,7 @@ const AdminDashboardScreen: React.FC<Props> = ({ navigation }) => {
           icon="chatbubbles"
           iconColor="#06B6D4"
           iconBg="#06B6D415"
-          onPress={() => navigation.navigate('AdminUsers')}
+          onPress={() => navigation.navigate('AdminB2BMeetings')}
         />
         <AdminKPICard
           title="VISITORS"
@@ -212,7 +214,7 @@ const AdminDashboardScreen: React.FC<Props> = ({ navigation }) => {
           icon="chatbubbles"
           iconColor="#06B6D4"
           iconBg="#06B6D415"
-          onPress={() => navigation.navigate('AdminUsers')}
+          onPress={() => navigation.navigate('AdminB2BMeetings')}
         />
         <AdminKPICard
           title="CITY BUSINESS"
@@ -271,6 +273,33 @@ const AdminDashboardScreen: React.FC<Props> = ({ navigation }) => {
           </View>
         </View>
       )}
+
+      <View style={styles.pdfRow}>
+        <TouchableOpacity
+          style={styles.pdfButton}
+          onPress={() =>
+            downloadStatsPdf(buildStatsReportHtml('Global', globalStats, { cities: distinctCitiesCount, chapters: chapters.filter((c) => c.isActive !== false).length }))
+          }
+          accessibilityRole="button"
+        >
+          <Ionicons name="document-text-outline" size={16} color="#FFFFFF" />
+          <Text style={styles.pdfButtonText}>Global PDF</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.pdfButton, !chapterStats && styles.pdfButtonDisabled]}
+          disabled={!chapterStats}
+          onPress={() =>
+            chapterStats && downloadStatsPdf(buildStatsReportHtml(currentChapterName || 'Chapter', chapterStats))
+          }
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !chapterStats }}
+        >
+          <Ionicons name="document-text-outline" size={16} color="#FFFFFF" />
+          <Text style={styles.pdfButtonText}>
+            {chapterStats ? `Chapter PDF${currentChapterName ? ` (${currentChapterName})` : ''}` : 'Chapter PDF (select a chapter)'}
+          </Text>
+        </TouchableOpacity>
+      </View>
 
       {/* Render Global Stats */}
       {renderGlobalCards(globalStats)}
@@ -397,6 +426,29 @@ const styles = StyleSheet.create({
   loadingText: {
     ...typography.bodySmall,
     color: colors.primary,
+  },
+  pdfRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginBottom: ADMIN_LAYOUT.sectionGap,
+  },
+  pdfButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: borderRadius.md,
+  },
+  pdfButtonDisabled: {
+    opacity: 0.5,
+  },
+  pdfButtonText: {
+    ...typography.captionMedium,
+    color: '#FFFFFF',
+    fontWeight: '600',
   },
   filterSection: {
     marginBottom: spacing.lg,

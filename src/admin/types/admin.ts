@@ -58,6 +58,7 @@ export type AdminStackParamList = {
   AdminEventForm: { eventId?: string };
   AdminEventAttendance: { eventId: string };
   AdminReferrals: undefined;
+  AdminB2BMeetings: undefined;
   AdminTransactions: undefined;
   AdminTransactionForm: { transactionId: string };
   AdminAds: undefined;
@@ -66,6 +67,7 @@ export type AdminStackParamList = {
   AdminNotifications: undefined;
   AdminBusinessConfig: undefined;
   AdminCategoryRequests: undefined;
+  AdminReports: undefined;
   AdminCreateMedia: undefined;
   AdminGame: undefined;
 };

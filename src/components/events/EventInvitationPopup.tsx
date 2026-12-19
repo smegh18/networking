@@ -10,13 +10,12 @@ import {
 } from 'react-native';
 import { TextInput } from '../../components/ui/TextInput';
 import { Ionicons } from '@expo/vector-icons';
-import { ref, update } from 'firebase/database';
-import { rtdb } from '../../../firebase.config';
+import { saveMyEventResponse } from '../../services/firebase/eventRsvp';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useAuthStore } from '../../stores/authStore';
 import { borderRadius, colors, shadows, spacing, typography } from '../../theme';
 import { isCentralEvent, isEventVisibleToChapter } from '../../utils/eventAudience';
-import type { Event, EventAttendanceDetail } from '../../types';
+import type { Event } from '../../types';
 
 function isUpcomingEvent(event: Event): boolean {
   const date = new Date(event.date);
@@ -82,37 +81,16 @@ export const EventInvitationPopup: React.FC = () => {
     setSubstituteError('');
 
     try {
-      const attendees = Array.isArray(activeEvent.attendees) ? [...activeEvent.attendees] : [];
-      let nextAttendees = attendees;
-
-      if (status === 'attending') {
-        nextAttendees = attendees.includes(currentUserId) ? attendees : [...attendees, currentUserId];
-      } else {
-        nextAttendees = attendees.filter((uid) => uid !== currentUserId);
-      }
-
-      const existingDetail = activeEvent.attendanceDetails?.[currentUserId] || {};
-      const nextCount = status === 'substituted'
-        ? ((existingDetail as any).substitutionCount ?? 0) + 1
-        : ((existingDetail as any).substitutionCount);
-
-      const nextDetails: Record<string, EventAttendanceDetail> = {
-        ...(activeEvent.attendanceDetails || {}),
-        [currentUserId]: {
-          ...existingDetail,
-          status,
-          ...(status === 'substituted' ? {
-            substituteName: substituteName.trim(),
-            substitutePhone: substitutePhone.replace(/\D/g, ''),
-            substitutionCount: nextCount,
-          } : {}),
-          updatedAt: new Date().toISOString(),
-        },
-      };
-
-      await update(ref(rtdb, `events/${activeEvent.id}`), {
-        attendees: nextAttendees,
-        attendanceDetails: nextDetails,
+      // The popup only shows to members who have not answered, so there is no earlier answer to keep.
+      await saveMyEventResponse(activeEvent.id, currentUserId, {
+        status,
+        ...(status === 'substituted'
+          ? {
+              substituteName: substituteName.trim(),
+              substitutePhone: substitutePhone.replace(/\D/g, ''),
+              substitutionCount: 1,
+            }
+          : {}),
         updatedAt: new Date().toISOString(),
       });
 

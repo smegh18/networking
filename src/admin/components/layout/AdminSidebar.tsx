@@ -44,6 +44,7 @@ const NAV_SECTIONS: NavSection[] = [
       { key: 'AdminAsks', label: 'Ask Board', icon: 'help-circle-outline', iconActive: 'help-circle' },
       { key: 'AdminBusinessConfig', label: 'Business Categories', icon: 'options-outline', iconActive: 'options' },
       { key: 'AdminCategoryRequests', label: 'Category Requests', icon: 'list-outline', iconActive: 'list' },
+      { key: 'AdminReports', label: 'Reports', icon: 'flag-outline', iconActive: 'flag' },
     ],
   },
   {

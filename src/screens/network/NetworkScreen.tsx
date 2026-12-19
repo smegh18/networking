@@ -83,6 +83,7 @@ const NetworkScreen: React.FC<Props> = ({ navigation }) => {
     return users
       .filter((user) => user.uid !== currentUser?.uid)
       .filter((user) => (user.isActive !== false))
+      .filter((user) => !currentUser?.blockedUids?.[user.uid])
       .filter((user) => {
         if (!q) return true;
         return (
@@ -102,7 +103,7 @@ const NetworkScreen: React.FC<Props> = ({ navigation }) => {
         return normalizeText(user.location?.city) === selectedLocation || normalizeText(user.location?.area) === selectedLocation;
       })
       .filter((user) => (!selectedCategory || normalizeText(user.businessCategory) === selectedCategory));
-  }, [currentUser?.uid, searchQuery, selectedCategory, selectedChapter, selectedLocation, users, areaToPincode]);
+  }, [currentUser?.uid, currentUser?.blockedUids, searchQuery, selectedCategory, selectedChapter, selectedLocation, users, areaToPincode]);
 
   const onRefresh = async () => {
     setRefreshing(true);

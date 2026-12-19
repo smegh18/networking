@@ -109,7 +109,9 @@ export default function App() {
     return isWeb ? <View style={styles.root} /> : <LoadingScreen />;
   }
 
-  if (!isWeb && (!isMinSplashDone || authLoading)) {
+  // Also on web: the navigator reads the page address once when it mounts. Mounting it before the
+  // saved sign-in is restored sent that address to the login screens, so a refresh landed on Dashboard.
+  if (authLoading || (!isWeb && !isMinSplashDone)) {
     return <LoadingScreen />;
   }
 

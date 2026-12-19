@@ -18,6 +18,7 @@ const TYPE_COLORS: Record<string, string> = {
   meeting: '#3B82F6',
   event: '#8B5CF6',
   webinar: '#10B981',
+  training: '#F59E0B',
 };
 
 const AdminEventAttendanceListScreen: React.FC<Props> = ({ navigation }) => {
@@ -49,6 +50,7 @@ const AdminEventAttendanceListScreen: React.FC<Props> = ({ navigation }) => {
     { key: 'meeting', label: 'Meetings', count: events.filter((e) => e.type === 'meeting').length },
     { key: 'event', label: 'Events', count: events.filter((e) => e.type === 'event').length },
     { key: 'webinar', label: 'Webinars', count: events.filter((e) => e.type === 'webinar').length },
+    { key: 'training', label: 'Training', count: events.filter((e) => e.type === 'training').length },
   ];
 
   const columns = [
@@ -57,12 +59,15 @@ const AdminEventAttendanceListScreen: React.FC<Props> = ({ navigation }) => {
       key: 'type',
       label: 'Type',
       width: 120,
-      render: (item: Event) => (
-        <AdminStatusBadge
-          label={item.type.charAt(0).toUpperCase() + item.type.slice(1)}
-          color={TYPE_COLORS[item.type] || colors.primary}
-        />
-      ),
+      render: (item: Event) => {
+        const eventType = item.type || 'event';
+        return (
+          <AdminStatusBadge
+            label={eventType.charAt(0).toUpperCase() + eventType.slice(1)}
+            color={TYPE_COLORS[eventType] || colors.primary}
+          />
+        );
+      },
     },
     {
       key: 'date',

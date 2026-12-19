@@ -71,7 +71,7 @@ async function loadProfile(firebaseUser: FirebaseUser, fromRetry = false): Promi
     setUser(user);
     reportClientBuild(user);
 
-    if (Platform.OS !== 'web') {
+    if (Platform.OS !== 'web' && !user.pushOptOut) {
       const profile = user;
       registerForPushNotifications()
         .then((token) => {

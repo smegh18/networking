@@ -13,6 +13,7 @@ import { colors, typography, spacing, borderRadius } from '../theme';
 import { Avatar } from '../components/ui/Avatar';
 import { useAuthStore } from '../stores/authStore';
 import { signOut } from '../services/firebase/auth';
+import { APP_VERSION, openPrivacyPolicy, openSupport, openTerms } from '../utils/legal';
 
 const Drawer = createDrawerNavigator();
 
@@ -40,10 +41,10 @@ const CustomDrawerContent: React.FC<DrawerContentComponentProps> = (props) => {
     { icon: 'calendar-outline' as const, label: t('events.title'), onPress: () => navigateToScreen('DashboardTab', 'Events') },
     { icon: 'git-network-outline' as const, label: t('referrals.title'), onPress: () => navigateToScreen('DashboardTab', 'ReferralStatus') },
     { icon: 'settings-outline' as const, label: t('settings.title'), onPress: () => navigateToScreen('ProfileTab', 'Settings') },
-    { icon: 'information-circle-outline' as const, label: t('settings.about'), onPress: () => props.navigation.closeDrawer() },
-    { icon: 'shield-checkmark-outline' as const, label: t('settings.privacyPolicy'), onPress: () => props.navigation.closeDrawer() },
-    { icon: 'document-text-outline' as const, label: t('settings.termsOfService'), onPress: () => props.navigation.closeDrawer() },
-    { icon: 'help-circle-outline' as const, label: t('settings.helpSupport'), onPress: () => props.navigation.closeDrawer() },
+    { icon: 'information-circle-outline' as const, label: t('settings.about'), onPress: () => Alert.alert(t('settings.about'), `Brahmin Connect ${APP_VERSION}`) },
+    { icon: 'shield-checkmark-outline' as const, label: t('settings.privacyPolicy'), onPress: openPrivacyPolicy },
+    { icon: 'document-text-outline' as const, label: t('settings.termsOfService'), onPress: openTerms },
+    { icon: 'help-circle-outline' as const, label: t('settings.helpSupport'), onPress: openSupport },
   ];
 
   const handleLogout = () => {
@@ -93,7 +94,7 @@ const CustomDrawerContent: React.FC<DrawerContentComponentProps> = (props) => {
           <Ionicons name="log-out-outline" size={22} color={colors.error} />
           <Text style={styles.logoutText}>{t('auth.logout')}</Text>
         </TouchableOpacity>
-        <Text style={styles.version}>{t('settings.version')}: 1.0.0</Text>
+        <Text style={styles.version}>{t('settings.version')}: {APP_VERSION}</Text>
       </View>
     </DrawerContentScrollView>
   );

@@ -25,6 +25,7 @@ import { MemberProfileContent } from "../../components/profile/MemberProfileCont
 import { Button } from "../../components/ui/Button";
 import { ADMIN_LAYOUT } from "../constants/layout";
 import { useRealtimeCollection } from "../../hooks/useRealtimeData";
+import { useAdminUsers, byMemberName } from '../hooks/useAdminUsers';
 
 import { colors, spacing, typography, borderRadius } from "../../theme";
 
@@ -43,6 +44,9 @@ import {
 } from "../services/adminFirestore";
 
 import type { AdminStackParamList } from "../types/admin";
+import { AdminTimeFilterBar } from "../components/ui/AdminTimeFilterBar";
+import { downloadExcelSpreadsheet, type ExcelColumn } from "../../utils/excelExport";
+import { getTimeFilterRange, isWithinTimeRange, TIME_FILTER_LABELS, type TimeFilterOption } from "../utils/timeFilter";
 import type { User, Event, Meeting, Referral, Ask, VisitorInvite, Business, Chapter } from "../../types";
 import { normalizeTextLower } from "../../utils/helpers";
 import { normalizeAdminUserProfile } from "../utils/normalizeAdminUser";
@@ -62,10 +66,21 @@ function formatCurrency(amount: number): string {
 const AdminUsersScreen: React.FC<Props> = ({ navigation }) => {
   const { width } = useWindowDimensions();
   const isCompact = width < 900;
-  const { items: liveUsers, loading: usersLoading } = useRealtimeCollection<User>("users", "uid");
+  const { items: liveUsers, loading: usersLoading } = useAdminUsers();
   const { items: chapters, loading: chaptersLoading } = useRealtimeCollection<Chapter>("chapters");
   const { items: tableBusinessEntries, loading: businessLoading } = useRealtimeCollection<Business>("business");
   const { items: tableReferrals, loading: referralsLoading } = useRealtimeCollection<Referral>("referrals");
+  const { items: tableMeetings, loading: meetingsLoading } = useRealtimeCollection<Meeting>("meetings");
+  const { items: tableEvents, loading: eventsLoading } = useRealtimeCollection<Event>("events");
+
+  // Same time filter as Business Transactions; applies to every activity column (not to which members are listed).
+  const [timeFilter, setTimeFilter] = useState<TimeFilterOption>("all");
+  const [customStartDate, setCustomStartDate] = useState("");
+  const [customEndDate, setCustomEndDate] = useState("");
+  const timeRange = useMemo(
+    () => getTimeFilterRange(timeFilter, customStartDate, customEndDate),
+    [timeFilter, customStartDate, customEndDate],
+  );
   const { user: adminUser, isGlobalAdmin } = useAdminAuth();
   const [search, setSearch] = useState("");
   const [repairingDuplicates, setRepairingDuplicates] = useState(false);
@@ -144,14 +159,10 @@ ${body}`)) await runFix();
       filterUsersByAdminScope(liveUsers, adminUser, isGlobalAdmin)
         .filter((user) => (user as any).profileComplete === true)
         .map((user) => normalizeAdminUserProfile(user.uid, user))
-        .sort((a, b) => {
-          const timeA = new Date(a.createdAt || 0).getTime();
-          const timeB = new Date(b.createdAt || 0).getTime();
-          return timeB - timeA;
-        }),
+        .sort(byMemberName),
     [liveUsers, adminUser, isGlobalAdmin],
   );
-  const loading = usersLoading || chaptersLoading || businessLoading || referralsLoading;
+  const loading = usersLoading || chaptersLoading || businessLoading || referralsLoading || meetingsLoading || eventsLoading;
 
   const loadUserDetails = async (userId: string, listFallback?: User) => {
     const listUser = listFallback ?? users.find((u) => u.uid === userId);
@@ -218,31 +229,39 @@ ${body}`)) await runFix();
   );
 
   const businessTotalsByUser = useMemo(() => {
-    const totals: Record<string, { given: number; received: number }> = {};
+    const totals: Record<string, { given: number; received: number; leads: number; referralGiven: number; referralReceived: number }> = {};
+    const memberIds = new Set(liveUsers.map((u) => u.uid));
 
     tableBusinessEntries.forEach((entry) => {
       if (entry.status && entry.status !== "approved") return;
+      if (!isWithinTimeRange(entry.date || entry.createdAt, timeRange)) return;
 
       const amount = Number(entry.amount) || 0;
       if (!Number.isFinite(amount) || amount <= 0) return;
 
-      if (entry.givenById) {
-        totals[entry.givenById] = totals[entry.givenById] || { given: 0, received: 0 };
+      // No current member gave it (outside the app, or a deleted profile): a lead, not member business.
+      const isLead = !entry.givenById || !memberIds.has(entry.givenById);
+
+      if (!isLead) {
+        totals[entry.givenById] = totals[entry.givenById] || { given: 0, received: 0, leads: 0, referralGiven: 0, referralReceived: 0 };
         totals[entry.givenById].given += amount;
+        if (entry.type === "referral") totals[entry.givenById].referralGiven += amount;
       }
 
       if (entry.givenToId) {
-        totals[entry.givenToId] = totals[entry.givenToId] || { given: 0, received: 0 };
-        totals[entry.givenToId].received += amount;
+        totals[entry.givenToId] = totals[entry.givenToId] || { given: 0, received: 0, leads: 0, referralGiven: 0, referralReceived: 0 };
+        totals[entry.givenToId][isLead ? "leads" : "received"] += amount;
+        if (entry.type === "referral") totals[entry.givenToId].referralReceived += amount;
       }
     });
 
     return totals;
-  }, [tableBusinessEntries]);
+  }, [tableBusinessEntries, liveUsers, timeRange]);
 
   const referralTotalsByUser = useMemo(() => {
     const totals: Record<string, { given: number; received: number }> = {};
     tableReferrals.forEach((ref) => {
+      if (!isWithinTimeRange(ref.createdAt, timeRange)) return;
       if (ref.giverId) {
         totals[ref.giverId] = totals[ref.giverId] || { given: 0, received: 0 };
         totals[ref.giverId].given += 1;
@@ -253,7 +272,42 @@ ${body}`)) await runFix();
       }
     });
     return totals;
-  }, [tableReferrals]);
+  }, [tableReferrals, timeRange]);
+
+  // B-2-B meetings held (accepted/completed, same rule as member points) per member.
+  const b2bCountByUser = useMemo(() => {
+    const counts: Record<string, number> = {};
+    tableMeetings.forEach((m) => {
+      if (m.status !== "accepted" && m.status !== "completed") return;
+      if (!isWithinTimeRange(m.scheduledDate || m.createdAt, timeRange)) return;
+      [m.requesterId, m.requesteeId].forEach((uid) => {
+        if (uid) counts[uid] = (counts[uid] || 0) + 1;
+      });
+    });
+    return counts;
+  }, [tableMeetings, timeRange]);
+
+  // Chapter meeting attendance per member, by event date; same rules as the Event Attendance screen.
+  const meetingAttendanceByUser = useMemo(() => {
+    const counts: Record<string, { present: number; absent: number; substitute: number }> = {};
+    const bump = (uid: string, k: "present" | "absent" | "substitute") => {
+      counts[uid] = counts[uid] || { present: 0, absent: 0, substitute: 0 };
+      counts[uid][k] += 1;
+    };
+    tableEvents.forEach((ev) => {
+      if (!isWithinTimeRange(ev.date || ev.createdAt, timeRange)) return;
+      Object.entries(ev.attendanceRecords || {}).forEach(([uid, rec]) => {
+        if (rec?.isSubstitute) bump(uid, "substitute");
+        else if (rec?.status === "present" || rec?.status === "late") bump(uid, "present");
+        else if (rec?.status === "absent") bump(uid, "absent");
+      });
+      // Sent a substitute without an attendance record.
+      Object.entries(ev.attendanceDetails || {}).forEach(([uid, d]) => {
+        if (d?.status === "substituted" && !ev.attendanceRecords?.[uid]) bump(uid, "substitute");
+      });
+    });
+    return counts;
+  }, [tableEvents, timeRange]);
 
   const availableCategories = useMemo(() => {
     const cats = new Set<string>();
@@ -288,6 +342,13 @@ ${body}`)) await runFix();
       referralReceived: referralTotalsByUser[u.uid]?.received || 0,
       businessGiven: businessTotalsByUser[u.uid]?.given || 0,
       businessReceived: businessTotalsByUser[u.uid]?.received || 0,
+      businessLeads: businessTotalsByUser[u.uid]?.leads || 0,
+      referralBusinessGiven: businessTotalsByUser[u.uid]?.referralGiven || 0,
+      referralBusinessReceived: businessTotalsByUser[u.uid]?.referralReceived || 0,
+      b2bCount: b2bCountByUser[u.uid] || 0,
+      meetingPresent: meetingAttendanceByUser[u.uid]?.present || 0,
+      meetingAbsent: meetingAttendanceByUser[u.uid]?.absent || 0,
+      meetingSubstitute: meetingAttendanceByUser[u.uid]?.substitute || 0,
     }));
 
     if (activeTab === "active") result = result.filter((u) => u.isActive !== false);
@@ -321,22 +382,22 @@ ${body}`)) await runFix();
     }
 
     return result;
-  }, [users, activeTab, search, chapters, referralTotalsByUser, businessTotalsByUser, selectedCategory, selectedCity, selectedChapter]);
+  }, [users, activeTab, search, chapters, referralTotalsByUser, businessTotalsByUser, b2bCountByUser, meetingAttendanceByUser, selectedCategory, selectedCity, selectedChapter]);
 
   const filteredStats = useMemo(() => {
-    let totalBusinessGiven = 0;
     let totalBusinessReceived = 0;
+    let totalBusinessLeads = 0;
     let totalReferralGiven = 0;
     let totalReferralReceived = 0;
 
     filteredUsers.forEach((u) => {
-      totalBusinessGiven += u.businessGiven;
       totalBusinessReceived += u.businessReceived;
+      totalBusinessLeads += u.businessLeads;
       totalReferralGiven += u.referralGiven;
       totalReferralReceived += u.referralReceived;
     });
 
-    return { totalBusinessGiven, totalBusinessReceived, totalReferralGiven, totalReferralReceived };
+    return { totalBusinessReceived, totalBusinessLeads, totalReferralGiven, totalReferralReceived };
   }, [filteredUsers]);
 
   const tabs = useMemo(
@@ -356,12 +417,49 @@ ${body}`)) await runFix();
     [users],
   );
 
+  // Exports exactly what the table shows: current tab, search, filters and time period.
+  const handleExportExcel = async () => {
+    type Row = (typeof filteredUsers)[number];
+    const num = (header: string, key: keyof Row): ExcelColumn<Row> => ({
+      header, key: String(key), type: "Number", getValue: (u) => Number(u[key]) || 0, includeInTotal: true, totalFormula: "SUM",
+    });
+    const columns: ExcelColumn<Row>[] = [
+      { header: "Name", key: "name", getValue: (u) => u.name || "" },
+      { header: "Status", key: "isActive", getValue: (u) => (u.isActive === false ? "Inactive" : "Active") },
+      { header: "Phone", key: "phone", getValue: (u) => u.phone || "" },
+      { header: "Email", key: "email", getValue: (u) => u.email || "" },
+      { header: "Business Cluster", key: "businessCategory", getValue: (u) => u.businessCategory || "" },
+      { header: "Category", key: "category", getValue: (u) => u.services?.[0] || u.category || "" },
+      { header: "Business Name", key: "businessName", getValue: (u) => u.businessName || "" },
+      { header: "Chapter", key: "chapterId", getValue: (u) => getChapterName(u.chapterId, chapters) || "" },
+      num("Meeting Present", "meetingPresent"),
+      num("Meeting Absent", "meetingAbsent"),
+      num("Meeting Substitute", "meetingSubstitute"),
+      num("B2B", "b2bCount"),
+      num("Referrals Given", "referralGiven"),
+      num("Referrals Received", "referralReceived"),
+      num("Business Given (INR)", "businessGiven"),
+      num("Business Received (INR)", "businessReceived"),
+      num("Referral Business Given (INR)", "referralBusinessGiven"),
+      num("Referral Business Received (INR)", "referralBusinessReceived"),
+    ];
+    const period = timeFilter === "all" ? "All time" : timeFilter === "custom" ? `${customStartDate || "…"} to ${customEndDate || "…"}` : (TIME_FILTER_LABELS[timeFilter] || timeFilter);
+    await downloadExcelSpreadsheet({
+      filename: `BBCN_Users_${new Date().toISOString().slice(0, 10)}.xls`,
+      sheetName: "Users",
+      title: `BBCN Brahmin Business Connect - Users (${period})`,
+      columns,
+      data: filteredUsers,
+      includeSummaryRow: true,
+    });
+  };
+
   const columns = useMemo(
     () => [
       {
         key: "name",
         label: "Name",
-        width: 240,
+        width: 220,
         render: (item: User) => (
           <View style={styles.nameCell}>
             <Text style={styles.name} selectable={true}>{item.name}</Text>
@@ -374,8 +472,8 @@ ${body}`)) await runFix();
       },
       {
         key: "phone",
-        label: "Mobile number",
-        width: 170,
+        label: "Mobile\nNumber",
+        width: 155,
         render: (item: User) => (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Text style={styles.cellText} numberOfLines={1} selectable={true}>
@@ -398,8 +496,8 @@ ${body}`)) await runFix();
       },
       {
         key: "businessCategory",
-        label: "Business Cluster",
-        width: 210,
+        label: "Business\nCluster",
+        width: 185,
         render: (item: User) => (
           <View>
             <Text style={styles.cellText} numberOfLines={1}>
@@ -416,7 +514,7 @@ ${body}`)) await runFix();
       {
         key: "businessName",
         label: "Company",
-        width: 240,
+        width: 210,
         render: (item: User) => (
           <Text style={styles.cellText} numberOfLines={1}>
             {item.businessName || "—"}
@@ -426,7 +524,7 @@ ${body}`)) await runFix();
       {
         key: "chapterId",
         label: "Chapter",
-        width: 220,
+        width: 190,
         render: (item: User) => (
           <Text style={styles.cellText} numberOfLines={1}>
             {getChapterName(item.chapterId, chapters)}
@@ -434,9 +532,37 @@ ${body}`)) await runFix();
         ),
       },
       {
+        key: "meetingPresent",
+        label: "Meeting\nPresent",
+        width: 115,
+        sortable: true,
+        render: (item: any) => <Text style={styles.amountText}>{item.meetingPresent}</Text>,
+      },
+      {
+        key: "meetingAbsent",
+        label: "Meeting\nAbsent",
+        width: 115,
+        sortable: true,
+        render: (item: any) => <Text style={styles.amountText}>{item.meetingAbsent}</Text>,
+      },
+      {
+        key: "meetingSubstitute",
+        label: "Meeting\nSubstitute",
+        width: 130,
+        sortable: true,
+        render: (item: any) => <Text style={styles.amountText}>{item.meetingSubstitute}</Text>,
+      },
+      {
+        key: "b2bCount",
+        label: "B2B",
+        width: 85,
+        sortable: true,
+        render: (item: any) => <Text style={styles.amountText}>{item.b2bCount}</Text>,
+      },
+      {
         key: "referralGiven",
-        label: "Referral given",
-        width: 150,
+        label: "Referrals\nGiven",
+        width: 120,
         sortable: true,
         render: (item: any) => (
           <Text style={styles.amountText}>
@@ -446,8 +572,8 @@ ${body}`)) await runFix();
       },
       {
         key: "referralReceived",
-        label: "Referral received",
-        width: 170,
+        label: "Referrals\nReceived",
+        width: 120,
         sortable: true,
         render: (item: any) => (
           <Text style={styles.amountText}>
@@ -457,8 +583,8 @@ ${body}`)) await runFix();
       },
       {
         key: "businessGiven",
-        label: "Business given",
-        width: 170,
+        label: "Business\nGiven",
+        width: 130,
         sortable: true,
         render: (item: any) => (
           <Text style={styles.amountText}>
@@ -468,8 +594,8 @@ ${body}`)) await runFix();
       },
       {
         key: "businessReceived",
-        label: "Business Received",
-        width: 190,
+        label: "Business\nReceived",
+        width: 130,
         sortable: true,
         render: (item: any) => (
           <Text style={styles.amountText}>
@@ -478,9 +604,31 @@ ${body}`)) await runFix();
         ),
       },
       {
+        key: "referralBusinessGiven",
+        label: "Referral Business\nGiven",
+        width: 145,
+        sortable: true,
+        render: (item: any) => (
+          <Text style={styles.amountText}>
+            {formatCurrency(item.referralBusinessGiven)}
+          </Text>
+        ),
+      },
+      {
+        key: "referralBusinessReceived",
+        label: "Referral Business\nReceived",
+        width: 145,
+        sortable: true,
+        render: (item: any) => (
+          <Text style={styles.amountText}>
+            {formatCurrency(item.referralBusinessReceived)}
+          </Text>
+        ),
+      },
+      {
         key: "actions",
         label: "Actions",
-        width: 180,
+        width: 155,
         render: (item: User) => (
           <View style={styles.actions}>
             <TouchableOpacity onPress={() => loadUserDetails(item.uid, item)}>
@@ -721,18 +869,12 @@ ${body}`)) await runFix();
         <>
           <View style={styles.kpiRow}>
             <AdminKPICard
-              title="Business Given"
-              value={formatCurrency(filteredStats.totalBusinessGiven)}
-              icon="arrow-up-circle"
+              title="Total Business"
+              // Every deal counted once, on the receiving member: business between members plus leads.
+              value={formatCurrency(filteredStats.totalBusinessReceived + filteredStats.totalBusinessLeads)}
+              icon="cash-outline"
               iconColor={colors.success}
               iconBg={colors.success + "15"}
-            />
-            <AdminKPICard
-              title="Business Received"
-              value={formatCurrency(filteredStats.totalBusinessReceived)}
-              icon="arrow-down-circle"
-              iconColor={colors.primary}
-              iconBg={colors.primaryFaded}
             />
             <AdminKPICard
               title="Referrals Given"
@@ -778,6 +920,26 @@ ${body}`)) await runFix();
                 <Ionicons name="git-merge-outline" size={18} color="#fff" />
                 <Text style={styles.addText}>{repairingDuplicates ? "Checking…" : "Fix duplicate profiles"}</Text>
               </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.addButton, { backgroundColor: colors.success }]}
+                onPress={handleExportExcel}
+                disabled={loading}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+              >
+                <Ionicons name="download-outline" size={18} color="#fff" />
+                <Text style={styles.addText}>Export Excel</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={{ marginTop: spacing.md }}>
+              <AdminTimeFilterBar
+                value={timeFilter}
+                onChange={setTimeFilter}
+                customStart={customStartDate}
+                customEnd={customEndDate}
+                onCustomStartChange={setCustomStartDate}
+                onCustomEndChange={setCustomEndDate}
+              />
             </View>
             <View style={{ flexDirection: "row", gap: spacing.md, marginTop: spacing.md, flexWrap: "wrap", zIndex: 10 }}>
               <View style={{ flex: 1, minWidth: 150 }}>

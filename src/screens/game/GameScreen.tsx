@@ -127,16 +127,6 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
     return banners.find((a) => a.active && a.placement === 'game_screen') || banners.find((a) => a.active);
   }, [ads, tournament?.titleSponsorAdId, tournament?.titleSponsorName]);
 
-  // Ranked active teams
-  const rankedTeams = useMemo(() => {
-    const list = [...teams];
-    return list.sort((a, b) => {
-      if (a.isEliminated && !b.isEliminated) return 1;
-      if (!a.isEliminated && b.isEliminated) return -1;
-      return (b.points || 0) - (a.points || 0);
-    });
-  }, [teams]);
-
   // Current user's team
   const userTeam = useMemo(() => {
     if (!currentUser?.gameTeamId && !currentUser?.uid) return null;
@@ -145,6 +135,24 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
       teams.find((t) => t.memberUids?.includes(currentUser?.uid || ''))
     );
   }, [teams, currentUser]);
+
+  // Set by the tournament admin: members see only their own team's score (and no ranks, which would give it away).
+  const scoresHidden = !!tournament?.hideOtherTeamScores;
+
+  // Ranked active teams; with scores hidden: own team first, then by name.
+  const rankedTeams = useMemo(() => {
+    const list = [...teams];
+    return list.sort((a, b) => {
+      if (a.isEliminated && !b.isEliminated) return 1;
+      if (!a.isEliminated && b.isEliminated) return -1;
+      if (scoresHidden) {
+        if (a.id === userTeam?.id) return -1;
+        if (b.id === userTeam?.id) return 1;
+        return (a.name || '').localeCompare(b.name || '');
+      }
+      return (b.points || 0) - (a.points || 0);
+    });
+  }, [teams, scoresHidden, userTeam?.id]);
 
   // Member's Jay Thakar points (Item 38)
   const userMiscPoints = useMemo(() => {
@@ -205,7 +213,7 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
   return (
     <ScreenWrapper scrollable={true} padded={false}>
       <Header
-        title={tournament?.name || 'BBCN Tournament Game'}
+        title={tournament?.name || 'BBC Tournament Game'}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
       />
 
@@ -282,7 +290,7 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
           </View>
 
           <Text style={styles.eliminationHint}>
-            ⚡ Lowest scoring team at this cutoff will be eliminated! Surviving teams receive divided points and members.
+            ⚡ The lowest scoring team of each chapter at this cutoff will be eliminated! Its members join the chapter's surviving teams and take their points with them.
           </Text>
         </View>
       ) : (
@@ -353,6 +361,12 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
               </TouchableOpacity>
             </View>
 
+            {scoresHidden ? (
+              <Text style={styles.emptyText}>
+                Other teams' scores are hidden by the tournament organisers. You can see your own team's score.
+              </Text>
+            ) : null}
+
             {teamsLoading ? (
               <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 20 }} />
             ) : rankedTeams.length === 0 ? (
@@ -375,7 +389,9 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
                       <View
                         style={[
                           styles.rankBadge,
-                          idx === 0
+                          scoresHidden
+                            ? styles.rankDefault
+                            : idx === 0
                             ? styles.rankGold
                             : idx === 1
                             ? styles.rankSilver
@@ -384,7 +400,7 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
                             : styles.rankDefault,
                         ]}
                       >
-                        <Text style={styles.rankText}>#{idx + 1}</Text>
+                        <Text style={styles.rankText}>{scoresHidden ? '—' : `#${idx + 1}`}</Text>
                       </View>
 
                       <View style={{ flex: 1, marginLeft: 12 }}>
@@ -416,7 +432,7 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
                       </View>
 
                       <View style={styles.pointsBlock}>
-                        <Text style={styles.pointsNumber}>{team.points || 0}</Text>
+                        <Text style={styles.pointsNumber}>{scoresHidden && !isUserTeam ? '—' : team.points || 0}</Text>
                         <Text style={styles.pointsLabel}>PTS</Text>
                       </View>
                     </View>
@@ -442,6 +458,8 @@ export const GameScreen: React.FC<any> = ({ navigation }) => {
             ) : (
               twists
                 .filter((t) => t.status === 'published')
+                // latest released first (older twists have no publishedAt: use createdAt)
+                .sort((a, b) => (b.publishedAt || b.createdAt || '').localeCompare(a.publishedAt || a.createdAt || ''))
                 .map((twist) => (
                   <Card key={twist.id} style={styles.twistCard}>
                     <View style={styles.twistHeaderRow}>

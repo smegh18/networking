@@ -21,7 +21,7 @@ export async function getActiveGameTournament(): Promise<GameTournament> {
   if (!rtdb) {
     return {
       id: 'bbcn_cup_2026',
-      name: 'BBCN Premier League 2026',
+      name: 'BBC Premier League 2026',
       status: 'active',
       weeklyEliminationDeadline: defaultDeadline,
       rules: 'Weekly elimination of lowest score team. Points earned from B2B, Referrals, Visitors, and Twists.',
@@ -41,7 +41,7 @@ export async function getActiveGameTournament(): Promise<GameTournament> {
   const newId = 'bbcn_cup_2026';
   const initialTournament: GameTournament = {
     id: newId,
-    name: 'BBCN Premier League 2026',
+    name: 'BBC Premier League 2026',
     status: 'active',
     weeklyEliminationDeadline: defaultDeadline,
     rules: 'Weekly elimination of lowest scoring team. Eliminated members distributed across remaining teams.',
@@ -214,7 +214,8 @@ export async function grantJayThakarMiscPoints(params: {
 
 /**
  * Review twist entries (Approve or Reject) (Item 46).
- * When approved, awards twist points to member and their team.
+ * Only marks the entry: the server's scoring (tournamentCycle / recalculateScores) awards an approved
+ * entry's points to the member and team. Writing points here double-counted and was overwritten anyway.
  */
 export async function reviewGameTwistEntry(params: {
   entryId: string;
@@ -227,37 +228,12 @@ export async function reviewGameTwistEntry(params: {
   const entrySnap = await get(ref(rtdb, `gameTwistEntries/${params.entryId}`));
   if (!entrySnap.exists()) throw new Error('Twist entry not found');
 
-  const entry: GameTwistEntry = entrySnap.val();
-  const updates: Record<string, any> = {};
-
-  const now = new Date().toISOString();
-  updates[`gameTwistEntries/${params.entryId}/status`] = params.status;
-  updates[`gameTwistEntries/${params.entryId}/reviewedBy`] = params.reviewerName;
-  updates[`gameTwistEntries/${params.entryId}/reviewedAt`] = now;
-  if (params.reviewNotes) {
-    updates[`gameTwistEntries/${params.entryId}/reviewNotes`] = params.reviewNotes;
-  }
-
-  // If approved and not previously approved, award points
-  if (params.status === 'approved' && entry.status !== 'approved') {
-    const points = Number(entry.pointsAwarded || 50);
-
-    // Member points
-    const userSnap = await get(ref(rtdb, `users/${entry.memberUid}`));
-    const currentMemberPoints = userSnap.exists() ? Number(userSnap.val().gamePoints || 0) : 0;
-    updates[`users/${entry.memberUid}/gamePoints`] = currentMemberPoints + points;
-
-    // Team points
-    if (entry.teamId) {
-      const teamSnap = await get(ref(rtdb, `gameTeams/${entry.teamId}`));
-      if (teamSnap.exists()) {
-        const currentTeamPoints = Number(teamSnap.val().points || 0);
-        updates[`gameTeams/${entry.teamId}/points`] = currentTeamPoints + points;
-      }
-    }
-  }
-
-  await update(ref(rtdb), updates);
+  await update(ref(rtdb, `gameTwistEntries/${params.entryId}`), {
+    status: params.status,
+    reviewedBy: params.reviewerName,
+    reviewedAt: new Date().toISOString(),
+    ...(params.reviewNotes ? { reviewNotes: params.reviewNotes } : {}),
+  });
 }
 
 // Elimination and team deletion run in Cloud Functions (tournamentCycle every 5 min, plus these

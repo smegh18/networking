@@ -14,6 +14,7 @@ export const EVENT_TYPES = {
   meeting: { label: 'Meeting', icon: 'people-outline', color: '#3B82F6' },
   event: { label: 'Event', icon: 'calendar-outline', color: '#8B5CF6' },
   webinar: { label: 'Webinar', icon: 'videocam-outline', color: '#10B981' },
+  training: { label: 'Training', icon: 'school-outline', color: '#F59E0B' },
 } as const;
 
 export const LANGUAGES = [

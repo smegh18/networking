@@ -28,6 +28,7 @@ import {
 import { useAdminAuth } from '../hooks/useAdminAuth';
 import { canAdminDelete } from '../utils/adminRBAC';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAdminUsers } from '../hooks/useAdminUsers';
 import { downloadExcelSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
 import type { AdminStackParamList } from '../types/admin';
 import type { Chapter, Business, Meeting, Referral, VisitorInvite, User } from '../../types';
@@ -51,7 +52,7 @@ const AdminChaptersScreen: React.FC<Props> = () => {
   const { isGlobalAdmin, user: adminUser } = useAdminAuth();
 
   // Real-time collections for metrics calculation
-  const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
+  const { items: allUsers } = useAdminUsers();
   const { items: allBusiness } = useRealtimeCollection<Business>('business');
   const { items: allMeetings } = useRealtimeCollection<Meeting>('meetings');
   const { items: allReferrals } = useRealtimeCollection<Referral>('referrals');
@@ -117,7 +118,9 @@ const AdminChaptersScreen: React.FC<Props> = () => {
       }
     });
 
-    return chapters.map((ch) => {
+    // Newest launch first; chapters without a launch date go last.
+    const launchMs = (c: Chapter) => (c.dateOfLaunch ? new Date(c.dateOfLaunch).getTime() || -Infinity : -Infinity);
+    return [...chapters].sort((a, b) => launchMs(b) - launchMs(a)).map((ch) => {
       const chId = ch.id;
 
       // 1. B2B count

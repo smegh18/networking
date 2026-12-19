@@ -236,7 +236,7 @@ const AdminEventFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [location, setLocation] = useState('');
-  const [type, setType] = useState<'meeting' | 'event' | 'webinar'>('event');
+  const [type, setType] = useState<Event['type']>('event');
   const [organizerName, setOrganizerName] = useState('');
   const [selectedChapterIds, setSelectedChapterIds] = useState<string[]>([]);
   const [imageURL, setImageURL] = useState('');
@@ -405,6 +405,7 @@ const AdminEventFormScreen: React.FC<Props> = ({ navigation, route }) => {
     { key: 'meeting', label: 'Meeting' },
     { key: 'event', label: 'Event' },
     { key: 'webinar', label: 'Webinar' },
+    { key: 'training', label: 'Training' },
   ];
 
   const chapterOptions = useMemo(

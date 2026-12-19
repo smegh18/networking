@@ -30,6 +30,7 @@ import { Button } from '../../components/ui/Button';
 import { useAuthStore } from '../../stores/authStore';
 import { useBusinessConfig, useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useDirectory } from '../../hooks/useMemberData';
+import { openPrivacyPolicy, openTerms } from '../../utils/legal';
 import { useDropdownMaxHeight, useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 import { borderRadius, colors, spacing, typography } from '../../theme';
 import type { AuthStackParamList, Chapter, User } from '../../types';
@@ -1395,6 +1396,14 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
             {renderStepContent()}
           </View>
 
+          {currentStep === STEPS.length - 1 ? (
+            <Text style={{ ...typography.caption, color: colors.textSecondary, textAlign: 'center' }}>
+              By creating an account you agree to the{' '}
+              <Text style={{ color: colors.primary }} onPress={openTerms} accessibilityRole="link">Terms of Service</Text>
+              {' '}and{' '}
+              <Text style={{ color: colors.primary }} onPress={openPrivacyPolicy} accessibilityRole="link">Privacy Policy</Text>.
+            </Text>
+          ) : null}
           <View style={styles.actions}>
             {currentStep < STEPS.length - 1 ? (
               <Button

@@ -27,12 +27,14 @@ export const EventCard: React.FC<EventCardProps> = ({ event, onPress }) => {
     meeting: colors.info,
     event: colors.accent,
     webinar: colors.success,
+    training: colors.warning,
   };
 
   const typeIcons: Record<string, keyof typeof Ionicons.glyphMap> = {
     meeting: 'people-outline',
     event: 'calendar-outline',
     webinar: 'videocam-outline',
+    training: 'school-outline',
   };
 
   const statusLabel =
@@ -55,10 +57,10 @@ export const EventCard: React.FC<EventCardProps> = ({ event, onPress }) => {
       </View>
       <View style={styles.content}>
         <View style={styles.topRow}>
-          <View style={[styles.typeBadge, { backgroundColor: (typeColors[event.type] || colors.primary) + '15' }]}>
-            <Ionicons name={typeIcons[event.type] || 'calendar-outline'} size={12} color={typeColors[event.type] || colors.primary} />
-            <Text style={[styles.typeText, { color: typeColors[event.type] || colors.primary }]}>
-              {event.type.charAt(0).toUpperCase() + event.type.slice(1)}
+          <View style={[styles.typeBadge, { backgroundColor: (typeColors[event.type || 'event'] || colors.primary) + '15' }]}>
+            <Ionicons name={typeIcons[event.type || 'event'] || 'calendar-outline'} size={12} color={typeColors[event.type || 'event'] || colors.primary} />
+            <Text style={[styles.typeText, { color: typeColors[event.type || 'event'] || colors.primary }]}>
+              {(event.type || 'event').charAt(0).toUpperCase() + (event.type || 'event').slice(1)}
             </Text>
           </View>
           <View style={[styles.attendanceBadge, { backgroundColor: statusColor }]}>

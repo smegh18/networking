@@ -1,4 +1,4 @@
-import * as Contacts from 'expo-contacts';
+import * as Contacts from 'expo-contacts/legacy';
 import { Alert, Linking, Platform } from 'react-native';
 import type { User } from '../types';
 
@@ -60,7 +60,6 @@ async function ensureContactPermission(): Promise<boolean> {
  * - Company / business name
  * - Job title (business category)
  * - Social profile URLs (LinkedIn, Instagram, Facebook)
- * - Note with business description
  *
  * @param user  The User object whose details should be saved.
  * @returns     The ID of the newly created contact, or `null`
@@ -100,7 +99,6 @@ export async function saveToContacts(user: User): Promise<string | null> {
         ]
       : undefined,
     urlAddresses: buildUrlAddresses(user),
-    note: user.businessDescription || undefined,
   };
 
   try {

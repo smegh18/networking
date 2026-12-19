@@ -112,6 +112,9 @@
     "gameTwists": {
       ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
     },
+    "gameLedgerArchive": {
+      ".write": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')"
+    },
     "gameTwistEntries": {
       ".indexOn": [
         "memberUid"
@@ -148,6 +151,11 @@
     "categoryRequests": {
       "$id": {
         ".write": "auth != null && (((root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')) || ((!data.exists()) && ((newData.child('requestedById').val() === auth.uid || (root.child('authLinks').child(auth.uid).exists() && newData.child('requestedById').val() === root.child('authLinks').child(auth.uid).val()))) && (newData.child('status').val() === 'pending')))"
+      }
+    },
+    "reports": {
+      "$id": {
+        ".write": "auth != null && (((root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'superadmin')) || ((!data.exists()) && ((newData.child('reporterUid').val() === auth.uid || (root.child('authLinks').child(auth.uid).exists() && newData.child('reporterUid').val() === root.child('authLinks').child(auth.uid).val()))) && (newData.child('status').val() === 'open')))"
       }
     },
     "directory": {

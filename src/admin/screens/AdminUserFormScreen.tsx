@@ -19,6 +19,8 @@ import { ADMIN_LAYOUT } from "../constants/layout";
 
 import { colors, typography, spacing, borderRadius } from "../../theme";
 import { useBusinessConfig, useRealtimeCollection } from "../../hooks/useRealtimeData";
+import { useAdminUsers } from '../hooks/useAdminUsers';
+import { generateRandomPassword } from '../utils/password';
 import { DEFAULT_CHAPTER_ID, DEFAULT_CHAPTER_NAME, getUserChapterId } from "../../utils/chapter";
 
 import {
@@ -81,7 +83,7 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const { config: businessConfig } = useBusinessConfig();
   const { items: chapters } = useRealtimeCollection<Chapter>("chapters");
   const { items: gameTeams } = useRealtimeCollection<GameTeam>("gameTeams");
-  const { items: allUsers } = useRealtimeCollection<User>("users");
+  const { items: allUsers } = useAdminUsers('id');
 
   const sponsorOptions = useMemo(
     () => [
@@ -177,14 +179,7 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
     []
   );
 
-  const generateRandomPassword = () => {
-    const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*";
-    let newPassword = "";
-    for (let i = 0; i < 12; i++) {
-      newPassword += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    setPassword(newPassword);
-  };
+  const fillRandomPassword = () => setPassword(generateRandomPassword());
 
   const chapterOptions = useMemo(
     () => (
@@ -613,7 +608,7 @@ const AdminUserFormScreen: React.FC<Props> = ({ navigation, route }) => {
             <View style={[styles.fieldColumn, { justifyContent: 'center', paddingTop: 20 }]}>
               <TouchableOpacity
                 style={styles.generateButton}
-                onPress={generateRandomPassword}
+                onPress={fillRandomPassword}
                 activeOpacity={0.7}
               >
                 <Text style={styles.generateButtonText}>Generate Random Password</Text>

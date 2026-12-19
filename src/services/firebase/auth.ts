@@ -30,6 +30,7 @@ const deleteIncompleteRegistrationCallable = httpsCallable<void, { success: bool
   functions,
   'deleteIncompleteRegistration'
 );
+const deleteMyAccountCallable = httpsCallable<void, { success: boolean }>(functions, 'deleteMyAccount', { timeout: 300000 });
 const getJsAuthTokenCallable = httpsCallable<{ idToken: string }, { token: string }>(functions, 'getJsAuthToken');
 
 let jsAuthSync: Promise<void> = Promise.resolve();
@@ -147,6 +148,14 @@ export async function restartRegistration(): Promise<void> {
   }
 }
 
+
+/** Permanently deletes the signed-in member's account and data, then signs out. */
+export async function deleteMyAccount(): Promise<void> {
+  await deleteMyAccountCallable();
+  await AsyncStorage.removeItem(EMAIL_STORAGE_KEY).catch(() => {});
+  // The account is already gone, so a failed sign-out must not look like a failed deletion.
+  await signOut().catch((err) => console.warn('[auth] sign-out after deletion failed:', err));
+}
 
 /**
  * Retrieve the email that was stored when sendOTPEmail was called.

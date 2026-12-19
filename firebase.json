@@ -17,6 +17,15 @@
     ],
     "headers": [
       {
+        "regex": "^(/[^.]*|/index\\.html)$",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
         "source": "**/*.@(ttf|otf|woff|woff2)",
         "headers": [
           {

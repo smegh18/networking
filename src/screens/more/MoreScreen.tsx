@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { APP_VERSION, openPrivacyPolicy, openSupport, openTerms } from '../../utils/legal';
 import { StackScreenProps } from '@react-navigation/stack';
 import { CommonActions } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -75,28 +76,7 @@ export const MoreScreen: React.FC<Props> = ({ navigation }) => {
   const handleAbout = () => {
     Alert.alert(
       t('settings.about'),
-      t('settings.aboutApp', 'About this app'),
-    );
-  };
-
-  const handlePrivacy = () => {
-    Alert.alert(
-      t('settings.privacyPolicy'),
-      t('settings.privacyPolicy', 'Privacy policy content'),
-    );
-  };
-
-  const handleTerms = () => {
-    Alert.alert(
-      t('settings.termsOfService'),
-      t('settings.termsOfService', 'Terms of service content'),
-    );
-  };
-
-  const handleHelp = () => {
-    Alert.alert(
-      t('settings.helpSupport'),
-      t('settings.helpSupport', 'Help & support'),
+      `Brahmin Connect ${APP_VERSION}`,
     );
   };
 
@@ -109,7 +89,7 @@ export const MoreScreen: React.FC<Props> = ({ navigation }) => {
     : 0;
 
   const cards: MoreCardItem[] = [
-    { key: 'game', icon: 'trophy-outline', label: 'BBCN Tournament Game', onPress: () => navigation.navigate('GameScreen') },
+    { key: 'game', icon: 'trophy-outline', label: 'BBC Tournament Game', onPress: () => navigation.navigate('GameScreen') },
     { key: 'invite', icon: 'person-add-outline', label: t('inviteVisitor.title', 'Invite Visitor'), onPress: handleInviteVisitor },
     { key: 'business', icon: 'cash-outline', label: t('business.title', 'Business'), onPress: handleBusiness, badgeCount: businessCount },
     { key: 'events', icon: 'calendar-outline', label: t('events.title'), onPress: handleEvents },
@@ -118,9 +98,9 @@ export const MoreScreen: React.FC<Props> = ({ navigation }) => {
     { key: 'settings', icon: 'settings-outline', label: t('settings.title'), onPress: handleSettings },
     { key: 'updates', icon: 'cloud-download-outline', label: t('settings.updates', 'App Updates'), onPress: handleUpdates },
     { key: 'about', icon: 'information-circle-outline', label: t('settings.about'), onPress: handleAbout },
-    { key: 'privacy', icon: 'shield-checkmark-outline', label: t('settings.privacyPolicy'), onPress: handlePrivacy },
-    { key: 'terms', icon: 'document-text-outline', label: t('settings.termsOfService'), onPress: handleTerms },
-    { key: 'help', icon: 'help-circle-outline', label: t('settings.helpSupport'), onPress: handleHelp },
+    { key: 'privacy', icon: 'shield-checkmark-outline', label: t('settings.privacyPolicy'), onPress: openPrivacyPolicy },
+    { key: 'terms', icon: 'document-text-outline', label: t('settings.termsOfService'), onPress: openTerms },
+    { key: 'help', icon: 'help-circle-outline', label: t('settings.helpSupport'), onPress: openSupport },
   ];
 
   return (

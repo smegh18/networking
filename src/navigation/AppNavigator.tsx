@@ -49,6 +49,7 @@ const linking = {
           MainTabs: {
             path: '',
             screens: {
+              // Every screen needs an address here, or a page refresh can't find it and falls back to Dashboard.
               DashboardTab: {
                 path: '',
                 screens: {
@@ -57,6 +58,50 @@ const linking = {
                   EventDetail: 'event/:eventId',
                   InviteVisitor: 'invite',
                   Interactions: 'interactions',
+                  SearchResults: 'search',
+                  EventAttendanceScanner: 'scan/:eventId',
+                  ScheduleMeeting: 'schedule-meeting',
+                  ReferralStatus: 'referrals',
+                  AskDetail: 'ask/:askId',
+                  BusinessGiven: 'business',
+                  AddBusiness: 'add-business',
+                  GiveDirectReferral: 'give-referral',
+                  GameScreen: 'game',
+                },
+              },
+              NetworkTab: {
+                path: 'network',
+                screens: {
+                  Network: '',
+                  BusinessProfile: 'member/:userId',
+                  Filter: 'filter',
+                  Request: 'request/:userId',
+                },
+              },
+              ProfileTab: {
+                path: 'profile',
+                screens: {
+                  Profile: '',
+                  EditProfile: 'edit',
+                  BusinessPhotos: 'photos',
+                  Settings: 'settings',
+                  LanguageSettings: 'language',
+                },
+              },
+              MoreTab: {
+                path: 'more',
+                screens: {
+                  More: '',
+                  Notifications: 'notifications',
+                  NotificationDetail: 'notification/:notificationId',
+                  InviteVisitor: 'invite',
+                  Events: 'events',
+                  EventDetail: 'event/:eventId',
+                  EventAttendanceScanner: 'scan/:eventId',
+                  ReferralStatus: 'referrals',
+                  GiveDirectReferral: 'give-referral',
+                  Settings: 'settings',
+                  GameScreen: 'game',
                 },
               },
             },
@@ -77,6 +122,7 @@ const linking = {
           AdminEventForm: { path: 'event-form/:eventId?' },
           AdminEventAttendance: { path: 'event-attendance/:eventId/:userId' },
           AdminReferrals: { path: 'referrals' },
+          AdminB2BMeetings: { path: 'b2b-meetings' },
           AdminTransactions: { path: 'transactions' },
           AdminTransactionForm: { path: 'transaction-form/:transactionId?' },
           AdminAds: { path: 'ads' },

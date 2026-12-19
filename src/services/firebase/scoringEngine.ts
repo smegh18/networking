@@ -241,6 +241,16 @@ export const MEETING_WITHOUT_BOTH_PENALTY = -1000;
 export const MEETING_AFTER_730_PENALTY = -300;
 export const MEETING_AFTER_745_PENALTY = -700;
 export const MEETING_ABSENT_PENALTY = -2000;
+/** Invited members who never respond are charged MEETING_ABSENT_PENALTY for events starting from here (Dec 3, 2026 IST). */
+export const NO_RESPONSE_PENALTY_FROM_MS = Date.parse('2026-12-03T00:00:00+05:30');
+
+/** Chapters an event is for; [] means every chapter (same rule as utils/eventAudience). */
+function eventAudienceChapterIds(ev: { chapterId?: string; chapterIds?: string[] }): string[] {
+  const explicit = Array.isArray(ev.chapterIds) ? ev.chapterIds.map((id) => String(id || '').trim()).filter(Boolean) : [];
+  if (explicit.length > 0) return Array.from(new Set(explicit));
+  const legacy = String(ev.chapterId || '').trim();
+  return !legacy || legacy === 'all' ? [] : [legacy];
+}
 
 export function parseEventStartTimeMs(eventStartTime?: string | number | null): number | null {
   if (!eventStartTime) return null;
@@ -514,7 +524,7 @@ export const OFFICIAL_BBL_TEAMS: OfficialTeamData[] = [
  */
 export interface AwardedPointEntry {
   id: string;
-  type: 'meeting' | 'business' | 'referral' | 'visitor' | 'induction' | 'attendance' | 'twist' | 'misc';
+  type: 'meeting' | 'business' | 'referral' | 'visitor' | 'induction' | 'attendance' | 'twist' | 'misc' | 'penalty';
   typeLabel: string;
   memberUid: string;
   memberName: string;
@@ -626,6 +636,11 @@ export const LEGACY_TOURNAMENT_ID = 'bbcn_cup_2026';
 /** Whether a team belongs to a tournament (teams without tournamentId belong to the legacy one). */
 export function isTeamInTournament(team: Pick<GameTeam, 'tournamentId'>, tournamentId: string): boolean {
   return team.tournamentId ? team.tournamentId === tournamentId : tournamentId === LEGACY_TOURNAMENT_ID;
+}
+
+/** Canonical key per meeting record so requester/requestee entries for one B2B count once at team/tournament level. */
+export function getMeetingEntryKey(entry: Pick<AwardedPointEntry, 'id' | 'deletePath'>): string {
+  return entry.deletePath || entry.id.replace(/_(req|rec)$/, '');
 }
 
 export interface RawTournamentData {
@@ -785,10 +800,28 @@ export function computeTournamentScores(raw: RawTournamentData, now: number = Da
         userReq.chapterId !== userRec.chapterId
       );
 
+    // Rated by the teams the two were on when they met, so points already granted do not change
+    // when an elimination later moves one of them.
+    // shortcut: only eliminations keep history (movedMembers); a deleted team's past B2Bs are re-rated by current teams.
+    const teamIdThen = (uid: string, current: string) =>
+      allTeams
+        .filter(
+          (t) =>
+            t.eliminatedAt &&
+            new Date(t.eliminatedAt).getTime() > actTime &&
+            (t.movedMembers || []).some((x) => x.memberUid === uid),
+        )
+        .sort((a, b) => a.eliminatedAt!.localeCompare(b.eliminatedAt!))[0]?.id || current;
     const isCrossTeam =
       !isIntercity &&
       !isCrossChapter &&
-      !!(req && rec && req.teamId && rec.teamId && req.teamId !== rec.teamId);
+      !!(
+        req &&
+        rec &&
+        req.teamId &&
+        rec.teamId &&
+        teamIdThen(req.uid, req.teamId) !== teamIdThen(rec.uid, rec.teamId)
+      );
 
     let meetingLabel = 'Standard B-2-B';
     let basePts = B2B_STANDARD_POINTS;
@@ -1110,6 +1143,44 @@ export function computeTournamentScores(raw: RawTournamentData, now: number = Da
     });
   });
 
+  // 6b. Invited but never responded: same deduction as absent, for events from
+  // NO_RESPONSE_PENALTY_FROM_MS onward (earlier events were left as scored). Giving the member an
+  // attendance record (e.g. marking them present or excused) replaces this deduction.
+  const usersById = new Map(allUsers.map((u) => [u.uid, u]));
+  allEvents.forEach((ev) => {
+    if (!ev || ev.status === 'cancelled' || ev.status === 'pending' || !ev.date) return;
+    const startMs = parseEventStartTimeMs(ev.time ? `${String(ev.date).split('T')[0]}T${ev.time}` : ev.date);
+    if (startMs === null || startMs < NO_RESPONSE_PENALTY_FROM_MS || startMs > now) return;
+    const audience = eventAudienceChapterIds(ev);
+    Object.values(memberBreakdowns).forEach((member) => {
+      if (!member.teamId || startMs < member.joinedAtTimestamp) return;
+      const user = usersById.get(member.uid);
+      if (!user || user.isActive === false) return;
+      if (audience.length > 0 && !audience.includes(String(user.chapterId || ''))) return;
+      if (ev.attendanceRecords?.[member.uid] || ev.attendanceDetails?.[member.uid]?.status) return;
+      if ((ev.attendees || []).includes(member.uid)) return;
+      const pts = Math.round(MEETING_ABSENT_PENALTY * member.multiplier);
+      member.attendancePoints += pts;
+      member.awardedEntries.push({
+        id: `noresp_${ev.id}_${member.uid}`,
+        type: 'attendance',
+        typeLabel: 'Meeting Attendance (NO RESPONSE)',
+        memberUid: member.uid,
+        memberName: member.name,
+        teamId: member.teamId,
+        teamName: member.teamName,
+        description: `${ev.title || 'Chapter Meeting'} - invited, no response`,
+        basePoints: MEETING_ABSENT_PENALTY,
+        multiplier: member.multiplier,
+        awardedPoints: pts,
+        date: String(ev.date).split('T')[0],
+        timestamp: startMs,
+        canDelete: false,
+        deletePath: '',
+      });
+    });
+  });
+
   // 7. Process Approved Twists
   allTwistEntries.forEach((te) => {
     if (te.status === 'approved' && memberBreakdowns[te.memberUid]) {
@@ -1193,9 +1264,11 @@ export function computeTournamentScores(raw: RawTournamentData, now: number = Da
               .filter(match)
               .map((e) => Math.floor((e.timestamp - m.joinedAtTimestamp) / WEEK))
               .filter((w) => w >= 0 && w < elapsedWeeks)
-          ).size;
-        const zeroWeeks = elapsedWeeks - activeWeeks((e) => e.type === 'meeting');
-        const noRefWeeks = elapsedWeeks - activeWeeks((e) => e.id.startsWith('ref_') && e.id.endsWith('_given'));
+          );
+        const b2bWeeks = activeWeeks((e) => e.type === 'meeting');
+        const refWeeks = activeWeeks((e) => e.id.startsWith('ref_') && e.id.endsWith('_given'));
+        const zeroWeeks = elapsedWeeks - b2bWeeks.size;
+        const noRefWeeks = elapsedWeeks - refWeeks.size;
         if (zeroWeeks > 0) {
           m.zeroB2BPenaltyWeeks = zeroWeeks;
           m.zeroB2BPenaltyPoints = Math.round(zeroWeeks * B2B_ZERO_WEEKLY_PENALTY * m.multiplier);
@@ -1204,6 +1277,38 @@ export function computeTournamentScores(raw: RawTournamentData, now: number = Da
           m.noReferralPenaltyWeeks = noRefWeeks;
           m.noReferralPenaltyPoints = Math.round(noRefWeeks * REFERRAL_ZERO_WEEKLY_PENALTY * m.multiplier);
         }
+        // One ledger row per penalised week, so deductions show in the points ledger.
+        // They are computed (no record behind them), so they cannot be deleted or edited.
+        const fmt = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+        const penaltyRows: Array<[Set<number>, string, string, number]> = [
+          [b2bWeeks, 'b2b', 'No B-2-B meeting', B2B_ZERO_WEEKLY_PENALTY],
+          [refWeeks, 'referral', 'No referral given', REFERRAL_ZERO_WEEKLY_PENALTY],
+        ];
+        const penaltyEntries: typeof m.awardedEntries = [];
+        for (const [activeSet, key, label, base] of penaltyRows) {
+          for (let w = 0; w < elapsedWeeks; w++) {
+            if (activeSet.has(w)) continue;
+            const start = m.joinedAtTimestamp + w * WEEK;
+            penaltyEntries.push({
+              id: `penalty_${key}_${m.uid}_w${w}`,
+              type: 'penalty',
+              typeLabel: `Weekly Penalty (${label})`,
+              memberUid: m.uid,
+              memberName: m.name,
+              teamId: m.teamId,
+              teamName: m.teamName,
+              description: `${label} in week ${w + 1} (${fmt(start)} – ${fmt(start + WEEK - 1)})`,
+              basePoints: base,
+              multiplier: m.multiplier,
+              awardedPoints: Math.round(base * m.multiplier),
+              date: new Date(start + WEEK - 1).toISOString().slice(0, 10),
+              timestamp: start + WEEK - 1,
+              canDelete: false,
+              deletePath: '',
+            });
+          }
+        }
+        m.awardedEntries.push(...penaltyEntries);
       }
     }
   });
@@ -1237,7 +1342,14 @@ export function computeTournamentScores(raw: RawTournamentData, now: number = Da
     const members = Object.values(memberBreakdowns).filter((m) => m.teamId === team.id);
     const commissionerUser = allUsers.find((u) => u.uid === team.commissionerUid);
 
-    const r2rCount = members.reduce((s, m) => s + m.r2rCount, 0);
+    // Count unique B2B meetings involving this team (intra-team meetings count once, not twice)
+    const teamMeetingKeys = new Set<string>();
+    members.forEach((m) => {
+      m.awardedEntries.forEach((e) => {
+        if (e.type === 'meeting') teamMeetingKeys.add(getMeetingEntryKey(e));
+      });
+    });
+    const r2rCount = teamMeetingKeys.size;
     const r2rPoints = members.reduce((s, m) => s + m.r2rPoints + m.zeroB2BPenaltyPoints, 0);
     const businessGivenAmount = members.reduce((s, m) => s + m.businessGivenAmount, 0);
     const businessGivenPoints = members.reduce((s, m) => s + m.businessGivenPoints, 0);
@@ -1324,9 +1436,16 @@ export function computeTournamentScores(raw: RawTournamentData, now: number = Da
     };
   });
 
-  // Calculate Overall Statistics
+  // Calculate Overall Statistics (count unique B2B meetings across all teams so cross-team meetings count once)
+  const overallMeetingKeys = new Set<string>();
+  teamBreakdowns.forEach((t) => {
+    t.awardedEntries.forEach((e) => {
+      if (e.type === 'meeting') overallMeetingKeys.add(getMeetingEntryKey(e));
+    });
+  });
+
   const overallStats = {
-    totalR2R: teamBreakdowns.reduce((s, t) => s + t.r2rCount, 0),
+    totalR2R: overallMeetingKeys.size,
     totalBusinessDealsAmount: teamBreakdowns.reduce((s, t) => s + t.businessGivenAmount, 0),
     totalReferrals: teamBreakdowns.reduce((s, t) => s + t.referralsCount, 0),
     totalRefBusinessAmount: teamBreakdowns.reduce((s, t) => s + t.refBusinessAmount, 0),

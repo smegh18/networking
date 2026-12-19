@@ -182,11 +182,11 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
         ? expiresAt.trim() + 'T23:59:59Z'
         : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-      // Full screen ads carry only an image, a URL, an expiry and chapter targeting.
+      // Full screen ads: image, URL, title, description, expiry and chapter targeting.
       const adData = isFullscreen ? {
         adType: 'fullscreen' as const,
         title: title.trim() || 'Full Screen Ad',
-        description: '',
+        description: description.trim(),
         businessName: businessName.trim(),
         imageURL: finalImageURL,
         userId: '',
@@ -297,6 +297,21 @@ const AdminAdFormScreen: React.FC<Props> = ({ navigation, route }) => {
             <Text style={styles.sectionSubtitle}>
               Shown on the dashboard when the app opens. Tapping the image opens the URL; users can close it with the X button.
             </Text>
+            <AdminFormField
+              label="Title"
+              value={title}
+              onChangeText={setTitle}
+              placeholder="Ad title"
+              icon="text-outline"
+            />
+            <AdminFormField
+              label="Description"
+              value={description}
+              onChangeText={setDescription}
+              placeholder="Ad description"
+              multiline
+              numberOfLines={3}
+            />
             <AdminFormField
               label="Redirect URL *"
               value={redirectUrl}

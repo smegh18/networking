@@ -8,6 +8,7 @@ import { SearchBar } from '../../components/ui/SearchBar';
 import { BusinessCard } from '../../components/network/BusinessCard';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useDirectory } from '../../hooks/useMemberData';
+import { useAuthStore } from '../../stores/authStore';
 import { colors, typography, spacing, layout } from '../../theme';
 import type { DashboardStackParamList, User } from '../../types';
 import { normalizeStringArray, normalizeTextLower } from '../../utils/helpers';
@@ -18,7 +19,9 @@ const SearchResultsScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t } = useTranslation();
   const initialQuery = route.params.query;
   const [query, setQuery] = useState(initialQuery);
-  const { items: users } = useDirectory();
+  const { items: directory } = useDirectory();
+  const blockedUids = useAuthStore((s) => s.user?.blockedUids);
+  const users = useMemo(() => directory.filter((u) => !blockedUids?.[u.uid]), [directory, blockedUids]);
 
   const sections = useMemo(() => {
     const q = normalizeTextLower(query);

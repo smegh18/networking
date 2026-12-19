@@ -105,6 +105,19 @@ export async function savePushToken(
   });
 }
 
+/** Settings switch. Off removes the saved token, so the server has nothing to push to. */
+export async function setPushEnabled(userId: string, enabled: boolean): Promise<string | null> {
+  if (!enabled) {
+    await update(ref(rtdb, `users/${userId}`), { pushOptOut: true, pushToken: null });
+    return null;
+  }
+  const token = await registerForPushNotifications();
+  if (!token) throw new Error('Allow notifications for this app in your phone settings first.');
+  await update(ref(rtdb, `users/${userId}`), { pushOptOut: null });
+  await savePushToken(userId, token);
+  return token;
+}
+
 // ---------------------------------------------------------------------------
 // Local Notifications
 // ---------------------------------------------------------------------------

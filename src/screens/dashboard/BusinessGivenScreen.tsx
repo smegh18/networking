@@ -99,6 +99,7 @@ function formatType(type: string): string {
     if (type === 'ask_board') return 'Ask Board';
     if (type === 'one_on_one') return 'B2B';
     if (type === 'referral') return 'Referral';
+    if (type === 'lead') return 'Leads';
     return type;
 }
 

@@ -1,0 +1,10 @@
+__DOMAIN__ {
+	encode gzip
+	request_body {
+		max_size 25MB
+	}
+	reverse_proxy 127.0.0.1:8080 {
+		# live database updates (Server-Sent Events) must not be buffered
+		flush_interval -1
+	}
+}

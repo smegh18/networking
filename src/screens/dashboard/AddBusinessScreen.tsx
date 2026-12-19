@@ -23,7 +23,7 @@ import { createCollectionItem, updateRecord } from '../../services/firebase/real
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { colors, typography, spacing, borderRadius, layout, shadows } from '../../theme';
 import { createAppNotification } from '../../utils/notifications';
-import type { DashboardStackParamList, Business, BusinessType, Chapter, User, Ask, Referral } from '../../types';
+import type { DashboardStackParamList, Business, BusinessType, Chapter, User, Ask, Referral, Meeting } from '../../types';
 
 type Props = StackScreenProps<DashboardStackParamList, 'AddBusiness'>;
 
@@ -31,7 +31,11 @@ const BUSINESS_TYPES: { value: BusinessType; label: string }[] = [
     { value: 'ask_board', label: 'Ask Board' },
     { value: 'one_on_one', label: 'B2B' },
     { value: 'referral', label: 'Referral' },
+    { value: 'lead', label: 'Leads' },
 ];
+
+// Shown on the Ask Board: not closed, rejected or still awaiting approval.
+const isPublishedAsk = (a: Ask) => a.status !== 'closed' && a.status !== 'rejected' && a.status !== 'pending';
 
 function normalizeText(value: unknown): string {
     return String(value ?? '').trim();
@@ -53,6 +57,7 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
     const { items: users } = useDirectory();
     const { items: asks } = useRealtimeCollection<Ask>('asks');
     const { items: referrals } = useMyRecords<Referral>('referrals');
+    const { items: meetings } = useMyRecords<Meeting>('meetings');
 
     const [selectedAsk, setSelectedAsk] = useState<Ask | null>(null);
     const [showAskResults, setShowAskResults] = useState(false);
@@ -85,7 +90,7 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
 
     const availableAsks = useMemo(() => {
         if (!selectedUser?.uid || businessType !== 'ask_board') return [];
-        return asks.filter((a) => a.askerUid === selectedUser.uid && a.status !== 'closed');
+        return asks.filter((a) => a.askerUid === selectedUser.uid && isPublishedAsk(a));
     }, [asks, selectedUser?.uid, businessType]);
 
     React.useEffect(() => {
@@ -124,9 +129,21 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
         [chapters],
     );
 
+    // Ask Board: only members with a published ask. B2B: only members who had a B2B with me.
     const availableUsers = useMemo(() => {
-        return users.filter((user) => isSelectableMember(user, currentUser?.uid));
-    }, [users, currentUser?.uid]);
+        const me = currentUser?.uid;
+        let allowed: Set<string> | null = null;
+        if (businessType === 'ask_board') {
+            allowed = new Set(asks.filter(isPublishedAsk).map((a) => a.askerUid));
+        } else if (businessType === 'one_on_one') {
+            allowed = new Set(
+                meetings
+                    .filter((m) => m.status === 'accepted' || m.status === 'completed')
+                    .map((m) => (m.requesterId === me ? m.requesteeId : m.requesterId)),
+            );
+        }
+        return users.filter((user) => isSelectableMember(user, me) && (!allowed || allowed.has(user.uid)));
+    }, [users, currentUser?.uid, businessType, asks, meetings]);
 
     // Members who have referred the current user (only these are shown in the referral drop down)
     const referringMembers = useMemo(() => {
@@ -291,11 +308,14 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
                 showAlert('Validation', 'Please select the referral this business was received from');
                 return;
             }
-        } else {
-            if (!isSelectableMember(selectedUser, currentUser?.uid) && !userQuery.trim()) {
-                showAlert('Validation', 'Please select or enter a person for "Business Received From"');
+        } else if (businessType === 'lead') {
+            if (!userQuery.trim()) {
+                showAlert('Validation', 'Please enter who you received this business from');
                 return;
             }
+        } else if (!isSelectableMember(selectedUser, currentUser?.uid)) {
+            showAlert('Validation', 'Please select a member from the list. For anyone else, use Leads.');
+            return;
         }
         const amountNum = parseFloat(amount);
         if (!amount || Number.isNaN(amountNum) || amountNum <= 0) {
@@ -315,9 +335,11 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
 
             const chapterId = normalizeText(chapter?.id || '');
             const chapterName = normalizeText(chapter?.name || '');
-            const rawGivenById = normalizeText(selectedMember?.uid || '');
+            const rawGivenById = businessType === 'lead' ? '' : normalizeText(selectedMember?.uid || '');
             const givenById = rawGivenById.startsWith('direct_ref_') ? '' : rawGivenById;
-            const givenByName = normalizeText(selectedReferral?.contactName || selectedMember?.name || userQuery.trim());
+            const givenByName = businessType === 'lead'
+                ? userQuery.trim()
+                : normalizeText(selectedReferral?.contactName || selectedMember?.name || userQuery.trim());
             const givenToId = normalizeText(currentUser.uid);
             const givenToName = normalizeText(currentUser.name);
             const rawReferredById = normalizeText(referrer?.uid || selectedReferral?.giverId || '');
@@ -336,6 +358,8 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
                 computedName = selectedReferral?.contactName
                     ? `${selectedReferral.contactName} - ${selectedReferral.businessDescription || 'Referral'}`
                     : userQuery.trim() || 'Referral Business';
+            } else if (businessType === 'lead') {
+                computedName = userQuery.trim();
             } else {
                 computedName = selectedUser?.businessName || userQuery.trim() || 'Business';
             }
@@ -388,7 +412,7 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
                     body: `${currentUser.name} recorded business from your referral (${computedName}).`,
                     data: { businessName: computedName },
                 });
-            } else if (selectedMember?.uid && !selectedMember.uid.startsWith('direct_ref_')) {
+            } else if (businessType !== 'lead' && selectedMember?.uid && !selectedMember.uid.startsWith('direct_ref_')) {
                 await createAppNotification({
                     userId: selectedMember.uid,
                     type: 'system',
@@ -524,7 +548,7 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
                                     }}
                                 >
                                     <Ionicons
-                                        name={bt.value === 'ask_board' ? 'megaphone-outline' : bt.value === 'referral' ? 'git-network-outline' : 'people-outline'}
+                                        name={bt.value === 'ask_board' ? 'megaphone-outline' : bt.value === 'referral' ? 'git-network-outline' : bt.value === 'lead' ? 'trending-up-outline' : 'people-outline'}
                                         size={16}
                                         color={businessType === bt.value ? colors.primary : colors.textSecondary}
                                     />
@@ -680,6 +704,17 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
                                 )}
                             </>
                         )
+                    ) : businessType === 'lead' ? (
+                        <View style={styles.searchInputRow}>
+                            <Ionicons name="person-outline" size={16} color={colors.textTertiary} />
+                            <TextInput
+                                style={styles.searchInputField}
+                                value={userQuery}
+                                onChangeText={setUserQuery}
+                                placeholder="Name of person or company (anyone)"
+                                placeholderTextColor={colors.textTertiary}
+                            />
+                        </View>
                     ) : (
                         selectedUser ? (
                             <View style={styles.selectedPill}>
@@ -708,6 +743,17 @@ const AddBusinessScreen: React.FC<Props> = ({ navigation }) => {
                                         placeholderTextColor={colors.textTertiary}
                                     />
                                 </View>
+                                {showUserResults && filteredUsers.length === 0 && (
+                                    <View style={[styles.dropdownList, { padding: spacing.md }]}>
+                                        <Text style={styles.emptyDropdownText}>
+                                            {availableUsers.length === 0
+                                                ? businessType === 'ask_board'
+                                                    ? 'No members have a published ask right now.'
+                                                    : 'You have no B2B meetings with members yet.'
+                                                : 'No matching member found.'}
+                                        </Text>
+                                    </View>
+                                )}
                                 {showUserResults && filteredUsers.length > 0 && (
                                     <ScrollView style={styles.dropdownList} nestedScrollEnabled keyboardShouldPersistTaps="handled">
                                         {filteredUsers.map((u) => (

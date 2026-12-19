@@ -35,6 +35,7 @@ import { getUser } from '../../services/firebase/userProfile';
 import { useDirectory } from '../../hooks/useMemberData';
 import { getChapterName } from '../../utils/chapter';
 import { createAppNotification } from '../../utils/notifications';
+import { isSelfReferral, showSelfReferralDialog } from '../../utils/selfReferral';
 
 type Props = StackScreenProps<DashboardStackParamList, 'ScheduleMeeting'>;
 
@@ -306,6 +307,16 @@ const ScheduleMeetingScreen: React.FC<Props> = ({ navigation, route }) => {
   const handleSubmit = async () => {
     if (pickPending) return; // member profile still loading
     if (!validate()) return;
+    if (
+      isGiveReferralMode &&
+      isSelfReferral(
+        { name: selectedMember?.name ?? memberSearch, phone: selectedMember?.phone ?? contactNumber },
+        currentUser,
+      )
+    ) {
+      showSelfReferralDialog();
+      return;
+    }
 
     setIsSubmitting(true);
     try {

@@ -1,5 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+
+/** Alert.alert does nothing on react-native-web, where the admin panel runs. */
+const notify = (title: string, message: string) =>
+  Platform.OS === 'web' ? window.alert(`${title}
+
+${message}`) : Alert.alert(title, message);
 import { Ionicons } from '@expo/vector-icons';
 import { StackScreenProps } from '@react-navigation/stack';
 import { AdminLayout } from '../components/layout/AdminLayout';
@@ -8,8 +14,10 @@ import { AdminDropdownField, AdminFormField, AdminMultiSelectDropdownField } fro
 import { AdminModal } from '../components/ui/AdminModal';
 import { AdminStatusBadge } from '../components/ui/AdminStatusBadge';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAdminUsers } from '../hooks/useAdminUsers';
 import { SearchBar } from '../../components/ui/SearchBar';
-import { updateUserAdmin } from '../services/adminFirestore';
+import { setPresidentCredentials, updateUserAdmin } from '../services/adminFirestore';
+import { generateRandomPassword } from '../utils/password';
 import { useAdminAuth } from '../hooks/useAdminAuth';
 import { filterUsersByAdminScope } from '../utils/adminRBAC';
 import { colors, spacing, typography } from '../../theme';
@@ -48,7 +56,7 @@ function getAccessRoleLabel(role: AccessRole): string {
 }
 
 const AdminRolesScreen: React.FC<Props> = () => {
-  const { items: users, loading } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users, loading } = useAdminUsers();
   const { items: events } = useRealtimeCollection<Event>('events');
   const { items: meetings } = useRealtimeCollection<Meeting>('meetings');
   const { items: referrals } = useRealtimeCollection<Referral>('referrals');
@@ -72,6 +80,8 @@ const AdminRolesScreen: React.FC<Props> = () => {
   const [leadershipRoleCity, setLeadershipRoleCity] = useState('');
   const [leadershipRoleChapterIds, setLeadershipRoleChapterIds] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  // Optional new password for a president; set through the server, which emails it.
+  const [presidentPassword, setPresidentPassword] = useState('');
 
   const roleRows = useMemo<RoleRow[]>(() => filteredUsers.map((user) => {
     const summary = buildMemberPointsSummary({
@@ -113,6 +123,7 @@ const AdminRolesScreen: React.FC<Props> = () => {
     ));
     setLeadershipRoleCity(user.leadershipRoleCity || '');
     setLeadershipRoleChapterIds(user.leadershipRoleChapterIds || []);
+    setPresidentPassword('');
   };
 
   const handleLeadershipRoleChange = (nextRole: LeadershipRole) => {
@@ -136,6 +147,11 @@ const AdminRolesScreen: React.FC<Props> = () => {
       Alert.alert('Error', 'Please enter the city for Regional Chairman.');
       return;
     }
+    const newPassword = leadershipRole === 'president' ? presidentPassword.trim() : '';
+    if (newPassword && newPassword.length < 8) {
+      notify('Error', 'The president password must be at least 8 characters.');
+      return;
+    }
 
     setIsSaving(true);
     try {
@@ -146,10 +162,15 @@ const AdminRolesScreen: React.FC<Props> = () => {
         leadershipRoleCity: leadershipRole === 'regional_chairman' ? leadershipRoleCity.trim() : '',
         leadershipRoleChapterIds: leadershipRole !== 'member' ? leadershipRoleChapterIds : [],
       });
+      // After the role save: the server only sets credentials for a user already saved as president.
+      if (newPassword) {
+        await setPresidentCredentials(editingUser.uid, newPassword);
+        notify('Saved', `Role saved and password set for ${editingUser.name}. It has been emailed to ${editingUser.email || 'their email'}.`);
+      }
       setEditingUser(null);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to update role.';
-      Alert.alert('Error', message);
+      notify('Error', message);
     } finally {
       setIsSaving(false);
     }
@@ -272,6 +293,25 @@ const AdminRolesScreen: React.FC<Props> = () => {
               placeholder="Enter city"
             />
           ) : null}
+          {leadershipRole === 'president' ? (
+            <View style={styles.passwordRow}>
+              <View style={{ flex: 1 }}>
+                <AdminFormField
+                  label="President Password (optional, will email if set)"
+                  value={presidentPassword}
+                  onChangeText={setPresidentPassword}
+                  placeholder="Leave empty to keep the current password"
+                />
+              </View>
+              <TouchableOpacity
+                style={styles.generateButton}
+                onPress={() => setPresidentPassword(generateRandomPassword())}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.generateButtonText}>Generate Random Password</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
           {leadershipRole !== 'member' ? (
             <AdminMultiSelectDropdownField
               label="Assigned Chapters"
@@ -327,5 +367,23 @@ const styles = StyleSheet.create({
   },
   modalBody: {
     gap: spacing.sm,
+  },
+  passwordRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.sm,
+    flexWrap: 'wrap',
+  },
+  generateButton: {
+    backgroundColor: colors.primaryFaded,
+    borderRadius: 8,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    marginBottom: spacing.sm,
+  },
+  generateButtonText: {
+    ...typography.captionMedium,
+    color: colors.primary,
+    fontWeight: '600',
   },
 });

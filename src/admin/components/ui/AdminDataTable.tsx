@@ -77,8 +77,9 @@ export function AdminDataTable<T>({
 
   const effectivePageSize = paginate ? pageSize : Math.max(sortedData.length, 1);
   const totalPages = Math.ceil(sortedData.length / effectivePageSize);
+  const currentPage = Math.min(page, Math.max(0, totalPages - 1));
   const pagedData = paginate
-    ? sortedData.slice(page * pageSize, (page + 1) * pageSize)
+    ? sortedData.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
     : sortedData;
 
   const tableMinWidth = fullWidth
@@ -180,28 +181,28 @@ export function AdminDataTable<T>({
 
       {/* Pagination */}
       {paginate && totalPages > 1 && (
-        <View style={[styles.pagination, styles.tableCard, styles.paginationCard, { minWidth: tableMinWidth, width: fullWidth ? '100%' : undefined }]}>
+        <View style={[styles.pagination, styles.tableCard, styles.paginationCard, { width: '100%' }]}>
           <Text style={styles.pageInfo}>
-            {page * pageSize + 1}–{Math.min((page + 1) * pageSize, sortedData.length)} of{' '}
+            {currentPage * pageSize + 1}–{Math.min((currentPage + 1) * pageSize, sortedData.length)} of{' '}
             {sortedData.length}
           </Text>
           <View style={styles.pageButtons}>
             <TouchableOpacity
-              style={[styles.pageButton, page === 0 && styles.pageButtonDisabled]}
-              onPress={() => setPage(Math.max(0, page - 1))}
-              disabled={page === 0}
+              style={[styles.pageButton, currentPage === 0 && styles.pageButtonDisabled]}
+              onPress={() => setPage(Math.max(0, currentPage - 1))}
+              disabled={currentPage === 0}
             >
-              <Ionicons name="chevron-back" size={18} color={page === 0 ? colors.textTertiary : colors.primary} />
+              <Ionicons name="chevron-back" size={18} color={currentPage === 0 ? colors.textTertiary : colors.primary} />
             </TouchableOpacity>
             <Text style={styles.pageNumber}>
-              {page + 1} / {totalPages}
+              {currentPage + 1} / {totalPages}
             </Text>
             <TouchableOpacity
-              style={[styles.pageButton, page >= totalPages - 1 && styles.pageButtonDisabled]}
-              onPress={() => setPage(Math.min(totalPages - 1, page + 1))}
-              disabled={page >= totalPages - 1}
+              style={[styles.pageButton, currentPage >= totalPages - 1 && styles.pageButtonDisabled]}
+              onPress={() => setPage(Math.min(totalPages - 1, currentPage + 1))}
+              disabled={currentPage >= totalPages - 1}
             >
-              <Ionicons name="chevron-forward" size={18} color={page >= totalPages - 1 ? colors.textTertiary : colors.primary} />
+              <Ionicons name="chevron-forward" size={18} color={currentPage >= totalPages - 1 ? colors.textTertiary : colors.primary} />
             </TouchableOpacity>
           </View>
         </View>
@@ -249,6 +250,8 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     fontSize: 11,
+    lineHeight: 15,
+    flexShrink: 1,
   },
   dataRow: {
     flexDirection: 'row',

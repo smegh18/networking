@@ -1,0 +1,19 @@
+[Unit]
+Description=NetConnect backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=netconnect
+EnvironmentFile=/etc/netconnect.env
+WorkingDirectory=/opt/netconnect
+ExecStart=/usr/bin/node /opt/netconnect/server/index.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/netconnect
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

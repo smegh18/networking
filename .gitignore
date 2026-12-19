@@ -63,3 +63,6 @@ functions/update_admin_pass.js
 
 # database backups (member data, never commit)
 backups/
+
+# iOS crash reports (contain device ids)
+*.ips

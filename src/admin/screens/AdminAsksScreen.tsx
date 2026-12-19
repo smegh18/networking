@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, Platform, useWindowDimensions } from 'react-native';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
 import { AdminLayout } from '../components/layout/AdminLayout';
@@ -13,7 +13,23 @@ import { getAllAsks, getAllReferrals, deleteAsk, updateAskStatus } from '../serv
 import { useAdminAuth } from '../hooks/useAdminAuth';
 import { canAdminDelete } from '../utils/adminRBAC';
 import type { AdminStackParamList } from '../types/admin';
-import type { Ask, Referral } from '../../types';
+import type { Ask, Referral, Chapter } from '../../types';
+import { SearchBar } from '../../components/ui/SearchBar';
+import FilterDropdown from '../components/ui/AdminDropdownField';
+import { AdminFormField } from '../components/ui/AdminFormField';
+import { AdminTimeFilterBar } from '../components/ui/AdminTimeFilterBar';
+import { getTimeFilterRange, isWithinTimeRange, type TimeFilterOption } from '../utils/timeFilter';
+import { normalizeTextLower } from '../../utils/helpers';
+import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { updateRecord } from '../../services/firebase/realtimeDb';
+import { downloadExcelSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
+import { useAdminUsers } from '../hooks/useAdminUsers';
+
+/** Completed once the ask's business is recorded (closed); rejected asks stay Rejected; everything else is Pending. */
+const askStatusLabel = (a: Ask) => (a.status === 'closed' ? 'Completed' : a.status === 'rejected' ? 'Rejected' : 'Pending');
+const STATUS_COLORS: Record<string, string> = { Completed: '#10B981', Pending: '#F59E0B', Rejected: '#EF4444' };
+
+type AskRow = Ask & { chapterId: string; chapterName: string; statusLabel: string };
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminAsks'>;
 
@@ -25,6 +41,24 @@ const AdminAsksScreen: React.FC<Props> = () => {
   const [activeTab, setActiveTab] = useState('all');
   const [detailAsk, setDetailAsk] = useState<Ask | null>(null);
   const [deleteModal, setDeleteModal] = useState<Ask | null>(null);
+  const [editAsk, setEditAsk] = useState<Ask | null>(null);
+  const [editForm, setEditForm] = useState({ service: '', category: '', description: '' });
+  const [editError, setEditError] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const { width } = useWindowDimensions();
+  const isCompact = width < 900;
+  const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
+  const { items: users } = useAdminUsers();
+
+  // Same search and filters as the Business Transactions screen.
+  const [search, setSearch] = useState('');
+  const [selectedState, setSelectedState] = useState('');
+  const [selectedCity, setSelectedCity] = useState('');
+  const [selectedChapter, setSelectedChapter] = useState('');
+  const [timeFilter, setTimeFilter] = useState<TimeFilterOption>('all');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
 
   useEffect(() => {
     loadData();
@@ -63,22 +97,154 @@ const AdminAsksScreen: React.FC<Props> = () => {
     }
   };
 
+  // An ask's chapter is its asker's chapter.
+  const userChapterId = useMemo(() => {
+    const map: Record<string, string> = {};
+    users.forEach((u) => {
+      if (u.uid && u.chapterId) map[u.uid] = u.chapterId;
+    });
+    return map;
+  }, [users]);
+  const chapterNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    chapters.forEach((c) => {
+      map[c.id] = c.name || '';
+    });
+    return map;
+  }, [chapters]);
+
+  const availableStates = useMemo(
+    () => Array.from(new Set(chapters.map((c) => c.location?.state).filter(Boolean) as string[]))
+      .sort().map((v) => ({ key: v, label: v })),
+    [chapters],
+  );
+  const availableCities = useMemo(
+    () => Array.from(new Set(chapters
+      .filter((c) => !selectedState || c.location?.state === selectedState)
+      .map((c) => c.location?.city).filter(Boolean) as string[]))
+      .sort().map((v) => ({ key: v, label: v })),
+    [chapters, selectedState],
+  );
+  const availableChapters = useMemo(
+    () => chapters
+      .filter((c) => (!selectedState || c.location?.state === selectedState) && (!selectedCity || c.location?.city === selectedCity))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+      .map((c) => ({ key: c.id, label: c.name || 'Unnamed Chapter' })),
+    [chapters, selectedState, selectedCity],
+  );
+
+  // Rows carry chapterName and statusLabel so the table can sort by them.
+  const periodAsks = useMemo<AskRow[]>(() => {
+    const range = getTimeFilterRange(timeFilter, customStartDate, customEndDate);
+    return asks
+      .filter((a) => isWithinTimeRange(a.createdAt, range))
+      .map((a) => {
+        const chapterId = userChapterId[a.askerUid] || '';
+        return { ...a, chapterId, chapterName: chapterNameById[chapterId] || '', statusLabel: askStatusLabel(a) };
+      });
+  }, [asks, timeFilter, customStartDate, customEndDate, userChapterId, chapterNameById]);
+
   const filteredAsks = useMemo(() => {
-    if (activeTab === 'all') return asks;
-    if (activeTab === 'pending') return asks.filter((a) => a.status === 'pending');
-    if (activeTab === 'approved') return asks.filter((a) => a.status === 'approved' || (!a.status && a.status !== 'rejected' && a.status !== 'closed'));
-    if (activeTab === 'rejected') return asks.filter((a) => a.status === 'rejected');
-    if (activeTab === 'closed') return asks.filter((a) => a.status === 'closed');
-    return asks;
-  }, [asks, activeTab]);
+    let result = periodAsks;
+    if (activeTab === 'pending') result = result.filter((a) => a.statusLabel === 'Pending');
+    else if (activeTab === 'completed') result = result.filter((a) => a.statusLabel === 'Completed');
+    else if (activeTab === 'approval') result = result.filter((a) => a.status === 'pending');
+    else if (activeTab === 'rejected') result = result.filter((a) => a.statusLabel === 'Rejected');
+
+    if (search.trim()) {
+      const q = normalizeTextLower(search);
+      result = result.filter(
+        (a) =>
+          normalizeTextLower(a.service).includes(q) ||
+          normalizeTextLower(a.category).includes(q) ||
+          normalizeTextLower(a.askerName).includes(q) ||
+          normalizeTextLower(a.askerBusinessName).includes(q) ||
+          normalizeTextLower(a.chapterName).includes(q),
+      );
+    }
+
+    if (selectedChapter) {
+      result = result.filter((a) => a.chapterId === selectedChapter);
+    } else if (selectedCity || selectedState) {
+      const ids = new Set(
+        chapters
+          .filter((c) => (!selectedState || c.location?.state === selectedState) && (!selectedCity || c.location?.city === selectedCity))
+          .map((c) => c.id),
+      );
+      result = result.filter((a) => ids.has(a.chapterId));
+    }
+    return result;
+  }, [periodAsks, activeTab, search, selectedState, selectedCity, selectedChapter, chapters]);
 
   const tabs = useMemo(() => [
-    { key: 'all', label: 'All', count: asks.length },
-    { key: 'pending', label: 'Pending Approval', count: asks.filter((a) => a.status === 'pending').length },
-    { key: 'approved', label: 'Approved', count: asks.filter((a) => a.status === 'approved' || (!a.status && a.status !== 'rejected' && a.status !== 'closed')).length },
-    { key: 'rejected', label: 'Rejected', count: asks.filter((a) => a.status === 'rejected').length },
-    { key: 'closed', label: 'Closed', count: asks.filter((a) => a.status === 'closed').length },
-  ], [asks]);
+    { key: 'all', label: 'All', count: periodAsks.length },
+    { key: 'pending', label: 'Pending', count: periodAsks.filter((a) => a.statusLabel === 'Pending').length },
+    { key: 'completed', label: 'Completed', count: periodAsks.filter((a) => a.statusLabel === 'Completed').length },
+    { key: 'approval', label: 'Awaiting Approval', count: periodAsks.filter((a) => a.status === 'pending').length },
+    { key: 'rejected', label: 'Rejected', count: periodAsks.filter((a) => a.statusLabel === 'Rejected').length },
+  ], [periodAsks]);
+
+  const referralCountByAsk = useMemo(() => {
+    const map: Record<string, number> = {};
+    referrals.forEach((r) => {
+      if (r.askId) map[r.askId] = (map[r.askId] || 0) + 1;
+    });
+    return map;
+  }, [referrals]);
+
+  const handleExportExcel = async () => {
+    const excelColumns: ExcelColumn<AskRow>[] = [
+      { header: 'Date', key: 'createdAt', getValue: (a) => (a.createdAt ? new Date(a.createdAt).toLocaleDateString('en-IN') : '') },
+      { header: 'Service', key: 'service', getValue: (a) => a.service || '' },
+      { header: 'Category', key: 'category', getValue: (a) => a.category || '' },
+      { header: 'Description', key: 'description', getValue: (a) => a.description || '' },
+      { header: 'Asked By', key: 'askerName', getValue: (a) => a.askerName || '' },
+      { header: 'Business', key: 'askerBusinessName', getValue: (a) => a.askerBusinessName || '' },
+      { header: 'Chapter', key: 'chapterName', getValue: (a) => a.chapterName },
+      { header: 'Phone', key: 'askerPhone', getValue: (a) => a.askerPhone || '' },
+      { header: 'WhatsApp', key: 'askerWhatsapp', getValue: (a) => a.askerWhatsapp || '' },
+      { header: 'Status', key: 'statusLabel', getValue: (a) => (a.status === 'pending' ? 'Pending (awaiting approval)' : a.statusLabel) },
+      { header: 'Referrals Given', key: 'referrals', type: 'Number', getValue: (a) => referralCountByAsk[a.id] || 0 },
+    ];
+    await downloadExcelSpreadsheet({
+      filename: `BBCN_Ask_Board_${new Date().toISOString().slice(0, 10)}.xls`,
+      sheetName: 'Ask Board',
+      title: 'BBCN Brahmin Business Connect - Ask Board',
+      columns: excelColumns,
+      data: filteredAsks,
+    });
+  };
+
+  const openEdit = (ask: Ask) => {
+    setEditAsk(ask);
+    setEditForm({ service: ask.service || '', category: ask.category || '', description: ask.description || '' });
+    setEditError('');
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editAsk || savingEdit) return;
+    const service = editForm.service.trim();
+    const category = editForm.category.trim();
+    if (!service || !category) {
+      setEditError('Service and category are required.');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await updateRecord(`asks/${editAsk.id}`, {
+        service,
+        category,
+        description: editForm.description.trim(),
+        updatedAt: new Date().toISOString(),
+      });
+      setEditAsk(null);
+      await loadData();
+    } catch (err: any) {
+      setEditError(err?.message || 'Failed to save ask.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const referralsForAsk = useMemo(() => {
     if (!detailAsk) return [];
@@ -121,21 +287,23 @@ const AdminAsksScreen: React.FC<Props> = () => {
     { key: 'service', label: 'Service', sortable: true, width: 180 },
     { key: 'category', label: 'Category', sortable: true, width: 160 },
     {
-      key: 'status',
+      key: 'chapterName',
+      label: 'Chapter',
+      sortable: true,
+      width: 150,
+      render: (item: AskRow) => <Text style={styles.dateText}>{item.chapterName || '—'}</Text>,
+    },
+    {
+      key: 'statusLabel',
       label: 'Status',
-      width: 140,
-      render: (item: Ask) => {
-        const s = item.status || 'approved';
-        const config = {
-          pending: { label: 'Pending', color: '#F59E0B' },
-          approved: { label: 'Approved', color: '#10B981' },
-          open: { label: 'Approved', color: '#10B981' },
-          rejected: { label: 'Rejected', color: '#EF4444' },
-          closed: { label: 'Closed', color: '#64748B' },
-        }[s] || { label: s, color: '#64748B' };
-
-        return <AdminStatusBadge label={config.label} color={config.color} />;
-      },
+      sortable: true,
+      width: 150,
+      render: (item: AskRow) => (
+        <View>
+          <AdminStatusBadge label={item.statusLabel} color={STATUS_COLORS[item.statusLabel]} />
+          {item.status === 'pending' ? <Text style={styles.approvalHint}>Awaiting approval</Text> : null}
+        </View>
+      ),
     },
     { key: 'description', label: 'Description', width: 220 },
     { key: 'askerName', label: 'Asked By', sortable: true, width: 150 },
@@ -154,14 +322,26 @@ const AdminAsksScreen: React.FC<Props> = () => {
     {
       key: 'actions',
       label: 'Actions',
-      width: 130,
+      width: 150,
       render: (item: Ask) => {
         const isPending = item.status === 'pending';
         return (
           <View style={styles.actions}>
+            <TouchableOpacity
+              accessibilityLabel={`Edit ask ${item.service}`}
+              onPress={(e) => {
+                if (Platform.OS === 'web' && e.stopPropagation) e.stopPropagation();
+                openEdit(item);
+              }}
+              activeOpacity={0.7}
+              style={styles.actionIconBtn}
+            >
+              <Ionicons name="create-outline" size={18} color={colors.accent} />
+            </TouchableOpacity>
             {isPending && (
               <>
                 <TouchableOpacity
+                  accessibilityLabel={`Approve ask ${item.service}`}
                   onPress={(e) => {
                     if (Platform.OS === 'web' && e.stopPropagation) e.stopPropagation();
                     handleApproveAsk(item);
@@ -172,6 +352,7 @@ const AdminAsksScreen: React.FC<Props> = () => {
                   <Ionicons name="checkmark-circle" size={20} color={colors.success} />
                 </TouchableOpacity>
                 <TouchableOpacity
+                  accessibilityLabel={`Reject ask ${item.service}`}
                   onPress={(e) => {
                     if (Platform.OS === 'web' && e.stopPropagation) e.stopPropagation();
                     handleRejectAsk(item);
@@ -204,8 +385,56 @@ const AdminAsksScreen: React.FC<Props> = () => {
 
   return (
     <AdminLayout title="Ask Board" activeScreen="AdminAsks">
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, isCompact && styles.topBarCompact, { zIndex: 20, elevation: 20 }]}>
+        <SearchBar value={search} onChangeText={setSearch} placeholder="Search by service, category, member or chapter..." />
+        <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.md, flexWrap: 'wrap', zIndex: 10 }}>
+          <View style={{ flex: 1, minWidth: 150 }}>
+            <FilterDropdown
+              value={selectedState}
+              options={[{ key: '', label: 'All States' }, ...availableStates]}
+              onSelect={(val) => {
+                setSelectedState(val);
+                setSelectedCity('');
+                setSelectedChapter('');
+              }}
+            />
+          </View>
+          <View style={{ flex: 1, minWidth: 150 }}>
+            <FilterDropdown
+              value={selectedCity}
+              options={[{ key: '', label: 'All Cities' }, ...availableCities]}
+              onSelect={(val) => {
+                setSelectedCity(val);
+                setSelectedChapter('');
+              }}
+            />
+          </View>
+          <View style={{ flex: 1, minWidth: 150 }}>
+            <FilterDropdown
+              value={selectedChapter}
+              options={[{ key: '', label: 'All Chapters' }, ...availableChapters]}
+              onSelect={setSelectedChapter}
+            />
+          </View>
+        </View>
+        <View style={{ marginTop: spacing.md }}>
+          <AdminTimeFilterBar
+            value={timeFilter}
+            onChange={setTimeFilter}
+            customStart={customStartDate}
+            customEnd={customEndDate}
+            onCustomStartChange={setCustomStartDate}
+            onCustomEndChange={setCustomEndDate}
+          />
+        </View>
+      </View>
+
+      <View style={styles.headerRow}>
         <AdminTabFilter tabs={tabs} activeKey={activeTab} onSelect={setActiveTab} />
+        <TouchableOpacity style={styles.exportButton} onPress={handleExportExcel} activeOpacity={0.8}>
+          <Ionicons name="download-outline" size={16} color="#FFFFFF" />
+          <Text style={styles.exportButtonText}>Export Excel</Text>
+        </TouchableOpacity>
       </View>
 
       <AdminDataTable
@@ -266,24 +495,8 @@ const AdminAsksScreen: React.FC<Props> = () => {
               <Text style={styles.detailLabel}>Status</Text>
               <View style={{ marginTop: 4 }}>
                 <AdminStatusBadge
-                  label={
-                    detailAsk.status === 'pending'
-                      ? 'Pending Approval'
-                      : detailAsk.status === 'rejected'
-                      ? 'Rejected'
-                      : detailAsk.status === 'closed'
-                      ? 'Closed'
-                      : 'Approved'
-                  }
-                  color={
-                    detailAsk.status === 'pending'
-                      ? '#F59E0B'
-                      : detailAsk.status === 'rejected'
-                      ? '#EF4444'
-                      : detailAsk.status === 'closed'
-                      ? '#64748B'
-                      : '#10B981'
-                  }
+                  label={detailAsk.status === 'pending' ? 'Pending (awaiting approval)' : askStatusLabel(detailAsk)}
+                  color={STATUS_COLORS[askStatusLabel(detailAsk)]}
                 />
               </View>
             </View>
@@ -364,6 +577,27 @@ const AdminAsksScreen: React.FC<Props> = () => {
       </AdminModal>
 
       <AdminModal
+        visible={!!editAsk}
+        title="Edit Ask"
+        confirmLabel={savingEdit ? 'Saving...' : 'Save'}
+        onConfirm={handleSaveEdit}
+        onCancel={() => {
+          if (!savingEdit) setEditAsk(null);
+        }}
+      >
+        <AdminFormField label="Service *" value={editForm.service} onChangeText={(service) => setEditForm((f) => ({ ...f, service }))} />
+        <AdminFormField label="Category *" value={editForm.category} onChangeText={(category) => setEditForm((f) => ({ ...f, category }))} />
+        <AdminFormField
+          label="Description"
+          value={editForm.description}
+          multiline
+          numberOfLines={4}
+          onChangeText={(description) => setEditForm((f) => ({ ...f, description }))}
+        />
+        {editError ? <Text style={{ color: colors.error, marginTop: spacing.sm }}>{editError}</Text> : null}
+      </AdminModal>
+
+      <AdminModal
         visible={!!deleteModal}
         title="Delete Ask"
         message={`Are you sure you want to remove this ask by ${deleteModal?.askerName}?`}
@@ -381,6 +615,36 @@ export default AdminAsksScreen;
 const styles = StyleSheet.create({
   topBar: {
     marginBottom: ADMIN_LAYOUT.sectionGap,
+  },
+  topBarCompact: {
+    alignItems: 'stretch',
+  },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  exportButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    backgroundColor: colors.success,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: borderRadius.md,
+  },
+  exportButtonText: {
+    ...typography.captionMedium,
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  approvalHint: {
+    ...typography.caption,
+    color: '#B45309',
+    marginTop: 2,
   },
   subtitle: {
     ...typography.body,

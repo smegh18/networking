@@ -403,7 +403,6 @@
     "errorEvent": "Please select an event",
     "name": "Name",
     "namePlaceholder": "Enter full name",
-    "email": "Email",
     "emailPlaceholder": "you@example.com",
     "contactNumber": "Contact Number",
     "contactPlaceholder": "9876543210",
@@ -411,15 +410,12 @@
     "businessNamePlaceholder": "Enter business name",
     "sendInvite": "Send Invite",
     "errorName": "Name is required",
-    "errorEmail": "Email is required",
     "errorEmailInvalid": "Enter a valid email",
     "errorContact": "Contact number is required",
     "errorContactInvalid": "Enter a valid contact number",
     "errorBusinessName": "Business name is required",
     "errorSend": "Failed to send invite. Please try again.",
-    "successTitle": "Invite Sent",
-    "successMessage": "Visitor invite has been sent. Opening WhatsApp to share the event.",
-    "inviteMessage": "You have been invited to the event *{{eventName}}* by *{{inviterName}}*.\n\nEvent link: {{eventLink}}"
+    "emailOptional": "Email (optional)"
   },
   "referrals": {
     "title": "Referrals",

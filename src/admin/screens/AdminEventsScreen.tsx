@@ -6,7 +6,6 @@ import { AdminLayout } from '../components/layout/AdminLayout';
 import { AdminDataTable } from '../components/ui/AdminDataTable';
 import { AdminTabFilter } from '../components/ui/AdminTabFilter';
 import { AdminStatusBadge } from '../components/ui/AdminStatusBadge';
-import { AdminTooltipText } from '../components/ui/AdminTooltipText';
 import { AdminModal } from '../components/ui/AdminModal';
 import { ADMIN_LAYOUT } from '../constants/layout';
 import { colors, typography, spacing, borderRadius } from '../../theme';
@@ -24,6 +23,7 @@ const TYPE_COLORS: Record<string, string> = {
   meeting: '#3B82F6',
   event: '#8B5CF6',
   webinar: '#10B981',
+  training: '#F59E0B',
 };
 
 const AdminEventsScreen: React.FC<Props> = ({ navigation }) => {
@@ -146,6 +146,7 @@ const AdminEventsScreen: React.FC<Props> = ({ navigation }) => {
     { key: 'meeting', label: 'Meetings', count: events.filter((e) => e.type === 'meeting').length },
     { key: 'event', label: 'Events', count: events.filter((e) => e.type === 'event').length },
     { key: 'webinar', label: 'Webinars', count: events.filter((e) => e.type === 'webinar').length },
+    { key: 'training', label: 'Training', count: events.filter((e) => e.type === 'training').length },
   ];
 
   const handleDelete = async () => {
@@ -170,29 +171,37 @@ const AdminEventsScreen: React.FC<Props> = ({ navigation }) => {
       label: 'Title',
       sortable: true,
       width: 220,
-      render: (item: Event) => <AdminTooltipText text={item.title || ''} />,
+      render: (item: Event) => <Text style={styles.cellText}>{item.title || ''}</Text>,
     },
     {
       key: 'type',
       label: 'Type',
       width: 110,
-      render: (item: Event) => (
-        <AdminStatusBadge
-          label={item.type.charAt(0).toUpperCase() + item.type.slice(1)}
-          color={TYPE_COLORS[item.type] || colors.primary}
-        />
-      ),
+      render: (item: Event) => {
+        const eventType = item.type || 'event';
+        return (
+          <AdminStatusBadge
+            label={eventType.charAt(0).toUpperCase() + eventType.slice(1)}
+            color={TYPE_COLORS[eventType] || colors.primary}
+          />
+        );
+      },
     },
     {
       key: 'date',
       label: 'Date',
       sortable: true,
       width: 140,
-      render: (item: Event) => (
-        <Text style={styles.cellText}>
-          {new Date(item.date).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })}
-        </Text>
-      ),
+      render: (item: Event) => {
+        const parsed = item.date ? new Date(item.date) : null;
+        return (
+          <Text style={styles.cellText}>
+            {parsed && !Number.isNaN(parsed.getTime())
+              ? parsed.toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })
+              : '—'}
+          </Text>
+        );
+      },
     },
     { key: 'time', label: 'Time', width: 100 },
     {
@@ -454,10 +463,15 @@ const AdminEventsScreen: React.FC<Props> = ({ navigation }) => {
                     <View style={styles.agendaCardTop}>
                       <View style={{ flex: 1 }}>
                         <View style={styles.agendaBadgesRow}>
-                          <AdminStatusBadge
-                            label={ev.type.charAt(0).toUpperCase() + ev.type.slice(1)}
-                            color={TYPE_COLORS[ev.type] || colors.primary}
-                          />
+                          {(() => {
+                            const evType = ev.type || 'event';
+                            return (
+                              <AdminStatusBadge
+                                label={evType.charAt(0).toUpperCase() + evType.slice(1)}
+                                color={TYPE_COLORS[evType] || colors.primary}
+                              />
+                            );
+                          })()}
                           {ev.status === 'pending' && (
                             <AdminStatusBadge label="Proposal" color="#F59E0B" />
                           )}

@@ -26,15 +26,17 @@ import {
 import { useAdminAuth } from '../hooks/useAdminAuth';
 import { canAdminEditBusinessTransaction } from '../utils/adminRBAC';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAdminUsers } from '../hooks/useAdminUsers';
 import type { AdminStackParamList } from '../types/admin';
 import type { Business, Chapter, User, BusinessType } from '../../types';
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminTransactionForm'>;
 
 const TYPE_OPTIONS: Array<{ key: BusinessType; label: string }> = [
-  { key: 'one_on_one', label: 'B2B / 1-to-1' },
+  { key: 'one_on_one', label: 'B2B' },
   { key: 'referral', label: 'Referral' },
   { key: 'ask_board', label: 'Ask Board' },
+  { key: 'lead', label: 'Leads' },
 ];
 
 const STATUS_OPTIONS: Array<{ key: string; label: string }> = [
@@ -51,7 +53,7 @@ const AdminTransactionFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const { isGlobalAdmin, user: adminUser } = useAdminAuth();
   const isSuperAdmin = canAdminEditBusinessTransaction(adminUser, isGlobalAdmin);
 
-  const { items: allUsers } = useRealtimeCollection<User>('users', 'uid');
+  const { items: allUsers } = useAdminUsers();
   const { items: allChapters } = useRealtimeCollection<Chapter>('chapters');
 
   const [transaction, setTransaction] = useState<Business | null>(null);
@@ -307,7 +309,9 @@ const AdminTransactionFormScreen: React.FC<Props> = ({ navigation, route }) => {
               </View>
               <View style={styles.infoItem}>
                 <Text style={styles.infoLabel}>Type:</Text>
-                <Text style={styles.infoValue}>{transaction?.type || '-'}</Text>
+                <Text style={styles.infoValue}>
+                  {TYPE_OPTIONS.find((t) => t.key === transaction?.type)?.label || transaction?.type || '-'}
+                </Text>
               </View>
             </View>
           )}

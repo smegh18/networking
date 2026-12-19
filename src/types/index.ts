@@ -99,6 +99,10 @@ export interface User {
   /** Set true once the user finishes registration. */
   profileComplete?: boolean;
   pushToken?: string;
+  /** Push notifications switched off in Settings. */
+  pushOptOut?: boolean;
+  /** Members this member blocked: uid -> name (listed in Settings to unblock). */
+  blockedUids?: Record<string, string>;
   /** Build last seen running for this member: app version, OTA update id, platform. */
   client?: { v?: string; u?: string; p?: string };
   createdAt: string;
@@ -174,7 +178,7 @@ export interface Event {
   organizerName: string;
   chapterId: string;
   chapterIds?: string[];
-  type: 'meeting' | 'event' | 'webinar';
+  type: 'meeting' | 'event' | 'webinar' | 'training';
   status?: 'approved' | 'pending' | 'rejected' | 'published' | 'cancelled';
   submittedByUid?: string;
   submittedByName?: string;
@@ -282,6 +286,8 @@ export interface GameTournament {
   titleSponsorAdId?: string;
   commissionerUids?: string[];
   rules?: string;
+  /** When true, members see only their own team's score in the app. */
+  hideOtherTeamScores?: boolean;
   createdAt: string;
 }
 
@@ -305,6 +311,8 @@ export interface GameTeam {
   eliminationBonus?: number;
   isEliminated?: boolean;
   eliminatedAt?: string;
+  /** Where each member went when this team was eliminated, and the points they had earned for it. */
+  movedMembers?: { memberUid: string; targetTeamId: string; targetTeamName: string; points?: number }[];
   createdAt?: string;
 }
 
@@ -318,6 +326,9 @@ export interface GameTwist {
   createdBy: string;
   status: 'draft' | 'published';
   createdAt: string;
+  /** Set when the twist is first published; admin list sorts by this (newest first). */
+  publishedAt?: string;
+  updatedAt?: string;
 }
 
 export interface GameTwistEntry {
@@ -373,7 +384,8 @@ export interface DashboardStats {
   businessReceivedAmount?: number;
 }
 
-export type BusinessType = 'ask_board' | 'one_on_one' | 'referral';
+/** lead: business received from anyone, including people outside the app (no member giver). */
+export type BusinessType = 'ask_board' | 'one_on_one' | 'referral' | 'lead';
 
 export interface Business {
   id: string;
@@ -429,6 +441,19 @@ export interface Ask {
   status?: 'open' | 'closed' | 'pending' | 'approved' | 'rejected';
 }
 
+export interface ContentReport {
+  id: string;
+  targetType: 'ask' | 'member';
+  targetId: string;
+  targetUid: string;
+  targetName: string;
+  reason: string;
+  reporterUid: string;
+  status: 'open' | 'resolved';
+  createdAt: string;
+  resolvedAt?: string;
+}
+
 export interface BusinessConfig {
   businessCategories: string[];
   servicesByCategory: Record<string, string[]>;
@@ -470,6 +495,7 @@ export type MoreStackParamList = {
   ReferralStatus: undefined;
   GiveDirectReferral: undefined;
   Settings: undefined;
+  LanguageSettings: undefined;
   GameScreen: undefined;
   SubmitEvent: undefined;
 };

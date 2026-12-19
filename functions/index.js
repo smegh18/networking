@@ -865,6 +865,62 @@ exports.deleteIncompleteRegistration = functions
   });
 
 /** Keeps the dashboard totals current whenever a business record is added, changed or removed. */
+const { SHARED, OWNED, buildAccountDeletion } = require('./lib/accountDeletion');
+
+/**
+ * Callable: deleteMyAccount
+ * A member permanently deletes their own account (App Store guideline 5.1.1(v)). Their profile, asks,
+ * notifications and uploads are removed; records shared with other members stay without their name.
+ */
+exports.deleteMyAccount = functions
+  .region('us-central1')
+  .runWith({ timeoutSeconds: 300, memory: '512MB' })
+  .https.onCall(async (_data, context) => {
+    if (!context.auth || !context.auth.uid) {
+      throw new functions.https.HttpsError('unauthenticated', 'Sign in required.');
+    }
+    const uid = String(context.auth.uid);
+    const val = async (path) => (await RTDB.ref(path).once('value')).val();
+
+    const links = (await val('authLinks')) || {};
+    const key = String(links[uid] || uid);
+    const uids = Array.from(new Set([uid, key, ...Object.keys(links).filter((a) => links[a] === key)]));
+    const profile = (await val(`users/${key}`)) || {};
+    if (profile.role === 'admin' || profile.role === 'superadmin') {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'Admin accounts cannot be deleted here. Ask another admin to remove your admin role first.',
+      );
+    }
+
+    // Files first: if this fails nothing else is lost and the member can try again.
+    for (const name of ['bbcn-networking.firebasestorage.app', 'bbcn-networking.appspot.com']) {
+      for (const id of uids) {
+        try {
+          await admin.storage().bucket(name).deleteFiles({ prefix: `profiles/${id}/` });
+        } catch (e) {
+          if (!e || e.code !== 404) throw e; // the client uploads to whichever bucket exists
+        }
+      }
+    }
+
+    const db = {};
+    const paths = new Set([...Object.keys(SHARED), ...Object.keys(OWNED)]);
+    await Promise.all([...paths].map(async (path) => { db[path] = await val(path); }));
+    await RTDB.ref().update(buildAccountDeletion(db, uids, profile));
+    if (profile.email) {
+      await FIRESTORE.collection('emailOtps').doc(sanitizeEmailForDocId(profile.email)).delete();
+    }
+    for (const id of uids) {
+      try {
+        await AUTH.deleteUser(id);
+      } catch (e) {
+        if (!e || e.code !== 'auth/user-not-found') throw e;
+      }
+    }
+    return { success: true };
+  });
+
 exports.onBusinessWriteStats = functions.region('us-central1').database.ref('/business/{businessId}').onWrite(async () => {
   await writeBusinessStats();
   return null;
@@ -1022,6 +1078,7 @@ exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun
 // The scoring rules live in src/services/firebase/scoringEngine.ts; functions/engine is its
 // compiled copy (npm run build:engine). Clients only compute scores for display.
 const { computeTournamentScores, isTeamInTournament, LEGACY_TOURNAMENT_ID } = require('./engine/scoringEngine');
+const { pickEliminations } = require('./lib/elimination');
 
 const SCORE_PATHS = {
   teams: 'gameTeams', users: 'users', meetings: 'meetings', business1: 'business',
@@ -1049,33 +1106,48 @@ async function requireAdmin(context) {
   return uid;
 }
 
-/** Moves members of `team` round-robin into `survivors` and splits its points evenly as eliminationBonus. */
-function redistributeTeam(team, survivors, updates, now) {
-  const pointsPerTeam = survivors.length ? Math.floor(Math.max(0, team.points || 0) / survivors.length) : 0;
+/**
+ * Team elimination or deletion: members are dealt round-robin into `survivors` and each keeps their
+ * original join date, so all their activity (and its points) counts for the team they move to.
+ * Only the team's own bonus (not tied to any member) is split among the receiving teams.
+ */
+async function moveMembersWithPoints(team, survivors, updates) {
   const members = Array.from(new Set(team.memberUids || []));
   const distributed = [];
-  survivors.forEach((t, index) => {
-    updates[`gameTeams/${t.id}/points`] = (t.points || 0) + pointsPerTeam;
-    updates[`gameTeams/${t.id}/eliminationBonus`] = (t.eliminationBonus || 0) + pointsPerTeam;
-    const roster = [...(t.memberUids || [])];
-    members.forEach((uid, i) => {
-      if (i % survivors.length !== index) return;
-      if (!roster.includes(uid)) roster.push(uid);
-      distributed.push({ memberUid: uid, targetTeamId: t.id, targetTeamName: t.name });
-      updates[`users/${uid}/gameTeamId`] = t.id;
-      // Fresh join date: the old team's points were split evenly, members must not carry them too.
-      updates[`users/${uid}/gameJoinedAt`] = now;
-      updates[`gameTeams/${t.id}/memberJoinedAt/${uid}`] = now;
-    });
-    updates[`gameTeams/${t.id}/memberUids`] = roster;
-  });
   if (!survivors.length) {
     members.forEach((uid) => {
       updates[`users/${uid}/gameTeamId`] = null;
       updates[`users/${uid}/gameJoinedAt`] = null;
     });
+    return { pointsPerTeam: 0, distributed };
   }
-  return { pointsPerTeam, distributed };
+  const joinedAt = {};
+  await Promise.all(members.map(async (uid) => {
+    const own = (await RTDB.ref(`users/${uid}/gameJoinedAt`).once('value')).val();
+    joinedAt[uid] = own || (team.memberJoinedAt && team.memberJoinedAt[uid]) || team.createdAt || new Date().toISOString();
+  }));
+  const receiving = new Set();
+  survivors.forEach((t, index) => {
+    const roster = [...(t.memberUids || [])];
+    members.forEach((uid, i) => {
+      if (i % survivors.length !== index) return;
+      if (!roster.includes(uid)) roster.push(uid);
+      receiving.add(t.id);
+      distributed.push({ memberUid: uid, targetTeamId: t.id, targetTeamName: t.name });
+      updates[`users/${uid}/gameTeamId`] = t.id;
+      updates[`users/${uid}/gameJoinedAt`] = joinedAt[uid];
+      updates[`gameTeams/${t.id}/memberJoinedAt/${uid}`] = joinedAt[uid];
+    });
+    updates[`gameTeams/${t.id}/memberUids`] = roster;
+  });
+  const bonus = Math.max(0, Number(team.eliminationBonus) || 0);
+  const bonusPerTeam = receiving.size ? Math.floor(bonus / receiving.size) : 0;
+  if (bonusPerTeam > 0) {
+    survivors.filter((t) => receiving.has(t.id)).forEach((t) => {
+      updates[`gameTeams/${t.id}/eliminationBonus`] = (t.eliminationBonus || 0) + bonusPerTeam;
+    });
+  }
+  return { pointsPerTeam: bonusPerTeam, distributed };
 }
 
 async function loadTeams() {
@@ -1083,7 +1155,7 @@ async function loadTeams() {
   return Object.keys(val).map((id) => ({ ...val[id], id }));
 }
 
-/** Eliminates the lowest active team if the tournament deadline has passed. Lock is atomic. */
+/** Eliminates the lowest active team of each chapter if the tournament deadline has passed. Lock is atomic. */
 async function processEliminationIfDue(tournamentId) {
   const tRef = RTDB.ref(`gameTournaments/${tournamentId}`);
   const tourney = (await tRef.once('value')).val();
@@ -1098,24 +1170,31 @@ async function processEliminationIfDue(tournamentId) {
 
     await recalculateAndWriteScores(); // eliminate on current totals
     // Only this tournament's teams compete (legacy teams without tournamentId belong to the legacy cup only).
-    const active = (await loadTeams()).filter((t) => !t.isEliminated && isTeamInTournament(t, tournamentId));
-    if (active.length <= 1) return null;
-    active.sort((a, b) => (a.points || 0) - (b.points || 0));
-    const [eliminated, ...survivors] = active;
+    const rounds = pickEliminations((await loadTeams()).filter((t) => isTeamInTournament(t, tournamentId)));
+    if (!rounds.length) return null;
 
     const now = new Date().toISOString();
+    const names = rounds.map((r) => r.eliminated.name).join(', ');
     const updates = {
-      [`gameTeams/${eliminated.id}/isEliminated`]: true,
-      [`gameTeams/${eliminated.id}/eliminatedAt`]: now,
-      [`gameTeams/${eliminated.id}/memberUids`]: [],
       // Clear the deadline so elimination only occurs when admin sets a new custom deadline (no auto weekly cycle)
       [`gameTournaments/${tournamentId}/weeklyEliminationDeadline`]: null,
-      [`gameTournaments/${tournamentId}/lastEliminatedTeamName`]: eliminated.name,
+      [`gameTournaments/${tournamentId}/lastEliminatedTeamName`]: names,
       [`gameTournaments/${tournamentId}/lastEliminatedAt`]: now,
     };
-    redistributeTeam(eliminated, survivors, updates, now);
+    // One team per chapter; its members move to that chapter's surviving teams and take their points along.
+    for (const { eliminated, survivors } of rounds) {
+      updates[`gameTeams/${eliminated.id}/isEliminated`] = true;
+      updates[`gameTeams/${eliminated.id}/eliminatedAt`] = now;
+      updates[`gameTeams/${eliminated.id}/memberUids`] = [];
+      // Kept on the eliminated team so admins can see who went where and with how many points.
+      const moved = (await moveMembersWithPoints(eliminated, survivors, updates)).distributed;
+      await Promise.all(moved.map(async (m) => {
+        m.points = Number((await RTDB.ref(`users/${m.memberUid}/gamePoints`).once('value')).val()) || 0;
+      }));
+      updates[`gameTeams/${eliminated.id}/movedMembers`] = moved;
+    }
     await RTDB.ref().update(updates);
-    return eliminated.name;
+    return names;
   } finally {
     await tRef.child('eliminationLock').remove();
   }
@@ -1187,7 +1266,8 @@ exports.deleteTeamAndRedistribute = functions.region('us-central1').https.onCall
   if (team.sponsorUid && !(team.memberUids || []).includes(team.sponsorUid)) {
     updates[`users/${team.sponsorUid}/gameTeamId`] = null;
   }
-  const { pointsPerTeam, distributed } = redistributeTeam(team, survivors, updates, new Date().toISOString());
+  // Deletion (unlike elimination): points travel with each member to the team they join.
+  const { pointsPerTeam, distributed } = await moveMembersWithPoints(team, survivors, updates);
   await RTDB.ref().update(updates);
   await recalculateAndWriteScores();
   return {

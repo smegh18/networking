@@ -127,6 +127,7 @@ export const AskBoard: React.FC<AskBoardProps> = ({ onGiveReferral, onSchedule }
   const filteredAsks = useMemo(() => {
     let items = asks.filter((a) => {
       if (a.status === 'closed' || a.status === 'rejected') return false;
+      if (currentUser?.blockedUids?.[a.askerUid]) return false;
       if (a.status === 'pending') {
         return !!currentUser?.uid && a.askerUid === currentUser.uid;
       }
@@ -158,7 +159,7 @@ export const AskBoard: React.FC<AskBoardProps> = ({ onGiveReferral, onSchedule }
     }
 
     return [...items].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-  }, [asks, searchQuery, selectedCategory, selectedSubcategory, selectedChapter, userByUid]);
+  }, [asks, searchQuery, selectedCategory, selectedSubcategory, selectedChapter, userByUid, currentUser?.uid, currentUser?.blockedUids]);
 
   // Reset subcategory when category changes/clears.
   React.useEffect(() => {

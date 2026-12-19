@@ -18,6 +18,7 @@ import { colors, typography, spacing, borderRadius, layout, breakpoints, shadows
 import type { DashboardStackParamList, User } from '../../types';
 import { normalizeText, normalizeTextLower } from '../../utils/helpers';
 import { createAppNotification } from '../../utils/notifications';
+import { isSelfReferral, showSelfReferralDialog } from '../../utils/selfReferral';
 
 type Props = StackScreenProps<DashboardStackParamList, 'GiveDirectReferral'>;
 const isWeb = Platform.OS === 'web';
@@ -143,6 +144,10 @@ const GiveDirectReferralScreen: React.FC<Props> = ({ navigation }) => {
 
   const handleSubmit = async () => {
     if (!validate()) return;
+    if (isSelfReferral({ name: referenceName, phone: referencePhone }, currentUser)) {
+      showSelfReferralDialog();
+      return;
+    }
     setIsSubmitting(true);
     try {
       const finalContactName = referenceName.trim();

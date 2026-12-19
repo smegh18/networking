@@ -11,6 +11,7 @@ import AdminEventAttendanceListScreen from '../screens/AdminEventAttendanceListS
 import AdminEventFormScreen from '../screens/AdminEventFormScreen';
 import AdminEventAttendanceScreen from '../screens/AdminEventAttendanceScreen';
 import AdminReferralsScreen from '../screens/AdminReferralsScreen';
+import AdminB2BMeetingsScreen from '../screens/AdminB2BMeetingsScreen';
 import AdminAdsScreen from '../screens/AdminAdsScreen';
 import AdminAdFormScreen from '../screens/AdminAdFormScreen';
 import AdminAsksScreen from '../screens/AdminAsksScreen';
@@ -20,6 +21,7 @@ import AdminTransactionScreen from '../screens/AdminTransactionScreen';
 import AdminTransactionFormScreen from '../screens/AdminTransactionFormScreen';
 import AdminUserDetailsScreen from '../screens/AdminUserDetailsScreen';
 import AdminCategoryRequestsScreen from '../screens/AdminCategoryRequestsScreen';
+import AdminReportsScreen from '../screens/AdminReportsScreen';
 import AdminCreateMediaScreen from '../screens/AdminCreateMediaScreen';
 import AdminGameScreen from '../screens/AdminGameScreen';
 
@@ -38,6 +40,7 @@ export const AdminNavigator: React.FC = () => (
     <Stack.Screen name="AdminEventForm" component={AdminEventFormScreen} />
     <Stack.Screen name="AdminEventAttendance" component={AdminEventAttendanceScreen} />
     <Stack.Screen name="AdminReferrals" component={AdminReferralsScreen} />
+    <Stack.Screen name="AdminB2BMeetings" component={AdminB2BMeetingsScreen} />
     <Stack.Screen name="AdminTransactions" component={AdminTransactionScreen} />
     <Stack.Screen name="AdminTransactionForm" component={AdminTransactionFormScreen} />
     <Stack.Screen name="AdminAds" component={AdminAdsScreen} />
@@ -45,6 +48,7 @@ export const AdminNavigator: React.FC = () => (
     <Stack.Screen name="AdminAsks" component={AdminAsksScreen} />
     <Stack.Screen name="AdminBusinessConfig" component={AdminBusinessConfigScreen} />
     <Stack.Screen name="AdminCategoryRequests" component={AdminCategoryRequestsScreen} />
+    <Stack.Screen name="AdminReports" component={AdminReportsScreen} />
     <Stack.Screen name="AdminNotifications" component={AdminNotificationsScreen} />
     <Stack.Screen name="AdminCreateMedia" component={AdminCreateMediaScreen} />
     <Stack.Screen name="AdminGame" component={AdminGameScreen} />

@@ -9,6 +9,8 @@ import { colors, typography, spacing, borderRadius } from '../../theme';
 import { getBusinessConfigAdmin, updateBusinessConfigAdmin } from '../services/adminFirestore';
 import type { AdminStackParamList } from '../types/admin';
 import type { BusinessConfig } from '../../types';
+import { Ionicons } from '@expo/vector-icons';
+import { downloadExcelSpreadsheet, type ExcelColumn } from '../../utils/excelExport';
 
 type Props = StackScreenProps<AdminStackParamList, 'AdminBusinessConfig'>;
 
@@ -102,6 +104,28 @@ const AdminBusinessConfigScreen: React.FC<Props> = ({ navigation }) => {
 
   const categoryOptions = categories.map((category) => ({ key: category, label: category }));
 
+  // One row per cluster + category (a cluster with no categories still gets a row); exports what is on screen.
+  const handleExportExcel = async () => {
+    type Row = { cluster: string; category: string; tags: string };
+    const rows: Row[] = categories.flatMap((cluster) => {
+      const tags = (tagsByCategory[cluster] || []).join(', ');
+      const list = servicesByCategory[cluster] || [];
+      return list.length ? list.map((category) => ({ cluster, category, tags })) : [{ cluster, category: '', tags }];
+    });
+    const columns: ExcelColumn<Row>[] = [
+      { header: 'Business Cluster', key: 'cluster', getValue: (r) => r.cluster },
+      { header: 'Category', key: 'category', getValue: (r) => r.category },
+      { header: 'Cluster Tags', key: 'tags', getValue: (r) => r.tags },
+    ];
+    await downloadExcelSpreadsheet({
+      filename: `BBCN_Business_Categories_${new Date().toISOString().slice(0, 10)}.xls`,
+      sheetName: 'Business Categories',
+      title: 'BBCN Brahmin Business Connect - Business Clusters & Categories',
+      columns,
+      data: rows,
+    });
+  };
+
   return (
     <AdminLayout
       title="Business Categories"
@@ -110,9 +134,20 @@ const AdminBusinessConfigScreen: React.FC<Props> = ({ navigation }) => {
       onBack={() => navigation.goBack()}
     >
       <ScrollView style={styles.container}>
-        <Text style={styles.hint}>
-          Manage business clusters and their categories used across the app.
-        </Text>
+        <View style={styles.headerRow}>
+          <Text style={[styles.hint, { flex: 1, marginBottom: 0 }]}>
+            Manage business clusters and their categories used across the app.
+          </Text>
+          <TouchableOpacity
+            style={styles.exportButton}
+            onPress={handleExportExcel}
+            disabled={loading || categories.length === 0}
+            accessibilityRole="button"
+          >
+            <Ionicons name="download-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.exportButtonText}>Export Excel</Text>
+          </TouchableOpacity>
+        </View>
 
         <AdminChipsInput
           label="Business Clusters"
@@ -160,6 +195,27 @@ const styles = StyleSheet.create({
     ...typography.bodySmall,
     color: colors.textSecondary,
     marginBottom: ADMIN_LAYOUT.elementGap,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginBottom: ADMIN_LAYOUT.elementGap,
+    flexWrap: 'wrap',
+  },
+  exportButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    backgroundColor: colors.success,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: borderRadius.md,
+  },
+  exportButtonText: {
+    ...typography.captionMedium,
+    color: '#FFFFFF',
+    fontWeight: '600',
   },
   divider: {
     height: 1,

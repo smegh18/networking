@@ -18,6 +18,7 @@ import { AdminFormField, AdminDropdownField } from '../components/ui/AdminFormFi
 import { Button } from '../../components/ui/Button';
 import { colors, spacing, typography, borderRadius } from '../../theme';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
+import { useAdminUsers } from '../hooks/useAdminUsers';
 import { User, Chapter } from '../../types';
 
 // Web specific downloading
@@ -51,7 +52,7 @@ const AdminCreateMediaScreen: React.FC<Props> = ({ navigation }) => {
   const [selectedTemplate, setSelectedTemplate] = useState<TemplateType | null>(null);
   const [selectedUserId, setSelectedUserId] = useState('');
 
-  const { items: users } = useRealtimeCollection<User>('users', 'uid');
+  const { items: users } = useAdminUsers();
   const { items: chapters } = useRealtimeCollection<Chapter>('chapters');
 
   // History state

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { View, Text, StyleSheet, Alert, Linking, FlatList, Image } from 'react-native';
+import { View, Text, StyleSheet, Alert, Linking, FlatList, Image, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StackScreenProps } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,6 +18,8 @@ import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useUserProfile } from '../../hooks/useMemberData';
 import { useAuthStore } from '../../stores/authStore';
 import { getChapterName } from '../../utils/chapter';
+import { saveToContacts } from '../../services/contacts';
+import { ReportBlockButton } from '../../components/ui/ReportBlockButton';
 import { openWhatsApp, openWhatsAppShare } from '../../utils/helpers';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import type { NetworkStackParamList, Chapter } from '../../types';
@@ -60,11 +62,17 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
     await openWhatsAppShare(phone, `Hello ${user.name}, connecting with you via Brahmin Business Connect (BBCN).`);
   };
 
-  const handleSaveNumber = () => {
-    Alert.alert(
-      t('profile.contactSaved', 'Contact Saved'),
-      t('profile.contactSavedMessage', 'Business contact has been saved.'),
-    );
+  const handleSaveNumber = async () => {
+    if (!user) return;
+    try {
+      if (!(await saveToContacts(user))) return;
+      Alert.alert(
+        t('profile.contactSaved', 'Contact Saved'),
+        t('profile.contactSavedMessage', 'Business contact has been saved.'),
+      );
+    } catch (err) {
+      Alert.alert(t('common.error', 'Error'), err instanceof Error ? err.message : '');
+    }
   };
 
   const renderPhotoCarousel = () => {
@@ -99,6 +107,16 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
   return (
     <ScreenWrapper>
       <Header title={t('network.businessProfile')} onBack={() => navigation.goBack()} />
+
+      <View style={styles.reportRow}>
+        <ReportBlockButton
+          targetType="member"
+          targetId={user.uid}
+          targetUid={user.uid}
+          targetName={user.name}
+          onBlocked={() => navigation.goBack()}
+        />
+      </View>
 
       <ProfileHeader user={user} chapterName={chapterName} />
 
@@ -208,14 +226,16 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
             size="md"
             style={styles.connectButton}
           />
-          <Button
-            title={t('network.saveNumber', 'Save Number')}
-            onPress={handleSaveNumber}
-            icon="person-add-outline"
-            variant="outline"
-            size="md"
-            style={styles.connectButton}
-          />
+          {Platform.OS !== 'web' ? (
+            <Button
+              title={t('network.saveNumber', 'Save Number')}
+              onPress={handleSaveNumber}
+              icon="person-add-outline"
+              variant="outline"
+              size="md"
+              style={styles.connectButton}
+            />
+          ) : null}
         </View>
       </Section>
     </ScreenWrapper>
@@ -225,6 +245,10 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
 export default BusinessProfileScreen;
 
 const styles = StyleSheet.create({
+  reportRow: {
+    alignItems: 'flex-end',
+    paddingHorizontal: spacing.md,
+  },
   infoRow: {
     flexDirection: 'row',
     alignItems: 'center',
