@@ -70,4 +70,5 @@ export type AdminStackParamList = {
   AdminReports: undefined;
   AdminCreateMedia: undefined;
   AdminGame: undefined;
+  AdminWallet: undefined;
 };

@@ -148,7 +148,9 @@ export const AdminUserMemberActivity: React.FC<Props> = ({
           meta: formatActivityTime(scheduledAt),
           icon: "people-outline" as const,
           accentColor: colors.info,
-          points: POINT_VALUES.oneOnOneMeeting,
+          // Same rule as the member's total: only meetings that happened earn points.
+          points:
+            meeting.status === "accepted" || meeting.status === "completed" ? POINT_VALUES.oneOnOneMeeting : 0,
           onDelete: async () => {
             await deleteMeeting(meeting.id);
           },
@@ -179,7 +181,7 @@ export const AdminUserMemberActivity: React.FC<Props> = ({
           kind: isGiven ? ("referral_given" as const) : ("referral_received" as const),
           occurredAt: referral.createdAt,
           title: `${isGiven ? "Reference given" : "Reference received"}${amountText ? ` • ${amountText}` : ""}`,
-          summary: `${isGiven ? "Business given to" : "Business received from"} ${otherPerson}`,
+          summary: `${isGiven ? "Reference given to" : "Reference received from"} ${otherPerson}`,
           meta: `${formatActivityTime(referral.createdAt)}${referral.contactName ? ` • Contact: ${referral.contactName}` : ""}`,
           icon: isGiven ? ("arrow-up-circle-outline" as const) : ("arrow-down-circle-outline" as const),
           accentColor: isGiven ? colors.secondary : colors.accent,
@@ -190,24 +192,56 @@ export const AdminUserMemberActivity: React.FC<Props> = ({
         };
       });
 
+    // Business points come from the member's running total (50 per full ₹50k of approved business
+    // given), so each entry shows what it added to that total, oldest first. Mirrors buildMemberPointsSummary.
+    const businessPoints: Record<string, number> = {};
+    const isApproved = (b: Business) => !b.status || b.status === "approved";
+    const businessTime = (b: Business) => String(b.date || b.createdAt || "");
+    let givenTotal = 0;
+    businessEntries
+      .filter((b) => (b.givenById === user.uid || (b.type === "referral" && b.referredById === user.uid)) && isApproved(b))
+      .sort((a, b) => businessTime(a).localeCompare(businessTime(b)))
+      .forEach((b) => {
+        const before = Math.floor(givenTotal / 50000);
+        givenTotal += b.amount || 0;
+        businessPoints[b.id] = (Math.floor(givenTotal / 50000) - before) * 50;
+      });
+    // An ask closed with business earns its points once, on the first approved entry for that ask.
+    const closedAsks = new Set<string>();
+    businessEntries
+      .filter((b) => b.givenToId === user.uid && b.type === "ask_board" && b.askId && b.status === "approved")
+      .sort((a, b) => businessTime(a).localeCompare(businessTime(b)))
+      .forEach((b) => {
+        if (closedAsks.has(b.askId!)) return;
+        closedAsks.add(b.askId!);
+        businessPoints[b.id] = (businessPoints[b.id] || 0) + POINT_VALUES.askClosed;
+      });
+
     const businessActivities = businessEntries
-      .filter((b) => b.givenById === user.uid || b.givenToId === user.uid)
+      .filter(
+        (b) =>
+          b.givenById === user.uid ||
+          b.givenToId === user.uid ||
+          (b.type === "referral" && b.referredById === user.uid),
+      )
       .map((b) => {
         const isGiven = b.givenById === user.uid;
-        const directionLabel = isGiven ? "given" : "received";
+        // A deal between two other people that this member referred: it counts toward their business total.
+        const isReferred = !isGiven && b.givenToId !== user.uid;
+        const directionLabel = isGiven ? "given" : isReferred ? "referred" : "received";
         const otherPerson = isGiven ? b.givenToName : b.givenByName;
         const amountText = formatCurrency(b.amount || 0);
 
         return {
           id: `business_${b.id}_${directionLabel}`,
-          kind: isGiven ? ("business_given" as const) : ("business_received" as const),
+          kind: isGiven || isReferred ? ("business_given" as const) : ("business_received" as const),
           occurredAt: b.date || b.createdAt || new Date(0).toISOString(),
-          title: `Business ${isGiven ? "given" : "received"} • ${amountText}`,
-          summary: `${isGiven ? "Business given to" : "Business received from"} ${otherPerson}\nStatus: ${formatLabel(b.status || "pending")}`,
+          title: `Business ${directionLabel} • ${amountText}`,
+          summary: `${isReferred ? `Referred by this member: ${b.givenByName || "Outside party"} gave business to ${b.givenToName || "Member"}` : `${isGiven ? "Business given to" : "Business received from"} ${otherPerson}`}\nStatus: ${formatLabel(b.status || "pending")}`,
           meta: formatActivityTime(b.date || b.createdAt || new Date(0).toISOString()),
-          icon: isGiven ? ("arrow-up-circle-outline" as const) : ("arrow-down-circle-outline" as const),
-          accentColor: isGiven ? colors.success : colors.accent,
-          points: 0,
+          icon: isGiven || isReferred ? ("arrow-up-circle-outline" as const) : ("arrow-down-circle-outline" as const),
+          accentColor: isGiven || isReferred ? colors.success : colors.accent,
+          points: businessPoints[b.id] || 0,
         };
       });
 

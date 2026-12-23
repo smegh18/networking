@@ -517,6 +517,19 @@ function computeTournamentScores(raw, now = Date.now()) {
         }
     });
     const memberBreakdowns = {};
+    // A completed tournament's scores freeze at its end date: nothing after it counts for its teams' members.
+    const frozenAt = {};
+    allTeams.forEach((team) => {
+        const t = rawTourney[team.tournamentId || exports.LEGACY_TOURNAMENT_ID];
+        const end = t?.status === 'completed' && t.endDate ? new Date(t.endDate).getTime() : NaN;
+        if (Number.isNaN(end))
+            return;
+        Object.keys(userTeamMap).forEach((uid) => {
+            if (userTeamMap[uid] === team)
+                frozenAt[uid] = end;
+        });
+    });
+    const counts = (m, t) => t >= m.joinedAtTimestamp && t <= (frozenAt[m.uid] ?? Infinity);
     // Initialize breakdown for all active users
     allUsers.forEach((u) => {
         // A user is ONLY on a team if their UID is present in that team's official member list
@@ -621,7 +634,7 @@ function computeTournamentScores(raw, now = Date.now()) {
             meetingLabel = 'Cross Team B-2-B';
             basePts = exports.B2B_CROSS_TEAM_POINTS;
         }
-        if (req && req.teamId && actTime >= req.joinedAtTimestamp) {
+        if (req && req.teamId && counts(req, actTime)) {
             const pts = Math.round(basePts * req.multiplier);
             req.r2rCount += 1;
             req.r2rPoints += pts;
@@ -643,7 +656,7 @@ function computeTournamentScores(raw, now = Date.now()) {
                 deletePath: `meetings/${m.id}`,
             });
         }
-        if (rec && rec.teamId && actTime >= rec.joinedAtTimestamp) {
+        if (rec && rec.teamId && counts(rec, actTime)) {
             const pts = Math.round(basePts * rec.multiplier);
             rec.r2rCount += 1;
             rec.r2rPoints += pts;
@@ -678,7 +691,7 @@ function computeTournamentScores(raw, now = Date.now()) {
         if (!isReferralBiz) {
             // Inside Business Deals (By B-2-B, Leads, Ask)
             const giver = memberBreakdowns[b.givenById];
-            if (giver && giver.teamId && actTime >= giver.joinedAtTimestamp) {
+            if (giver && giver.teamId && counts(giver, actTime)) {
                 const pts = calculateInsideBusinessPoints(amount, giver.multiplier);
                 const basePts = calculateInsideBusinessPoints(amount, 1.0);
                 giver.businessGivenAmount += amount;
@@ -710,7 +723,7 @@ function computeTournamentScores(raw, now = Date.now()) {
             const linkedRef = b.referralId ? rawReferrals[b.referralId] : undefined;
             const refGiverId = b.referredById || (linkedRef ? linkedRef.giverId : b.givenById);
             const refGiver = memberBreakdowns[refGiverId];
-            if (refGiver && refGiver.teamId && actTime >= refGiver.joinedAtTimestamp) {
+            if (refGiver && refGiver.teamId && counts(refGiver, actTime)) {
                 const pts = calculateReferenceBusinessPoints(amount, refGiver.multiplier);
                 const basePts = calculateReferenceBusinessPoints(amount, 1.0);
                 refGiver.refBusinessAmount += amount;
@@ -746,7 +759,7 @@ function computeTournamentScores(raw, now = Date.now()) {
         const actTime = getActivityTimestamp(r);
         const dateStr = r.createdAt || 'N/A';
         const giver = memberBreakdowns[r.giverId];
-        if (giver && giver.teamId && actTime >= giver.joinedAtTimestamp) {
+        if (giver && giver.teamId && counts(giver, actTime)) {
             giver.referralsCount += 1;
             // 1. Referral Given: +100 base points (scaled by role multiplier)
             // Awarded when a referral is given
@@ -812,7 +825,7 @@ function computeTournamentScores(raw, now = Date.now()) {
         const actTime = getActivityTimestamp(v);
         const dateStr = v.createdAt || 'N/A';
         const inviter = memberBreakdowns[v.inviterUid];
-        if (inviter && inviter.teamId && actTime >= inviter.joinedAtTimestamp) {
+        if (inviter && inviter.teamId && counts(inviter, actTime)) {
             // 2,000 per attended visitor; induction points come only from the new member's
             // sponsoredByUid (step 5), so they are not awarded twice.
             const pts = calculateVisitorPoints({ multiplier: inviter.multiplier });
@@ -848,7 +861,7 @@ function computeTournamentScores(raw, now = Date.now()) {
             const sponsor = memberBreakdowns[u.sponsoredByUid];
             const actTime = getActivityTimestamp(u);
             const dateStr = u.createdAt || 'N/A';
-            if (sponsor.teamId && actTime >= sponsor.joinedAtTimestamp) {
+            if (sponsor.teamId && counts(sponsor, actTime)) {
                 const induction = getInductionBase(u, allVisitors, eventDates);
                 const pts = Math.round(induction.base * sponsor.multiplier);
                 sponsor.inductionsCount += 1;
@@ -882,7 +895,7 @@ function computeTournamentScores(raw, now = Date.now()) {
             if (member && member.teamId) {
                 const actTime = getActivityTimestamp(record) || getActivityTimestamp(ev);
                 const dateStr = record.recordedAt || ev.date || ev.createdAt || 'N/A';
-                if (actTime >= member.joinedAtTimestamp) {
+                if (counts(member, actTime)) {
                     const scoring = calculateChapterMeetingPoints({
                         status: record.status,
                         recordedAt: record.recordedAt,
@@ -930,7 +943,7 @@ function computeTournamentScores(raw, now = Date.now()) {
             return;
         const audience = eventAudienceChapterIds(ev);
         Object.values(memberBreakdowns).forEach((member) => {
-            if (!member.teamId || startMs < member.joinedAtTimestamp)
+            if (!member.teamId || !counts(member, startMs))
                 return;
             const user = usersById.get(member.uid);
             if (!user || user.isActive === false)
@@ -968,7 +981,7 @@ function computeTournamentScores(raw, now = Date.now()) {
             const member = memberBreakdowns[te.memberUid];
             const actTime = getActivityTimestamp(te);
             const dateStr = te.reviewedAt || te.submittedAt || 'N/A';
-            if (member.teamId && actTime >= member.joinedAtTimestamp) {
+            if (member.teamId && counts(member, actTime)) {
                 const pts = Number(te.pointsAwarded || 50);
                 member.twistsPoints += pts;
                 member.awardedEntries.push({
@@ -991,13 +1004,13 @@ function computeTournamentScores(raw, now = Date.now()) {
             }
         }
     });
-    // 8. Process Miscellaneous Points (Granted by Jay Thakar / BBCN Admin)
+    // 8. Process Miscellaneous Points (Granted by Jay Thakar / BBC Admin)
     allMiscEvents.forEach((mp) => {
         if (memberBreakdowns[mp.memberUid]) {
             const member = memberBreakdowns[mp.memberUid];
             const actTime = getActivityTimestamp(mp);
             const dateStr = mp.createdAt || 'N/A';
-            if (member.teamId && actTime >= member.joinedAtTimestamp) {
+            if (member.teamId && counts(member, actTime)) {
                 const pts = Number(mp.points || 0);
                 member.miscPoints += pts;
                 const reasonLower = (mp.reason || '').toLowerCase();
@@ -1030,9 +1043,10 @@ function computeTournamentScores(raw, now = Date.now()) {
     // 9. Calculate Weekly Inactivity Penalties (0 B2B and No Referral Given)
     // Only calculated for weeks elapsed since the member joined
     Object.values(memberBreakdowns).forEach((m) => {
-        if (m.teamId && m.joinedAtTimestamp && m.joinedAtTimestamp < now) {
+        const until = Math.min(now, frozenAt[m.uid] ?? Infinity);
+        if (m.teamId && m.joinedAtTimestamp && m.joinedAtTimestamp < until) {
             const WEEK = 7 * 24 * 60 * 60 * 1000;
-            const elapsedWeeks = Math.max(0, Math.floor((now - m.joinedAtTimestamp) / WEEK));
+            const elapsedWeeks = Math.max(0, Math.floor((until - m.joinedAtTimestamp) / WEEK));
             if (elapsedWeeks > 0) {
                 // Penalise each completed week with zero activity, not total count vs weeks
                 // (5 B2Bs in week 1 must not cover weeks 2-5).

@@ -40,7 +40,7 @@ export function buildStatsReportHtml(scope: string, s: AdminDashboardStats, extr
       .map(([k, v]) => `<tr><td>${esc(k)}</td><td class="v">${esc(v)}</td></tr>`)
       .join('')}</table></section>`)
     .join('');
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>BBCN ${esc(scope)} Statistics</title>
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>BBC ${esc(scope)} Statistics</title>
 <style>
 @page { size: A4; margin: 14mm; }
 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -58,9 +58,9 @@ tr:last-child td { border-bottom: 0; }
 td.v { text-align: right; font-weight: 700; }
 footer { margin-top: 18px; font-size: 10px; color: #94A3B8; text-align: center; }
 </style></head><body>
-<header><div class="org">Brahmin Business Connect (BBCN)</div><h1>${esc(scope)} Statistics</h1><div class="meta">Generated ${esc(generated)}</div></header>
+<header><div class="org">Brahmin Business Connect (BBC)</div><h1>${esc(scope)} Statistics</h1><div class="meta">Generated ${esc(generated)}</div></header>
 <div class="grid">${sections}</div>
-<footer>Figures as shown on the BBCN admin dashboard at the time of download.</footer>
+<footer>Figures as shown on the BBC admin dashboard at the time of download.</footer>
 </body></html>`;
 }
 

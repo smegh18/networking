@@ -58,7 +58,7 @@ export function generateBioSheetHtml(user: User, chapterName?: string): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BBCN Member Bio Sheet - ${cleanName}</title>
+  <title>BBC Member Bio Sheet - ${cleanName}</title>
   <style>
     @page {
       size: A4;
@@ -243,7 +243,7 @@ export function generateBioSheetHtml(user: User, chapterName?: string): string {
   <!-- Header Banner -->
   <div class="header-banner">
     <div class="header-left">
-      <div class="org-title">Brahmin Business Connect (BBCN)</div>
+      <div class="org-title">Brahmin Business Connect (BBC)</div>
       <div class="sheet-title">Member Bio Sheet</div>
       <div class="meta-date">B-2-B Profile & Referral Dossier • Generated: ${nowStr}</div>
     </div>
@@ -484,8 +484,8 @@ export function generateBioSheetHtml(user: User, chapterName?: string): string {
 
   <!-- Footer -->
   <div class="footer">
-    <div>Brahmin Business Connect (BBCN) • B2B Networking Platform</div>
-    <div>Confidential • For BBCN Member 1-to-1 Meetings</div>
+    <div>Brahmin Business Connect (BBC) • B2B Networking Platform</div>
+    <div>Confidential • For BBC Member 1-to-1 Meetings</div>
   </div>
 </body>
 </html>`;
@@ -519,7 +519,7 @@ async function tryNativePdfExport(html: string, userName: string): Promise<boole
     await Sharing.shareAsync(uri, {
       UTI: '.pdf',
       mimeType: 'application/pdf',
-      dialogTitle: `BBCN Bio Sheet - ${userName}`,
+      dialogTitle: `BBC Bio Sheet - ${userName}`,
     });
     return true;
   } catch (err) {
@@ -572,7 +572,7 @@ export async function downloadBioSheetPdf(user: User, chapterName?: string): Pro
     // This installed build lacks the native PDF modules (they ship only in a new store build, not OTA).
     const shareText = () =>
       Share.share({
-        title: `BBCN Member Bio Sheet - ${user.name || 'Member'}`,
+        title: `BBC Member Bio Sheet - ${user.name || 'Member'}`,
         message: generateBioSheetTextSummary(user, chapterName),
       }).catch(() => {});
     Alert.alert(
@@ -594,7 +594,7 @@ export async function downloadBioSheetPdf(user: User, chapterName?: string): Pro
  */
 export function generateBioSheetTextSummary(user: User, chapterName?: string): string {
   const lines: string[] = [];
-  lines.push(`*BBCN MEMBER BIO SHEET*`);
+  lines.push(`*BBC MEMBER BIO SHEET*`);
   lines.push(`━━━━━━━━━━━━━━━━━━━━━`);
   lines.push(`*${user.name || 'Member'}*`);
   if (user.businessName) lines.push(`🏢 *Business:* ${user.businessName}`);
@@ -678,6 +678,6 @@ export function generateBioSheetTextSummary(user: User, chapterName?: string): s
 
   lines.push(``);
   lines.push(`━━━━━━━━━━━━━━━━━━━━━`);
-  lines.push(`Shared via Brahmin Business Connect (BBCN)`);
+  lines.push(`Shared via Brahmin Business Connect (BBC)`);
   return lines.join('\n');
 }

@@ -43,6 +43,7 @@ function buildAccountDeletion(db, uids, profile = {}) {
   for (const uid of mine) {
     updates[`users/${uid}`] = null;
     updates[`authLinks/${uid}`] = null;
+    if (db && db.walletNotes && db.walletNotes[uid]) updates[`walletNotes/${uid}`] = null;
   }
   for (const [path, field] of Object.entries(OWNED)) {
     for (const [id, r] of entries(path)) if (mine.has(r[field])) updates[`${path}/${id}`] = null;
@@ -59,6 +60,11 @@ function buildAccountDeletion(db, uids, profile = {}) {
         for (const name of names) if (r[name]) updates[`${path}/${id}/${name}`] = DELETED_NAME;
       }
     }
+  }
+  // The ledger stays for the accounts (it holds no name); the payment proof is personal.
+  for (const [uid, wallet] of entries('wallets')) {
+    if (!mine.has(uid)) continue;
+    for (const [id, t] of Object.entries(wallet.topUps || {})) if (t.proofUrl) updates[`wallets/${uid}/topUps/${id}/proofUrl`] = null;
   }
   for (const [id, r] of entries('gameTwistEntries')) {
     if (!mine.has(r.memberUid)) continue;

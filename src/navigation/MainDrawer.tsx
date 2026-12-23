@@ -37,6 +37,7 @@ const CustomDrawerContent: React.FC<DrawerContentComponentProps> = (props) => {
 
   const menuItems = [
     { icon: 'person-add-outline' as const, label: t('inviteVisitor.title', 'Invite Visitor'), onPress: () => navigateToScreen('DashboardTab', 'InviteVisitor') },
+    { icon: 'wallet-outline' as const, label: t('wallet.title', 'Wallet'), onPress: () => navigateToScreen('MoreTab', 'Wallet') },
     { icon: 'cash-outline' as const, label: t('business.title', 'Business'), onPress: () => navigateToScreen('DashboardTab', 'BusinessGiven') },
     { icon: 'calendar-outline' as const, label: t('events.title'), onPress: () => navigateToScreen('DashboardTab', 'Events') },
     { icon: 'git-network-outline' as const, label: t('referrals.title'), onPress: () => navigateToScreen('DashboardTab', 'ReferralStatus') },

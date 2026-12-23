@@ -118,9 +118,9 @@ const AdminBusinessConfigScreen: React.FC<Props> = ({ navigation }) => {
       { header: 'Cluster Tags', key: 'tags', getValue: (r) => r.tags },
     ];
     await downloadExcelSpreadsheet({
-      filename: `BBCN_Business_Categories_${new Date().toISOString().slice(0, 10)}.xls`,
+      filename: `BBC_Business_Categories_${new Date().toISOString().slice(0, 10)}.xls`,
       sheetName: 'Business Categories',
-      title: 'BBCN Brahmin Business Connect - Business Clusters & Categories',
+      title: 'BBC Brahmin Business Connect - Business Clusters & Categories',
       columns,
       data: rows,
     });

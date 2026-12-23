@@ -308,7 +308,7 @@ const DashboardScreen: React.FC<Props> = ({ navigation }) => {
         <AdCarousel ads={liveAds} onAdPress={handleAdPress} />
       ) : null}
 
-      {/* BBCN Game Tournament Banner (Items 35, 40) */}
+      {/* BBC Game Tournament Banner (Items 35, 40) */}
       <TouchableOpacity
         style={styles.tournamentBanner}
         onPress={() => navigation.navigate('GameScreen')}

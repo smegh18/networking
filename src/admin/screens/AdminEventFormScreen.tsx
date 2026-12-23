@@ -239,6 +239,8 @@ const AdminEventFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const [type, setType] = useState<Event['type']>('event');
   const [organizerName, setOrganizerName] = useState('');
   const [selectedChapterIds, setSelectedChapterIds] = useState<string[]>([]);
+  const [feeAmount, setFeeAmount] = useState('');
+  const [feeMandatory, setFeeMandatory] = useState(false);
   const [imageURL, setImageURL] = useState('');
   const [localImageUri, setLocalImageUri] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -290,6 +292,8 @@ const AdminEventFormScreen: React.FC<Props> = ({ navigation, route }) => {
       setLocation(event.location);
       setType(event.type);
       setOrganizerName(event.organizerName);
+      setFeeAmount(event.feeAmount ? String(event.feeAmount) : '');
+      setFeeMandatory(!!event.feeMandatory);
       setImageURL(event.imageURL || '');
       setLocalImageUri(null);
       setAudienceInitialized(false);
@@ -301,6 +305,14 @@ const AdminEventFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const handleSave = async () => {
     if (!title.trim() || !date.trim() || !time.trim()) {
       Alert.alert('Error', 'Title, date, and time are required.');
+      return;
+    }
+
+    const fee = Math.round(Number(feeAmount || 0) * 100) / 100;
+    if (!(fee >= 0) || (feeMandatory && fee === 0)) {
+      const message = 'Enter a valid fee amount, or make the fee optional.';
+      if (isWeb) window.alert(message);
+      else Alert.alert('Error', message);
       return;
     }
 
@@ -351,6 +363,8 @@ const AdminEventFormScreen: React.FC<Props> = ({ navigation, route }) => {
         chapterId: isAll ? 'all' : syncedIds[0],
         chapterIds: isAll ? allIds : syncedIds,
         imageURL: finalImageURL,
+        feeAmount: fee,
+        feeMandatory,
       };
 
       if (isEdit && eventId) {
@@ -491,6 +505,29 @@ const AdminEventFormScreen: React.FC<Props> = ({ navigation, route }) => {
 
           <AdminFormField label="Location" value={location} onChangeText={setLocation} multiline numberOfLines={3} />
           <AdminFormField label="Organizer Name" value={organizerName} onChangeText={setOrganizerName} />
+
+          <View style={styles.row}>
+            <View style={styles.colLeft}>
+              <AdminFormField
+                label="Attendance Fee (₹)"
+                value={feeAmount}
+                onChangeText={(v) => setFeeAmount(v.replace(/[^\d.]/g, ''))}
+                placeholder="0 for a free event"
+                keyboardType="numeric"
+              />
+            </View>
+            <View style={styles.colRight}>
+              <AdminDropdownField
+                label="Fee Type"
+                value={feeMandatory ? 'mandatory' : 'optional'}
+                options={[
+                  { key: 'optional', label: 'Optional (nothing is deducted)' },
+                  { key: 'mandatory', label: 'Mandatory (deducted on accept)' },
+                ]}
+                onSelect={(v) => setFeeMandatory(v === 'mandatory')}
+              />
+            </View>
+          </View>
 
           <AdminImageUpload
             label="Event Image (Recommended 1600×900, 16:9)"

@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Platform, ScrollView, Image }
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { colors, typography, spacing, borderRadius } from '../../../theme';
+import { useAdminAuth } from '../../hooks/useAdminAuth';
 
 interface NavItem {
   key: string;
@@ -39,6 +40,7 @@ const NAV_SECTIONS: NavSection[] = [
       { key: 'AdminEventAttendanceList', label: 'Event Attendance', icon: 'checkmark-circle-outline', iconActive: 'checkmark-circle' },
       { key: 'AdminReferrals', label: 'Referrals', icon: 'git-network-outline', iconActive: 'git-network' },
       { key: 'AdminTransactions', label: 'Business Transactions', icon: 'cash-outline', iconActive: 'cash' },
+      { key: 'AdminWallet', label: 'Wallets', icon: 'wallet-outline', iconActive: 'wallet' },
       { key: 'AdminAds', label: 'Ads / Banners', icon: 'megaphone-outline', iconActive: 'megaphone' },
       { key: 'AdminGame', label: 'Tournament Game', icon: 'trophy-outline', iconActive: 'trophy' },
       { key: 'AdminAsks', label: 'Ask Board', icon: 'help-circle-outline', iconActive: 'help-circle' },
@@ -67,6 +69,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   onLogout,
 }) => {
   const { t } = useTranslation();
+  const { isGlobalAdmin } = useAdminAuth();
   if (Platform.OS !== 'web') return null;
 
   return (
@@ -92,7 +95,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
         {NAV_SECTIONS.map((section) => (
           <View key={section.title} style={styles.navSection}>
             <Text style={styles.navSectionLabel}>{section.title}</Text>
-            {section.items.map((item) => {
+            {section.items.filter((item) => item.key !== 'AdminWallet' || isGlobalAdmin).map((item) => {
               const isActive = activeScreen === item.key;
               return (
                 <TouchableOpacity

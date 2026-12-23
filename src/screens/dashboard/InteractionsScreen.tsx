@@ -48,9 +48,9 @@ const B2B_TEMPLATES: B2BTemplate[] = [
         `📅 *Date:* ${item.scheduledDate || 'Mutually agreed date'}\n` +
         `⏰ *Time:* ${item.scheduledTime || 'TBD'}\n` +
         (item.notes ? `📝 *Topic / Notes:* ${item.notes}\n` : '') +
-        `🏢 *Chapter:* ${chapterName || 'BBCN'}\n\n` +
+        `🏢 *Chapter:* ${chapterName || 'BBC'}\n\n` +
         `Looking forward to meeting with you!\n\n` +
-        `Warm regards,\n*${currentUser?.name || 'BBCN Member'}*\n${currentUser?.businessName || ''}`
+        `Warm regards,\n*${currentUser?.name || 'BBC Member'}*\n${currentUser?.businessName || ''}`
       );
     },
   },
@@ -69,7 +69,7 @@ const B2B_TEMPLATES: B2BTemplate[] = [
         `⏰ *Time:* ${item.scheduledTime || 'Scheduled Time'}\n` +
         (item.notes ? `📝 *Notes:* ${item.notes}\n` : '') +
         `\nLooking forward to a fruitful discussion! 🙏\n\n` +
-        `Best regards,\n*${currentUser?.name || 'BBCN Member'}*`
+        `Best regards,\n*${currentUser?.name || 'BBC Member'}*`
       );
     },
   },
@@ -85,8 +85,8 @@ const B2B_TEMPLATES: B2BTemplate[] = [
         `Dear *${otherPerson}*,\n\n` +
         `It was wonderful meeting you for our 1-to-1 B2B discussion!\n\n` +
         `I have a much clearer understanding of your business, and will actively look for quality referrals for you in my network.\n\n` +
-        `Let's stay connected and grow together through BBCN.\n\n` +
-        `Warm regards,\n*${currentUser?.name || 'BBCN Member'}*\n${currentUser?.businessName || ''}`
+        `Let's stay connected and grow together through BBC.\n\n` +
+        `Warm regards,\n*${currentUser?.name || 'BBC Member'}*\n${currentUser?.businessName || ''}`
       );
     },
   },

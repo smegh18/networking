@@ -47,11 +47,11 @@ const BUSINESS_TEMPLATES: WhatsAppTemplate[] = [
             `*Brahmin Business Connect - Thank You For Closed Business (TYFCB)*\n\n` +
             `Dear *${item.givenByName}*,\n\n` +
             `Thank you so much for the business of *₹${(item.amount || 0).toLocaleString('en-IN')}*!\n` +
-            `• Chapter: ${item.chapterName || 'BBCN'}\n` +
+            `• Chapter: ${item.chapterName || 'BBC'}\n` +
             `• Category: ${item.name || 'Business Transaction'}\n` +
             (item.message ? `• Note: ${item.message}\n` : '') +
             `• Date: ${formatDate(item.date)}\n\n` +
-            `Really appreciate your trust and look forward to growing our businesses together in BBCN! 🙏\n\n` +
+            `Really appreciate your trust and look forward to growing our businesses together in BBC! 🙏\n\n` +
             `Warm regards,\n*${senderName}*`,
     },
     {
@@ -62,8 +62,8 @@ const BUSINESS_TEMPLATES: WhatsAppTemplate[] = [
         getMessage: (item, senderName) =>
             `*Brahmin Business Connect - Business Slip*\n\n` +
             `Dear *${item.givenToName}*,\n\n` +
-            `I have recorded a business transaction with you on BBCN of *₹${(item.amount || 0).toLocaleString('en-IN')}*.\n` +
-            `• Chapter: ${item.chapterName || 'BBCN'}\n` +
+            `I have recorded a business transaction with you on BBC of *₹${(item.amount || 0).toLocaleString('en-IN')}*.\n` +
+            `• Chapter: ${item.chapterName || 'BBC'}\n` +
             `• Details: ${item.name || 'Business Transaction'}\n` +
             (item.message ? `• Note: ${item.message}\n` : '') +
             `• Date: ${formatDate(item.date)}\n\n` +
@@ -76,8 +76,8 @@ const BUSINESS_TEMPLATES: WhatsAppTemplate[] = [
         description: 'Celebrate successful deal closing with team',
         icon: 'trophy-outline',
         getMessage: (item, senderName) =>
-            `🎉 *BBCN Business Success!* 🎉\n\n` +
-            `Celebration of closed business worth *₹${(item.amount || 0).toLocaleString('en-IN')}* between *${item.givenByName}* and *${item.givenToName}* (${item.chapterName || 'BBCN'}).\n\n` +
+            `🎉 *BBC Business Success!* 🎉\n\n` +
+            `Celebration of closed business worth *₹${(item.amount || 0).toLocaleString('en-IN')}* between *${item.givenByName}* and *${item.givenToName}* (${item.chapterName || 'BBC'}).\n\n` +
             `Together We Grow! 🚀\n` +
             `- *${senderName}*`,
     },
@@ -336,7 +336,7 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
 
     const handleSendWhatsAppMessage = (item: Business, templateId: string) => {
         const tmpl = BUSINESS_TEMPLATES.find((t) => t.id === templateId) || BUSINESS_TEMPLATES[0];
-        const message = tmpl.getMessage(item, currentUser?.name || 'BBCN Member');
+        const message = tmpl.getMessage(item, currentUser?.name || 'BBC Member');
 
         // Not loaded (yet) or failed: empty phone, as when the member was not found.
         const targetPhone = whatsAppPhone?.itemId === item.id ? whatsAppPhone.phone : '';
@@ -559,7 +559,7 @@ const BusinessGivenScreen: React.FC<Props> = ({ navigation }) => {
                                         {isSelected && whatsAppItem && (
                                             <View style={styles.previewBox}>
                                                 <Text style={styles.previewText} numberOfLines={6}>
-                                                    {tmpl.getMessage(whatsAppItem, currentUser?.name || 'BBCN Member')}
+                                                    {tmpl.getMessage(whatsAppItem, currentUser?.name || 'BBC Member')}
                                                 </Text>
                                             </View>
                                         )}

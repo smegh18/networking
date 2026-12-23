@@ -40,6 +40,7 @@ const ok = async (name, p, expect) => {
   await req('PUT', '', {
     users: {
       admin1: { role: 'admin', name: 'Admin' },
+      pres: { role: 'admin', leadershipRole: 'president', isActive: true },
       alice: { role: 'member', leadershipRole: 'member', isActive: true, name: 'Alice' },
       pending: { role: 'member', leadershipRole: 'member', isActive: false, name: 'Pending' },
       u_123: { role: 'member', isActive: true, name: 'Legacy key user' },
@@ -54,7 +55,9 @@ const ok = async (name, p, expect) => {
     },
     gameTournaments: { t1: { status: 'active', titleSponsorUid: 'admin1', eliminationLock: null } },
     chapters: { c1: { name: 'C1' } },
-    events: { e1: { title: 'Meet', checkinTokens: { current: 'tokNow', previous: 'tokOld' } } },
+    events: { e1: { title: 'Meet', checkinTokens: { current: 'tokNow', previous: 'tokOld' } },
+      paid: { title: 'Dinner', feeAmount: 500, feeMandatory: true, checkinTokens: { current: 'tokNow' } } },
+    wallets: { giver: { balance: 100, transactions: { fee_paid: { amount: -500 } } }, u_legacy: { balance: 5 } },
     gameTeams: { team1: { name: 'A', points: 10, memberUids: ['alice'] } },
     gameTwistEntries: { tw1: { memberUid: 'alice', status: 'pending' } },
     authLinks: { linkedAuth: 'u_legacy' },
@@ -202,6 +205,72 @@ const ok = async (name, p, expect) => {
   await ok('member bumps directory version', req('PUT', 'meta/versions/directory', 1, 'giver'), false);
   await ok('member reads directory', req('GET', 'directory', undefined, 'giver'), true);
   await ok('member still writes an unlisted node', req('PUT', 'someOtherNode/x', 1, 'giver'), true);
+
+  // wallets: private, and only the server writes them
+  await ok('member reads own wallet', req('GET', 'wallets/giver', undefined, 'giver'), true);
+  await ok('linked member reads own wallet', req('GET', 'wallets/u_legacy', undefined, 'linkedAuth'), true);
+  await ok('member reads another wallet', req('GET', 'wallets/giver', undefined, 'recv'), false);
+  await ok('member lists wallets', req('GET', 'wallets', undefined, 'giver'), false);
+  await ok('member reads the whole database', req('GET', '', undefined, 'giver'), false);
+  await ok('main admin lists wallets', req('GET', 'wallets', undefined, 'admin1'), true);
+  await ok('chapter president lists wallets', req('GET', 'wallets', undefined, 'pres'), false);
+  await ok('member sets own balance', req('PUT', 'wallets/giver/balance', 9999, 'giver'), false);
+  await ok('member unlocks own wallet', req('PUT', 'wallets/giver/locked', false, 'giver'), false);
+  await ok('admin sets a balance directly', req('PUT', 'wallets/giver/balance', 9999, 'admin1'), false);
+  await ok('member still reads events', req('GET', 'events', undefined, 'giver'), true);
+  await ok('member still reads an unlisted node', req('GET', 'someOtherNode', undefined, 'giver'), true);
+  await ok('signed-out reads events', req('GET', 'events'), false);
+
+  await ok('main admin writes a wallet note', req('PUT', 'walletNotes/giver/member', 'Paid late', 'admin1'), true);
+  await ok('main admin reads wallet notes', req('GET', 'walletNotes', undefined, 'admin1'), true);
+  await ok('main admin clears a wallet note', req('DELETE', 'walletNotes/giver/member', undefined, 'admin1'), true);
+  await ok('wallet note that is not text', req('PUT', 'walletNotes/giver/member', { a: 1 }, 'admin1'), false);
+  await ok('member reads notes about them', req('GET', 'walletNotes/giver', undefined, 'giver'), false);
+  await ok('president writes a wallet note', req('PUT', 'walletNotes/giver/member', 'x', 'pres'), false);
+
+  // financial ledger: main admins only, well-formed entries only
+  const entry = { type: 'income', category: 'advertisement', method: 'upi', amount: 500, date: '2026-12-21', remarks: '' };
+  const bad = (what, change) => ok(`ledger entry with ${what}`, req('PUT', 'financialLedger/l2', { ...entry, ...change }, 'admin1'), false);
+  await ok('main admin adds a ledger entry', req('PUT', 'financialLedger/l1', entry, 'admin1'), true);
+  await ok('main admin turns it into sponsorship', req('PATCH', 'financialLedger/l1', { category: 'sponsorship', proofUrl: 'https://x.test/p.jpg' }, 'admin1'), true);
+  await ok('main admin adds an expense', req('PUT', 'financialLedger/l4', { type: 'expense', category: 'webinar', method: 'cash', amount: 20.5, date: '2026-12-21', remarks: 'Hall' }, 'admin1'), true);
+  await ok('main admin reads the ledger', req('GET', 'financialLedger', undefined, 'admin1'), true);
+  await bad('a negative amount', { amount: -5 });
+  await bad('a text amount', { amount: '500' });
+  await bad('a bad date', { date: 'today' });
+  await bad('an unknown type', { type: 'gift' });
+  await bad('an expense category on income', { category: 'webinar' });
+  await bad('no category', { category: null });
+  await bad('member balance (server only)', { category: 'member_balance', memberIds: { giver: true } });
+  await bad('member expense (server only)', { type: 'expense', category: 'member_expense', memberIds: { giver: true } });
+  await ok('main admin adds an expense under others', req('PUT', 'financialLedger/l5', { ...entry, type: 'expense', category: 'others' }, 'admin1'), true);
+  await ok('main admin turns it into a member expense', req('PATCH', 'financialLedger/l5', { category: 'member_expense', memberIds: { giver: true } }, 'admin1'), false);
+  await req('PUT', 'financialLedger/credited', { ...entry, category: 'member_balance', memberIds: { giver: true }, credited: true }, 'owner');
+  await ok('main admin edits date and remarks of credited income', req('PATCH', 'financialLedger/credited', { date: '2026-12-20', remarks: 'x', proofUrl: null, updatedAt: 'T', updatedBy: 'admin1' }, 'admin1'), true);
+  await ok('main admin changes the amount of credited income', req('PATCH', 'financialLedger/credited', { amount: 1 }, 'admin1'), false);
+  await ok('main admin changes the members of credited income', req('PATCH', 'financialLedger/credited', { 'memberIds/recv': true }, 'admin1'), false);
+  await ok('main admin clears the credited mark', req('DELETE', 'financialLedger/credited/credited', undefined, 'admin1'), false);
+  await ok('main admin archives credited income', req('PATCH', 'financialLedger/credited', { deletedAt: 'T', deletedBy: 'admin1' }, 'admin1'), true);
+  await ok('president archives an entry', req('PATCH', 'financialLedger/l4', { deletedAt: 'T', deletedBy: 'pres' }, 'pres'), false);
+  await ok('main admin removes credited income for good', req('DELETE', 'financialLedger/credited', undefined, 'admin1'), false);
+  await ok('main admin writes a bad date to credited income', req('PATCH', 'financialLedger/credited', { date: 'today' }, 'admin1'), false);
+  await ok('president edits credited income', req('PATCH', 'financialLedger/credited', { remarks: 'y' }, 'pres'), false);
+  await bad('an unknown mode', { method: 'barter' });
+  await bad('a proof that is not a link', { proofUrl: 'javascript:alert(1)' });
+  await ok('member reads the ledger', req('GET', 'financialLedger', undefined, 'giver'), false);
+  await ok('member writes to the ledger', req('PUT', 'financialLedger/l3', entry, 'giver'), false);
+  await ok('president reads the ledger', req('GET', 'financialLedger', undefined, 'pres'), false);
+  await ok('main admin archives a ledger entry', req('PATCH', 'financialLedger/l1', { deletedAt: 'T', deletedBy: 'admin1' }, 'admin1'), true);
+  await ok('main admin removes a ledger entry for good', req('DELETE', 'financialLedger/l1', undefined, 'admin1'), false);
+  await ok('main admin archives an entry that does not exist', req('PATCH', 'financialLedger/none', { deletedAt: 'T', deletedBy: 'admin1' }, 'admin1'), false);
+
+  // mandatory-fee events cannot be answered or checked in to without paying
+  await ok('member skips the fee via attendees', req('PUT', 'events/paid/attendees', ['recv'], 'recv'), false);
+  await ok('member skips the fee via details', req('PUT', 'events/paid/attendanceDetails/recv', { status: 'attending' }, 'recv'), false);
+  await ok('member makes the fee optional', req('PUT', 'events/paid/feeMandatory', false, 'recv'), false);
+  await ok('unpaid member checks in', req('PUT', 'events/paid/attendanceRecords/recv', { status: 'present', checkinToken: 'tokNow' }, 'recv'), false);
+  await ok('paid member checks in', req('PUT', 'events/paid/attendanceRecords/giver', { status: 'present', checkinToken: 'tokNow' }, 'giver'), true);
+  await ok('admin marks attendance on a paid event', req('PUT', 'events/paid/attendanceRecords/recv', { status: 'present' }, 'admin1'), true);
 
   console.log('\nALL RULE CHECKS PASSED');
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

@@ -12,6 +12,7 @@ import ReferralStatusScreen from '../screens/dashboard/ReferralStatusScreen';
 import GiveDirectReferralScreen from '../screens/dashboard/GiveDirectReferralScreen';
 import SettingsScreen from '../screens/profile/SettingsScreen';
 import LanguageSettingsScreen from '../screens/profile/LanguageSettingsScreen';
+import WalletScreen from '../screens/wallet/WalletScreen';
 import GameScreen from '../screens/game/GameScreen';
 
 const Stack = createStackNavigator<MoreStackParamList>();
@@ -35,6 +36,7 @@ export const MoreStack: React.FC = () => {
       <Stack.Screen name="GiveDirectReferral" component={GiveDirectReferralScreen} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
       <Stack.Screen name="LanguageSettings" component={LanguageSettingsScreen as React.ComponentType<any>} />
+      <Stack.Screen name="Wallet" component={WalletScreen} />
       <Stack.Screen name="GameScreen" component={GameScreen} />
     </Stack.Navigator>
   );

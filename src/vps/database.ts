@@ -126,7 +126,7 @@ function pushId() {
 export function push(r: Reference, v?: unknown) {
   const c: any = new Reference(r._parts.concat(pushId()));
   if (v === undefined) return c;
-  const p = set(c, v).then(() => c);
+  const p = set(c, v).then(() => new Reference(c._parts)); // not c: c is thenable, so p would wait on itself
   c.then = p.then.bind(p);
   c.catch = p.catch.bind(p);
   return c;

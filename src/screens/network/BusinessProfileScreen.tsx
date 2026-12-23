@@ -59,7 +59,7 @@ const BusinessProfileScreen: React.FC<Props> = ({ navigation, route }) => {
   const handleWhatsApp = async () => {
     const phone = user?.socialLinks?.whatsapp || user?.phone;
     if (!phone) return;
-    await openWhatsAppShare(phone, `Hello ${user.name}, connecting with you via Brahmin Business Connect (BBCN).`);
+    await openWhatsAppShare(phone, `Hello ${user.name}, connecting with you via Brahmin Business Connect (BBC).`);
   };
 
   const handleSaveNumber = async () => {

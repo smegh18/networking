@@ -290,9 +290,9 @@ const AdminReferralsScreen: React.FC<Props> = () => {
     ];
 
     await downloadExcelSpreadsheet({
-      filename: `BBCN_Referrals_Report_${new Date().toISOString().slice(0, 10)}.xls`,
+      filename: `BBC_Referrals_Report_${new Date().toISOString().slice(0, 10)}.xls`,
       sheetName: 'Referrals',
-      title: 'BBCN Brahmin Business Connect - Referrals Performance Report',
+      title: 'BBC Brahmin Business Connect - Referrals Performance Report',
       columns: excelColumns,
       data: filteredReferrals,
       includeSummaryRow: true,

@@ -19,12 +19,12 @@ export const BirthdayCard: React.FC<BirthdayCardProps> = ({ user, onSendWish }) 
   const handleSharePoster = async () => {
     const message =
       `🎂 *HAPPY BIRTHDAY ${user.name.toUpperCase()}!* 🎂\n\n` +
-      `Brahmin Business Connect (BBCN) wishes you a joyous birthday filled with happiness, health, and limitless business success!\n\n` +
+      `Brahmin Business Connect (BBC) wishes you a joyous birthday filled with happiness, health, and limitless business success!\n\n` +
       `• *Member:* ${user.name}\n` +
-      `• *Business:* ${user.businessName || 'BBCN Business'}\n` +
-      `• *Chapter:* ${user.location?.city || 'BBCN Chapter'}\n\n` +
+      `• *Business:* ${user.businessName || 'BBC Business'}\n` +
+      `• *Chapter:* ${user.location?.city || 'BBC Chapter'}\n\n` +
       `_आयुष्मान् भव, दीर्घायुर्भव_ — May this year unlock immense prosperity and joy for you and your family! 🙏\n\n` +
-      `Warmest wishes,\n*Brahmin Business Connect (BBCN)*`;
+      `Warmest wishes,\n*Brahmin Business Connect (BBC)*`;
 
     const phone = user.socialLinks?.whatsapp || user.phone || '';
     await openWhatsAppShare(phone, message);
@@ -82,7 +82,7 @@ export const BirthdayCard: React.FC<BirthdayCardProps> = ({ user, onSendWish }) 
               {/* Header Ribbon */}
               <View style={styles.posterRibbon}>
                 <Ionicons name="sparkles" size={14} color="#D97706" />
-                <Text style={styles.posterRibbonText}>BBCN BIRTHDAY CELEBRATION</Text>
+                <Text style={styles.posterRibbonText}>BBC BIRTHDAY CELEBRATION</Text>
                 <Ionicons name="sparkles" size={14} color="#D97706" />
               </View>
 
@@ -96,7 +96,7 @@ export const BirthdayCard: React.FC<BirthdayCardProps> = ({ user, onSendWish }) 
 
               <Text style={styles.posterMemberName}>{user.name}</Text>
               <Text style={styles.posterBusinessName}>{user.businessName}</Text>
-              <Text style={styles.posterChapter}>{user.location?.city ? `${user.location.city} Chapter` : 'BBCN Network'}</Text>
+              <Text style={styles.posterChapter}>{user.location?.city ? `${user.location.city} Chapter` : 'BBC Network'}</Text>
 
               <View style={styles.posterBlessingBox}>
                 <Text style={styles.posterSanskrit}>“ आयुष्मान् भव, दीर्घायुर्भव ”</Text>

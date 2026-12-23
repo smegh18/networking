@@ -74,6 +74,11 @@ const EventAttendanceScannerScreen: React.FC<Props> = ({ navigation, route }) =>
         throw new Error('Attendance already marked for this event.');
       }
 
+      if (latestEvent.feeMandatory && latestEvent.feeAmount) {
+        const paid = await get(ref(rtdb, `wallets/${currentUser.uid}/transactions/fee_${eventId}`));
+        if (!paid.exists()) throw new Error('Pay the event fee first: go back and tap Attending.');
+      }
+
       const startMs = getEventStartMs(latestEvent);
       const nowMs = new Date(nowIso).getTime();
       const status = startMs && !Number.isNaN(nowMs) && nowMs - startMs > 15 * 60 * 1000 ? 'late' : 'present';

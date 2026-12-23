@@ -276,7 +276,7 @@ const AdminChaptersScreen: React.FC<Props> = () => {
     await downloadExcelSpreadsheet({
       sheetName: 'Chapter Report',
       title: 'Brahmin Business Connect - Chapters Performance Report',
-      filename: `BBCN_Chapters_Report_${new Date().toISOString().split('T')[0]}.xls`,
+      filename: `BBC_Chapters_Report_${new Date().toISOString().split('T')[0]}.xls`,
       columns,
       data: aggregatedChapters,
       includeSummaryRow: true,

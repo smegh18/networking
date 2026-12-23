@@ -117,10 +117,9 @@ const InviteVisitorScreen: React.FC<Props> = ({ navigation }) => {
       event.location && `📍 ${t('inviteVisitor.msgVenue', 'Venue')}: ${event.location}`,
     ].filter(Boolean).join('\n');
     return [
-      t('inviteVisitor.msgIntro', 'You are invited to *{{eventName}}*', { eventName: event.title }),
+      t('inviteVisitor.msgInvitedBy', 'You have been invited by *{{name}}* to *{{eventName}}*', { name: inviter, eventName: event.title }),
       details,
       event.description?.trim(),
-      `${t('inviteVisitor.msgInvitedBy', 'Invited by')}: *${inviter}*`,
     ].filter(Boolean).join('\n\n');
   };
 

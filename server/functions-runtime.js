@@ -67,7 +67,7 @@ function createRuntime({ store, auth, dataDir, publicUrl }) {
     push(v) {
       const r = this.child(pushId());
       if (v === undefined) return r;
-      const p = r.set(v).then(() => r);
+      const p = r.set(v).then(() => new Ref(r._parts)); // not r: r is thenable, so p would wait on itself
       r.then = p.then.bind(p); r.catch = p.catch.bind(p);
       return r;
     }
@@ -122,7 +122,18 @@ function createRuntime({ store, auth, dataDir, publicUrl }) {
     generatePasswordResetLink: async () => `${publicUrl}/`,
   });
 
-  const admin = { initializeApp: () => ({}), apps: [], database, firestore, auth: adminAuth };
+  // ---------- admin.storage() (account deletion) ----------
+  // Every bucket name maps to this server's own files; Firebase Storage is never touched.
+  const filesDir = path.join(dataDir, 'files');
+  const storage = () => ({ bucket: () => ({
+    async deleteFiles({ prefix } = {}) {
+      const target = path.resolve(filesDir, String(prefix || ''));
+      if (!target.startsWith(filesDir + path.sep)) throw new Error('deleteFiles: bad prefix');
+      fs.rmSync(target, { recursive: true, force: true });
+    },
+  }) });
+
+  const admin = { initializeApp: () => ({}), apps: [], database, firestore, auth: adminAuth, storage };
 
   // ---------- firebase-functions/v1 ----------
   const functionsMod = {};

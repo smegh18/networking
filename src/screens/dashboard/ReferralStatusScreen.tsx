@@ -16,6 +16,7 @@ import { colors, typography, spacing, borderRadius, layout, shadows } from '../.
 import { REFERRAL_STATUSES } from '../../utils/constants';
 import type { Ask, DashboardStackParamList, Referral, Business } from '../../types';
 import { updateRecord, fetchQueryByChild } from '../../services/firebase/realtimeDb';
+import { openWhatsAppShare } from '../../utils/helpers';
 
 type Props = StackScreenProps<DashboardStackParamList, 'ReferralStatus'>;
 
@@ -31,6 +32,13 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
   const currentUser = useAuthStore((s) => s.user);
   const [activeTab, setActiveTab] = useState<'given' | 'received'>('given');
   const [selectedReferral, setSelectedReferral] = useState<Referral | null>(null);
+  // Shown in place of the details: Alert does nothing on the web, and a second Modal breaks on iOS.
+  const [dealRequired, setDealRequired] = useState(false);
+
+  const closeReferral = () => {
+    setSelectedReferral(null);
+    setDealRequired(false);
+  };
 
   const { items: allReferrals } = useMyRecords<Referral>('referrals');
   const { items: asks } = useRealtimeCollection<Ask>('asks');
@@ -123,11 +131,15 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
     });
   };
 
-  const handleWhatsApp = (phone?: string) => {
-    if (!phone) return;
-    let clean = phone.replace(/\D/g, '');
-    if (clean.length === 10) clean = '91' + clean;
-    Linking.openURL(`https://wa.me/${clean}`).catch(() => {
+  const handleWhatsApp = (referral: Referral) => {
+    if (!referral.contactPhone) return;
+    const inviter = [currentUser?.name || t('inviteVisitor.aMember', 'A member'), currentUser?.businessName].filter(Boolean).join(', ');
+    const message = [
+      `Hello ${referral.contactName || 'there'},`,
+      `You have been invited by *${inviter}* to connect through Brahmin Business Connect (BBC).`,
+      referral.businessDescription ? `Regarding: ${referral.businessDescription}` : '',
+    ].filter(Boolean).join('\n\n');
+    openWhatsAppShare(referral.contactPhone, message).catch(() => {
       Alert.alert(t('common.error', 'Error'), t('referrals.whatsappFailed', 'Unable to open WhatsApp.'));
     });
   };
@@ -157,20 +169,7 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
           b.referralId === referral.id
       );
       if (!hasAcceptedBiz) {
-        Alert.alert(
-          'Business Deal Required',
-          'A referral deal only gets completed when the related business is added in "Add Business" and accepted.',
-          [
-            { text: t('common.cancel', 'Cancel'), style: 'cancel' },
-            {
-              text: t('dashboard.addBusiness', 'Add Business'),
-              onPress: () => {
-                setSelectedReferral(null);
-                navigation.navigate('AddBusiness' as any);
-              },
-            },
-          ]
-        );
+        setDealRequired(true);
         return;
       }
     }
@@ -261,7 +260,7 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
                   style={[styles.quickButton, styles.quickButtonWhatsApp]}
                   onPress={(e) => {
                     e.stopPropagation();
-                    handleWhatsApp(item.contactPhone);
+                    handleWhatsApp(item);
                   }}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
@@ -396,9 +395,26 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
           visible={!!selectedReferral}
           animationType="fade"
           transparent
-          onRequestClose={() => setSelectedReferral(null)}
+          onRequestClose={closeReferral}
         >
           <View style={styles.modalOverlay}>
+            {dealRequired ? (
+              <View style={[styles.modalCard, styles.dealCard]}>
+                <Text style={styles.modalTitle}>{t('referrals.dealRequiredTitle', 'Add the business deal first')}</Text>
+                <Text style={styles.messageText}>
+                  {t('referrals.dealRequiredBody', 'A referral is completed only after its business deal is added and accepted.')}
+                </Text>
+                <Button
+                  title={t('dashboard.addBusiness', 'Add Business')}
+                  onPress={() => {
+                    closeReferral();
+                    navigation.navigate('AddBusiness');
+                  }}
+                  fullWidth
+                />
+                <Button title={t('common.cancel', 'Cancel')} onPress={() => setDealRequired(false)} variant="outline" fullWidth />
+              </View>
+            ) : (
             <View style={styles.modalCard}>
               <View style={styles.modalHeader}>
                 <View style={styles.modalTitleRow}>
@@ -495,7 +511,7 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
 
                       <TouchableOpacity
                         style={[styles.modalActionBtn, styles.modalWhatsAppBtn]}
-                        onPress={() => handleWhatsApp(selectedReferral.contactPhone)}
+                        onPress={() => handleWhatsApp(selectedReferral)}
                       >
                         <Ionicons name="logo-whatsapp" size={15} color="#fff" />
                         <Text style={styles.modalActionBtnText}>WhatsApp</Text>
@@ -565,6 +581,7 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
                 ) : null}
               </ScrollView>
             </View>
+            )}
           </View>
         </Modal>
       ) : null}
@@ -575,6 +592,7 @@ const ReferralStatusScreen: React.FC<Props> = ({ navigation }) => {
 export default ReferralStatusScreen;
 
 const styles = StyleSheet.create({
+  dealCard: { padding: spacing.xl, gap: spacing.md },
   actionsContainer: {
     paddingHorizontal: layout.screenPadding,
     marginBottom: spacing.md,

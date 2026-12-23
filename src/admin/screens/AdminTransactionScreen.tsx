@@ -395,9 +395,9 @@ const AdminTransactionScreen: React.FC<Props> = ({ navigation }) => {
     ];
 
     await downloadExcelSpreadsheet({
-      filename: `BBCN_Business_Transactions_${new Date().toISOString().slice(0, 10)}.xls`,
+      filename: `BBC_Business_Transactions_${new Date().toISOString().slice(0, 10)}.xls`,
       sheetName: 'Transactions',
-      title: 'BBCN Brahmin Business Connect - Business Transactions Report',
+      title: 'BBC Brahmin Business Connect - Business Transactions Report',
       columns: excelColumns,
       data: filteredTransactions,
       includeSummaryRow: true,

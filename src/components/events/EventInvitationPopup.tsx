@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import { TextInput } from '../../components/ui/TextInput';
 import { Ionicons } from '@expo/vector-icons';
+import { EventFeeNotice } from '../wallet/EventFeeNotice';
+import { isShortFor, useWallet } from '../../hooks/useWallet';
 import { saveMyEventResponse } from '../../services/firebase/eventRsvp';
 import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { useAuthStore } from '../../stores/authStore';
@@ -25,7 +27,8 @@ function isUpcomingEvent(event: Event): boolean {
   return date.getTime() >= today.getTime();
 }
 
-export const EventInvitationPopup: React.FC = () => {
+export const EventInvitationPopup: React.FC<{ onRecharge: () => void }> = ({ onRecharge }) => {
+  const wallet = useWallet();
   const currentUser = useAuthStore((s) => s.user);
   const { items: events } = useRealtimeCollection<Event>('events');
   const [dismissedForSession, setDismissedForSession] = useState(false);
@@ -34,6 +37,7 @@ export const EventInvitationPopup: React.FC = () => {
   const [substituteName, setSubstituteName] = useState('');
   const [substitutePhone, setSubstitutePhone] = useState('');
   const [substituteError, setSubstituteError] = useState('');
+  const [saveError, setSaveError] = useState('');
 
   const currentUserId = currentUser?.uid ?? '';
   const currentUserChapterId = currentUser?.chapterId ?? '';
@@ -61,6 +65,8 @@ export const EventInvitationPopup: React.FC = () => {
     return null;
   }
 
+  const short = isShortFor(activeEvent, wallet);
+
   const handleRespond = async (status: 'attending' | 'not_attending' | 'substituted') => {
     if (!currentUserId) return;
 
@@ -79,10 +85,11 @@ export const EventInvitationPopup: React.FC = () => {
 
     setIsSubmitting(true);
     setSubstituteError('');
+    setSaveError('');
 
     try {
       // The popup only shows to members who have not answered, so there is no earlier answer to keep.
-      await saveMyEventResponse(activeEvent.id, currentUserId, {
+      const result = await saveMyEventResponse(activeEvent, currentUserId, {
         status,
         ...(status === 'substituted'
           ? {
@@ -92,13 +99,13 @@ export const EventInvitationPopup: React.FC = () => {
             }
           : {}),
         updatedAt: new Date().toISOString(),
-      });
+      }, wallet?.balance ?? 0);
 
-      if (status === 'substituted') {
+      if (status === 'substituted' && result === 'saved') {
         setDismissedForSession(true);
       }
     } catch {
-      // ignore
+      setSaveError('Could not save your answer. Try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -137,7 +144,17 @@ export const EventInvitationPopup: React.FC = () => {
                 <Text style={styles.location}>{activeEvent?.location || 'Location to be announced'}</Text>
                 <Text style={styles.description}>{activeEvent?.description || 'Would you like to join this event?'}</Text>
 
-                {showSubstituteForm ? (
+                <EventFeeNotice
+                  event={activeEvent}
+                  wallet={wallet}
+                  onRecharge={() => {
+                    setDismissedForSession(true);
+                    onRecharge();
+                  }}
+                />
+                {saveError ? <Text style={[styles.description, { color: colors.error }]}>{saveError}</Text> : null}
+
+                {showSubstituteForm && !short ? (
                   <View style={styles.substituteForm}>
                     <TextInput
                       label="Substitute name"
@@ -187,20 +204,22 @@ export const EventInvitationPopup: React.FC = () => {
                       <Text style={styles.rejectText}>Decline</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={[styles.actionButton, styles.substituteButton, isSubmitting && styles.disabledButton]}
+                      style={[styles.actionButton, styles.substituteButton, isSubmitting && styles.disabledButton, short && styles.shortButton]}
                       onPress={() => setShowSubstituteForm(true)}
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || short}
+                      accessibilityState={{ disabled: isSubmitting || short }}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.substituteText}>Substitute</Text>
+                      <Text style={[styles.substituteText, short && styles.shortText]}>Substitute</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={[styles.actionButton, styles.acceptButton, isSubmitting && styles.disabledButton]}
+                      style={[styles.actionButton, styles.acceptButton, isSubmitting && styles.disabledButton, short && styles.shortButton]}
                       onPress={() => handleRespond('attending')}
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || short}
+                      accessibilityState={{ disabled: isSubmitting || short }}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.acceptText}>{isSubmitting ? 'Saving...' : 'Accept'}</Text>
+                      <Text style={[styles.acceptText, short && styles.shortText]}>{isSubmitting ? 'Saving...' : 'Accept'}</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -225,6 +244,8 @@ function formatPopupDate(value: string): string {
 }
 
 const styles = StyleSheet.create({
+  shortButton: { backgroundColor: colors.border, borderColor: colors.border },
+  shortText: { color: colors.textTertiary },
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.56)',

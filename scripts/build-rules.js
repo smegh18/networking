@@ -154,29 +154,74 @@ const notifications = {
   },
 };
 
+// Mandatory-fee events are answered through respondToPaidEvent, which charges the wallet first.
+const noFee = "root.child('events').child($eventId).child('feeMandatory').val() !== true";
+
 const events = {
   '.indexOn': ['date'], // checkEventReminders queries upcoming events by date
   $eventId: {
     '.write': `${SIGNED_IN} && ${any(ADMIN, "!data.exists() && newData.child('status').val() === 'pending'")}`,
     ...Object.fromEntries(
-      ['attendees', 'attendanceDetails', 'checkedInUsers', 'viewedBy', 'remindersSent', 'updatedAt']
-        .map((k) => [k, { '.write': SIGNED_IN }]),
+      ['checkedInUsers', 'viewedBy', 'remindersSent', 'updatedAt'].map((k) => [k, { '.write': SIGNED_IN }]),
     ),
+    attendees: { '.write': `${SIGNED_IN} && ${noFee}` },
+    attendanceDetails: { '.write': `${SIGNED_IN} && ${noFee}` },
     attendanceRecords: {
       $uid: {
         // self check-in only with the live rotating QR token shown by the admin screen
         '.write': `${SIGNED_IN} && newData.exists() && newData.child('checkinToken').isString() && ${any(
           "newData.child('checkinToken').val() === root.child('events').child($eventId).child('checkinTokens').child('current').val()",
           "newData.child('checkinToken').val() === root.child('events').child($eventId).child('checkinTokens').child('previous').val()",
-        )}`,
+        )} && ${any(noFee, "root.child('wallets').child($uid).child('transactions').child('fee_' + $eventId).exists()")}`,
       },
     },
   },
 };
 
+// Written only by Cloud Functions. Read by the member and main admins (not chapter presidents).
+const MAIN_ADMIN = `${val("root.child('users').child(auth.uid)", 'role')} === 'superadmin' || (${val("root.child('users').child(auth.uid)", 'role')} === 'admin' && ${val("root.child('users').child(auth.uid)", 'leadershipRole')} !== 'president')`;
+const wallets = {
+  '.read': `${SIGNED_IN} && (${MAIN_ADMIN})`,
+  '.write': false,
+  $uid: { '.read': `${SIGNED_IN} && ${me('$uid')}` },
+};
+
+// Main admins' private notes on members and top-ups; members cannot read them.
+const walletNotes = {
+  '.read': `${SIGNED_IN} && (${MAIN_ADMIN})`,
+  $uid: { $key: { '.write': `${SIGNED_IN} && (${MAIN_ADMIN})`, '.validate': 'newData.isString() && newData.val().length <= 500' } },
+};
+
+// Main admins' own income/expense book, never shown to members. Member balance income and member
+// expenses also change wallets, so only Cloud Functions add it, and afterwards only its date, proof and remarks can change.
+// Deleting sets deletedAt: the entry stays as the archive, and nobody can remove it for good.
+const ledgerDetail = { '.write': `${SIGNED_IN} && (${MAIN_ADMIN}) && data.parent().exists()` };
+const financialLedger = {
+  '.read': `${SIGNED_IN} && (${MAIN_ADMIN})`,
+  $id: {
+    '.write': `${SIGNED_IN} && (${MAIN_ADMIN}) && newData.exists() && data.child('credited').val() !== true && newData.child('category').val() !== 'member_balance' && newData.child('category').val() !== 'member_expense'`,
+    date: ledgerDetail,
+    proofUrl: ledgerDetail,
+    remarks: ledgerDetail,
+    updatedAt: ledgerDetail,
+    updatedBy: ledgerDetail,
+    deletedAt: ledgerDetail,
+    deletedBy: ledgerDetail,
+    '.validate': all(
+      `(newData.child('type').val() === 'income' && newData.child('category').isString() && newData.child('category').val().matches(/^(member_balance|sponsorship|advertisement)$/))
+        || (newData.child('type').val() === 'expense' && newData.child('category').isString() && newData.child('category').val().matches(/^(meeting|event|webinar|training|member_expense|others)$/))`.replace(/\s+/g, ' '),
+      "(newData.child('category').val() !== 'member_balance' && newData.child('category').val() !== 'member_expense') || newData.child('memberIds').hasChildren()",
+      "newData.child('method').isString()", "newData.child('method').val().matches(/^(upi|netbanking|cheque|cash)$/)",
+      "newData.child('amount').isNumber()", "newData.child('amount').val() > 0",
+      "newData.child('date').isString()", "newData.child('date').val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)",
+      "!newData.child('proofUrl').exists() || (newData.child('proofUrl').isString() && newData.child('proofUrl').val().beginsWith('https://'))",
+      "newData.child('remarks').isString()", "newData.child('remarks').val().length <= 500",
+    ),
+  },
+};
+
 const rules = {
   rules: {
-    '.read': SIGNED_IN,
     authLinks: { '.write': false },
     users,
     business: { '.indexOn': ['givenById', 'givenToId', 'referredById', 'referralId'], ...businessNode },
@@ -213,9 +258,15 @@ const rules = {
     directory: { '.write': false },
     stats: { '.write': false },
     meta: { '.write': false },
+    wallets,
+    walletNotes,
+    financialLedger,
     $other: { '.write': SIGNED_IN },
   },
 };
+
+// Reads are granted per node: a grant at the root would cascade and expose wallets.
+for (const node of Object.values(rules.rules)) node['.read'] = node['.read'] || SIGNED_IN;
 
 fs.writeFileSync(path.join(__dirname, '..', 'database.rules.json'), `${JSON.stringify(rules, null, 2)}\n`);
 console.log('wrote database.rules.json');

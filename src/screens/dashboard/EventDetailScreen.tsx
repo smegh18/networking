@@ -16,6 +16,8 @@ import { useRealtimeCollection } from '../../hooks/useRealtimeData';
 import { colors, typography, spacing, borderRadius } from '../../theme';
 import { createAppNotification } from '../../utils/notifications';
 import { saveMyEventResponse } from '../../services/firebase/eventRsvp';
+import { EventFeeNotice } from '../../components/wallet/EventFeeNotice';
+import { isShortFor, useWallet } from '../../hooks/useWallet';
 import type { DashboardStackParamList, Event, EventAttendanceStatus, EventAttendanceDetail } from '../../types';
 
 const MAX_SUBSTITUTIONS = 2;
@@ -33,8 +35,11 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t } = useTranslation();
   const { eventId } = route.params;
   const currentUser = useAuthStore((s) => s.user);
+  const wallet = useWallet();
   const { items: events } = useRealtimeCollection<Event>('events');
   const event = useMemo(() => events.find((item) => item.id === eventId) ?? null, [eventId, events]);
+  const balance = wallet?.balance ?? 0;
+  const short = !!event && isShortFor(event, wallet);
   const typeColor = TYPE_COLORS[event?.type || 'event'] || colors.primary;
 
   const uid = currentUser?.uid ?? '';
@@ -59,7 +64,7 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
     if (!event) return;
     try {
       await Share.share({
-        message: `${event.title}\n${event.date} ${event.time}\n${event.location}`,
+        message: `${t('events.invitedBy', 'You have been invited by {{name}}', { name: currentUser?.name || 'a BBC member' })}\n\n${event.title}\n${event.date.split('T')[0]} ${event.time}\n${event.location}`,
       });
     } catch {}
   };
@@ -77,10 +82,12 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
   const now = () => new Date().toISOString();
 
   const handleSetAttending = async () => {
-    if (!event?.id || !uid) return;
+    if (!event?.id || !uid || isSubmitting) return;
     setShowSubstituteForm(false);
+    setIsSubmitting(true);
     try {
-      await saveMyEventResponse(event.id, uid, { status: 'attending', updatedAt: now() });
+      // Too low a balance: the fee notice above the buttons asks for a recharge.
+      if ((await saveMyEventResponse(event, uid, { status: 'attending', updatedAt: now() }, balance)) !== 'saved') return;
       await createAppNotification({
         userId: uid,
         type: 'event',
@@ -90,16 +97,21 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
       });
     } catch {
       Alert.alert(t('common.error'), t('events.rsvpFailed', 'Unable to update RSVP'));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleSetNotAttending = async () => {
-    if (!event?.id || !uid) return;
+    if (!event?.id || !uid || isSubmitting) return;
     setShowSubstituteForm(false);
+    setIsSubmitting(true);
     try {
-      await saveMyEventResponse(event.id, uid, { status: 'not_attending', updatedAt: now() });
+      await saveMyEventResponse(event, uid, { status: 'not_attending', updatedAt: now() }, balance);
     } catch {
       Alert.alert(t('common.error'), t('events.rsvpFailed', 'Unable to update RSVP'));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -126,13 +138,14 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
     setIsSubmitting(true);
     setSubstituteError('');
     try {
-      await saveMyEventResponse(event.id, uid, {
+      const result = await saveMyEventResponse(event, uid, {
         status: 'substituted',
         substituteName: name,
         substitutePhone: phone,
         substitutionCount: (detail?.substitutionCount ?? 0) + 1,
         updatedAt: now(),
-      });
+      }, balance);
+      if (result !== 'saved') return;
       await createAppNotification({
         userId: uid,
         type: 'event',
@@ -307,6 +320,11 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
         ) : null}
 
         <Section title={t('events.yourResponse', 'Your response')}>
+          <EventFeeNotice
+            event={event}
+            wallet={wallet}
+            onRecharge={() => (navigation as any).navigate('MoreTab', { screen: 'Wallet', initial: false })}
+          />
           <View style={styles.rsvpRow}>
             <Button
               title={t('events.attending', 'Attending')}
@@ -314,7 +332,7 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
               icon="checkmark-circle-outline"
               variant={status === 'attending' ? 'primary' : 'outline'}
               size="sm"
-              disabled={attendanceAlreadyMarked}
+              disabled={attendanceAlreadyMarked || isSubmitting || short}
               style={styles.rsvpOption}
             />
             <Button
@@ -323,7 +341,7 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
               icon="close-circle-outline"
               variant={status === 'not_attending' ? 'primary' : 'outline'}
               size="sm"
-              disabled={attendanceAlreadyMarked}
+              disabled={attendanceAlreadyMarked || isSubmitting}
               style={styles.rsvpOption}
             />
             <Button
@@ -332,12 +350,12 @@ const EventDetailScreen: React.FC<Props> = ({ navigation, route }) => {
               icon="person-add-outline"
               variant={status === 'substituted' ? 'primary' : 'outline'}
               size="sm"
-              disabled={!canSubstitute || attendanceAlreadyMarked}
+              disabled={!canSubstitute || attendanceAlreadyMarked || short}
               style={styles.rsvpOption}
             />
           </View>
 
-          {showSubstituteForm && canSubstitute ? (
+          {showSubstituteForm && canSubstitute && !short ? (
             <View style={styles.substituteForm}>
               <Text style={styles.substituteFormTitle}>
                 {t('events.substituteDetails', 'Substitute details')}

@@ -560,7 +560,7 @@ const AdminEventAttendanceScreen: React.FC<Props> = ({ navigation, route }) => {
       { header: 'Invited By', key: 'invitedBy', getValue: (r) => r.invitedBy },
     ];
     await downloadExcelSpreadsheet({
-      filename: `BBCN_Attendance_${(event?.title || 'Event').replace(/[^A-Za-z0-9]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.xls`,
+      filename: `BBC_Attendance_${(event?.title || 'Event').replace(/[^A-Za-z0-9]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.xls`,
       sheetName: 'Attendance',
       title: `Attendance - ${event?.title || 'Event'}`,
       columns,

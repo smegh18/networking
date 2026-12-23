@@ -7,6 +7,8 @@ import { normalizeText, normalizeTextLower } from '../../../utils/helpers';
 interface AdminSearchableDropdownProps {
   label: string;
   value: string;
+  /** Pass to pick several: the list stays open and onSelect toggles one key. */
+  values?: string[];
   options: { key: string; label: string }[];
   onSelect: (key: string) => void;
   placeholder?: string;
@@ -16,6 +18,7 @@ interface AdminSearchableDropdownProps {
 export const AdminSearchableDropdown: React.FC<AdminSearchableDropdownProps> = ({
   label,
   value,
+  values,
   options,
   onSelect,
   placeholder = 'Search and select...',
@@ -24,7 +27,11 @@ export const AdminSearchableDropdown: React.FC<AdminSearchableDropdownProps> = (
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
 
-  const selectedLabel = normalizeText(options.find((o) => o.key === value)?.label) || placeholder;
+  const isSelected = (key: string) => (values ? values.includes(key) : value === key);
+  const hasValue = values ? values.length > 0 : !!value;
+  const selectedLabel = (values && values.length > 1
+    ? `${values.length} selected`
+    : normalizeText(options.find((o) => isSelected(o.key))?.label)) || placeholder;
 
   const filteredOptions = useMemo(() => {
     if (!search.trim()) return options;
@@ -38,6 +45,7 @@ export const AdminSearchableDropdown: React.FC<AdminSearchableDropdownProps> = (
 
   const handleSelect = (key: string) => {
     onSelect(key);
+    if (values) return;
     setOpen(false);
     setSearch('');
   };
@@ -50,7 +58,7 @@ export const AdminSearchableDropdown: React.FC<AdminSearchableDropdownProps> = (
         onPress={() => setOpen(!open)}
         activeOpacity={0.7}
       >
-        <Text style={[styles.dropdownText, !value && { color: colors.textTertiary }]} numberOfLines={1}>
+        <Text style={[styles.dropdownText, !hasValue && { color: colors.textTertiary }]} numberOfLines={1}>
           {selectedLabel}
         </Text>
         <Ionicons
@@ -84,18 +92,18 @@ export const AdminSearchableDropdown: React.FC<AdminSearchableDropdownProps> = (
               filteredOptions.map((option) => (
                 <TouchableOpacity
                   key={option.key}
-                  style={[styles.dropdownItem, value === option.key && styles.dropdownItemSelected]}
+                  style={[styles.dropdownItem, isSelected(option.key) && styles.dropdownItemSelected]}
                   onPress={() => handleSelect(option.key)}
                   activeOpacity={0.7}
                 >
                   <Text
                     style={[
                       styles.dropdownItemText,
-                      value === option.key && styles.dropdownItemTextSelected,
+                      isSelected(option.key) && styles.dropdownItemTextSelected,
                     ]}
                     numberOfLines={1}
                   >
-                    {option.label}
+                    {values && isSelected(option.key) ? '✓ ' : ''}{option.label}
                   </Text>
                 </TouchableOpacity>
               ))

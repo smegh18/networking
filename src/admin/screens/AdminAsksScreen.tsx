@@ -207,9 +207,9 @@ const AdminAsksScreen: React.FC<Props> = () => {
       { header: 'Referrals Given', key: 'referrals', type: 'Number', getValue: (a) => referralCountByAsk[a.id] || 0 },
     ];
     await downloadExcelSpreadsheet({
-      filename: `BBCN_Ask_Board_${new Date().toISOString().slice(0, 10)}.xls`,
+      filename: `BBC_Ask_Board_${new Date().toISOString().slice(0, 10)}.xls`,
       sheetName: 'Ask Board',
-      title: 'BBCN Brahmin Business Connect - Ask Board',
+      title: 'BBC Brahmin Business Connect - Ask Board',
       columns: excelColumns,
       data: filteredAsks,
     });

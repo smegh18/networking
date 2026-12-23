@@ -246,7 +246,7 @@ export function buildMemberPointsSummary(args: {
     pushBreakdown(
       breakdown,
       'misc_points',
-      'Misc Points (Jay Thakar / BBCN Dev Team)',
+      'Misc Points (Jay Thakar / BBC Dev Team)',
       1,
       totalMiscPoints,
     );

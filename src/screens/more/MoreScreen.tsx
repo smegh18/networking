@@ -90,6 +90,7 @@ export const MoreScreen: React.FC<Props> = ({ navigation }) => {
 
   const cards: MoreCardItem[] = [
     { key: 'game', icon: 'trophy-outline', label: 'BBC Tournament Game', onPress: () => navigation.navigate('GameScreen') },
+    { key: 'wallet', icon: 'wallet-outline', label: t('wallet.title', 'Wallet'), onPress: () => navigation.navigate('Wallet') },
     { key: 'invite', icon: 'person-add-outline', label: t('inviteVisitor.title', 'Invite Visitor'), onPress: handleInviteVisitor },
     { key: 'business', icon: 'cash-outline', label: t('business.title', 'Business'), onPress: handleBusiness, badgeCount: businessCount },
     { key: 'events', icon: 'calendar-outline', label: t('events.title'), onPress: handleEvents },

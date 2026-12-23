@@ -14,6 +14,8 @@ const db = {
   gameTeams: { t1: { memberUids: ['b', 'u_1'], memberJoinedAt: { u_1: 'x' } }, t2: { memberUids: ['b'] } },
   gameTwistEntries: { w1: { memberUid: 'u_1', memberName: 'Me', proofText: 'p' } },
   events: { e1: { attendees: ['u_1', 'b'], attendanceDetails: { u_1: { status: 'attending' }, b: {} } } },
+  walletNotes: { u_1: { member: 'x' }, b: { member: 'y' } },
+  wallets: { u_1: { balance: 5, topUps: { p1: { proofUrl: 'https://x' }, p2: { method: 'cash' } } }, b: { topUps: { p3: { proofUrl: 'https://y' } } } },
 };
 const u = buildAccountDeletion(db, ['auth1', 'u_1'], { name: 'Me Myself', email: 'me@x.in' });
 assert.deepStrictEqual(u, {
@@ -24,6 +26,7 @@ assert.deepStrictEqual(u, {
   'users/b/sponsoredByName': DELETED_NAME, 'reports/r2/targetName': DELETED_NAME,
   'gameTeams/t1/memberUids': ['b'], 'gameTeams/t1/memberJoinedAt/u_1': null, 'gameTeams/t1/memberJoinedAt/auth1': null,
   'events/e1/attendanceDetails/u_1': null, 'events/e1/attendees': ['b'],
+  'wallets/u_1/topUps/p1/proofUrl': null, 'walletNotes/u_1': null,
 });
 assert.deepStrictEqual(Object.keys(buildAccountDeletion({}, ['x', ''])), ['users/x', 'authLinks/x']);
 console.log('account-deletion: helper checks pass');

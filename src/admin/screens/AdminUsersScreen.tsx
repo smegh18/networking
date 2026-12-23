@@ -55,6 +55,7 @@ import { useAdminAuth } from "../hooks/useAdminAuth";
 import { filterUsersByAdminScope, canAdminDelete } from "../utils/adminRBAC";
 import { AdminUserBusinessActivity } from "../components/ui/AdminUserBusinessActivity";
 import { AdminUserMemberActivity } from "../components/ui/AdminUserMemberActivity";
+import { AdminUserPaymentLedger } from "../components/ui/AdminUserPaymentLedger";
 import AdminDropdownField from "../components/ui/AdminDropdownField";
 
 type Props = StackScreenProps<AdminStackParamList, "AdminUsers">;
@@ -140,7 +141,7 @@ ${body}`)) await runFix();
   const [selectedChapter, setSelectedChapter] = useState("");
   const [deleteModal, setDeleteModal] = useState<User | null>(null);
 
-  const [detailTab, setDetailTab] = useState<"profile" | "business" | "activity">("profile");
+  const [detailTab, setDetailTab] = useState<"profile" | "business" | "activity" | "ledger">("profile");
 
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -445,9 +446,9 @@ ${body}`)) await runFix();
     ];
     const period = timeFilter === "all" ? "All time" : timeFilter === "custom" ? `${customStartDate || "…"} to ${customEndDate || "…"}` : (TIME_FILTER_LABELS[timeFilter] || timeFilter);
     await downloadExcelSpreadsheet({
-      filename: `BBCN_Users_${new Date().toISOString().slice(0, 10)}.xls`,
+      filename: `BBC_Users_${new Date().toISOString().slice(0, 10)}.xls`,
       sheetName: "Users",
-      title: `BBCN Brahmin Business Connect - Users (${period})`,
+      title: `BBC Brahmin Business Connect - Users (${period})`,
       columns,
       data: filteredUsers,
       includeSummaryRow: true,
@@ -820,6 +821,16 @@ ${body}`)) await runFix();
               Member Activity
             </Text>
           </TouchableOpacity>
+          {isGlobalAdmin ? (
+            <TouchableOpacity
+              style={[styles.detailTab, detailTab === "ledger" && styles.detailTabActive]}
+              onPress={() => setDetailTab("ledger")}
+            >
+              <Text style={[styles.detailTabText, detailTab === "ledger" && styles.detailTabTextActive]}>
+                Payment Ledger
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         {detailTab === "profile" ? (
@@ -843,6 +854,8 @@ ${body}`)) await runFix();
             businessEntries={businessEntries}
             chapters={chapters}
           />
+        ) : detailTab === "ledger" ? (
+          <AdminUserPaymentLedger uid={selectedUser.uid} />
         ) : (
           <AdminUserMemberActivity
             user={selectedUser}

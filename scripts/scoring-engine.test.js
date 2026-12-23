@@ -82,3 +82,21 @@ const movedRaw = {
 const base = (id) => Object.values(computeTournamentScores(movedRaw, now).members).find((m) => m.uid === 'u1').awardedEntries.find((e) => e.id === id).basePoints;
 assert.deepStrictEqual([base('meeting_before_req'), base('meeting_after_req'), base('meeting_other_req')], [200, 100, 200]);
 console.log('moved-member B2B rating: 3 checks pass');
+
+// A completed tournament stops counting activity and weekly penalties after its end date.
+const endedRaw = (tourney) => ({
+  teams: { t1: { name: 'A', tournamentId: 'cup', memberUids: ['u1', 'u2'], createdAt: joined } },
+  users: { u1: user('Ann'), u2: user('Bo') },
+  meetings: {
+    early: { requesterId: 'u1', requesteeId: 'u2', status: 'accepted', createdAt: '2026-10-31T00:00:00Z' },
+    late: { requesterId: 'u1', requesteeId: 'u2', status: 'accepted', createdAt: '2026-11-10T00:00:00Z' },
+  },
+  business1: {}, business2: {}, referrals: {}, visitors: {}, events: {}, twists: {}, misc: {}, tourney: { cup: tourney },
+});
+const ann = (tourney) => Object.values(computeTournamentScores(endedRaw(tourney), now).members).find((m) => m.uid === 'u1');
+const live = ann({ status: 'active' });
+const ended = ann({ status: 'completed', endDate: '2026-11-06T00:00:00Z' }); // one full week after joining
+assert.deepStrictEqual([live.r2rCount, live.noReferralPenaltyWeeks], [2, 2]);
+assert.deepStrictEqual([ended.r2rCount, ended.noReferralPenaltyWeeks], [1, 1]);
+assert.strictEqual(ann({ status: 'active', endDate: '2026-11-06T00:00:00Z' }).r2rCount, 2, 'reopened tournament scores again');
+console.log('ended-tournament freeze: 3 checks pass');

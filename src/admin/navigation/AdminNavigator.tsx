@@ -23,6 +23,7 @@ import AdminUserDetailsScreen from '../screens/AdminUserDetailsScreen';
 import AdminCategoryRequestsScreen from '../screens/AdminCategoryRequestsScreen';
 import AdminReportsScreen from '../screens/AdminReportsScreen';
 import AdminCreateMediaScreen from '../screens/AdminCreateMediaScreen';
+import AdminWalletScreen from '../screens/AdminWalletScreen';
 import AdminGameScreen from '../screens/AdminGameScreen';
 
 const Stack = createStackNavigator<AdminStackParamList>();
@@ -51,6 +52,7 @@ export const AdminNavigator: React.FC = () => (
     <Stack.Screen name="AdminReports" component={AdminReportsScreen} />
     <Stack.Screen name="AdminNotifications" component={AdminNotificationsScreen} />
     <Stack.Screen name="AdminCreateMedia" component={AdminCreateMediaScreen} />
+    <Stack.Screen name="AdminWallet" component={AdminWalletScreen} />
     <Stack.Screen name="AdminGame" component={AdminGameScreen} />
   </Stack.Navigator>
 );

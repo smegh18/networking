@@ -42,6 +42,7 @@ export const WebSidebar: React.FC<WebSidebarProps> = ({
 
   const secondaryItems: NavItem[] = [
     { key: 'InviteVisitor', label: t('inviteVisitor.title', 'Invite Visitor'), icon: 'person-add-outline', iconActive: 'person-add' },
+    { key: 'Wallet', label: t('wallet.title', 'Wallet'), icon: 'wallet-outline', iconActive: 'wallet' },
     { key: 'BusinessGiven', label: t('business.title', 'Business'), icon: 'cash-outline', iconActive: 'cash' },
     { key: 'Events', label: t('events.title'), icon: 'calendar-outline', iconActive: 'calendar' },
     { key: 'ReferralStatus', label: t('referrals.title'), icon: 'git-network-outline', iconActive: 'git-network' },

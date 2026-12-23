@@ -12,6 +12,8 @@ import { EventInvitationPopup } from '../components/events/EventInvitationPopup'
 import { ApprovalPendingModal } from '../components/auth/ApprovalPendingModal';
 import { CompleteProfileModal } from '../components/auth/CompleteProfileModal';
 import { useAuthStore } from '../stores/authStore';
+import { WalletLockedScreen } from '../screens/wallet/WalletLockedScreen';
+import { useWallet } from '../hooks/useWallet';
 import { usePendingRegistrationCleanup } from '../hooks/usePendingRegistrationCleanup';
 import { useCurrentUserRealtime } from '../hooks/useRealtimeData';
 import { useNotificationNavigation } from '../hooks/useNotificationNavigation';
@@ -101,6 +103,7 @@ const linking = {
                   ReferralStatus: 'referrals',
                   GiveDirectReferral: 'give-referral',
                   Settings: 'settings',
+                  Wallet: 'wallet',
                   GameScreen: 'game',
                 },
               },
@@ -130,6 +133,7 @@ const linking = {
           AdminAsks: { path: 'asks' },
           AdminNotifications: { path: 'notifications' },
           AdminBusinessConfig: { path: 'business-config' },
+          AdminWallet: { path: 'wallets' },
         },
       },
     },
@@ -187,6 +191,8 @@ const ProfileLoadFailedScreen: React.FC = () => {
     </View>
   );
 };
+
+const LockedMain = () => <WalletLockedScreen onLogout={() => void logOut()} />;
 
 const DEV_AUTH_ENABLED = __DEV__ && process.env.EXPO_PUBLIC_ENABLE_DEV_AUTH === 'true';
 
@@ -283,6 +289,7 @@ export const AppNavigator: React.FC = () => {
   /** Presidents only enter admin when they explicitly used the Admin Login screen. */
   const isAdmin = isGlobalAdmin || (isChapterAdmin && adminSession);
   const isApproved = user?.isActive !== false;
+  const isLocked = !!useWallet()?.locked;
   const [hasPromptedProfile, setHasPromptedProfile] = useState(false);
   useCurrentUserRealtime();
   useNotificationNavigation();
@@ -294,7 +301,8 @@ export const AppNavigator: React.FC = () => {
           isAdmin ? (
             <Stack.Screen name="Admin" component={AdminNavigator} />
           ) : (
-            <Stack.Screen name="Main" component={MainDrawer} />
+            // A locked member keeps the route name, so deep links stay valid but open the recharge screen.
+            <Stack.Screen name="Main" component={isLocked ? LockedMain : MainDrawer} />
           )
         ) : profileLoadFailed ? (
           // Same route name as the login stack so the navigator and deep-link config stay valid.
@@ -303,13 +311,22 @@ export const AppNavigator: React.FC = () => {
           <Stack.Screen name="Auth" component={AuthStackWrapper} />
         )}
       </Stack.Navigator>
-      {isAuthenticated && user && !isAdmin && isApproved ? <EventInvitationPopup /> : null}
+      {isAuthenticated && user && !isAdmin && isApproved && !isLocked ? (
+        <EventInvitationPopup
+          onRecharge={() => navRef.dispatch(
+            CommonActions.navigate({
+              name: 'Main',
+              params: { screen: 'MainTabs', params: { screen: 'MoreTab', params: { screen: 'Wallet', initial: false } } },
+            }),
+          )}
+        />
+      ) : null}
       <ApprovalPendingModal
         visible={!!(isAuthenticated && user && !isAdmin && user.profileComplete !== false && user.isActive === false)}
         onLogout={logOut}
       />
       <CompleteProfileModal
-        visible={!!(isAuthenticated && user && !isAdmin && isApproved && !user.businessCategory && !hasPromptedProfile)}
+        visible={!!(isAuthenticated && user && !isAdmin && isApproved && !isLocked && !user.businessCategory && !hasPromptedProfile)}
         onContinue={() => {
           setHasPromptedProfile(true);
           // Navigate through the full nested route: Main → MainTabs → ProfileTab → EditProfile

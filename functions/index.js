@@ -905,7 +905,7 @@ exports.deleteMyAccount = functions
     }
 
     const db = {};
-    const paths = new Set([...Object.keys(SHARED), ...Object.keys(OWNED)]);
+    const paths = new Set([...Object.keys(SHARED), ...Object.keys(OWNED), 'wallets', 'walletNotes']);
     await Promise.all([...paths].map(async (path) => { db[path] = await val(path); }));
     await RTDB.ref().update(buildAccountDeletion(db, uids, profile));
     if (profile.email) {
@@ -1049,7 +1049,7 @@ exports.checkEventReminders = functions.pubsub.schedule('every 5 minutes').onRun
                 userId: recipient.uid,
                 type: 'event',
                 title: `Reminder: ${ev.title} ${win.label}!`,
-                body: `${ev.title} starts ${win.label.toLowerCase()} at ${ev.location || 'BBCN'}. Please be prepared!`,
+                body: `${ev.title} starts ${win.label.toLowerCase()} at ${ev.location || 'BBC'}. Please be prepared!`,
                 data: { eventId, screen: 'EventDetail' },
                 read: false,
                 createdAt: notifTime,
@@ -1315,4 +1315,203 @@ exports.repairDuplicateProfiles = functions.region('us-central1').https.onCall(a
     repaired.push(m);
   }
   return { dryRun: false, matches: repaired, referralFixes: referralFixes.length };
+});
+
+// ---------- Wallet: balances change only here, never from a client (database rules deny it) ----------
+const { balanceOf, money, buildTopUp, reviewTopUp, creditMember, debitMember, answerEvent } = require('./lib/wallet');
+
+/** The signed-in member's profile key (admin-created profiles are linked through authLinks). */
+async function requireActiveMember(context) {
+  const authUid = context.auth && context.auth.uid;
+  if (!authUid) throw new functions.https.HttpsError('unauthenticated', 'Sign in required.');
+  const uid = String((await RTDB.ref(`authLinks/${authUid}`).once('value')).val() || authUid);
+  const user = (await RTDB.ref(`users/${uid}`).once('value')).val();
+  if (!user || user.isActive === false) {
+    throw new functions.https.HttpsError('permission-denied', 'Your account is not active.');
+  }
+  return uid;
+}
+
+/** Ids from clients become database paths: refuse anything that could reach another node. */
+function requireKey(value, name) {
+  if (typeof value !== 'string' || !/^[^.#$[\]/\s]{1,200}$/.test(value)) {
+    throw new functions.https.HttpsError('invalid-argument', `${name} is required.`);
+  }
+  return value;
+}
+
+/** Member: ask for a wallet top-up; it waits as pending until an admin reviews it. */
+exports.requestTopUp = functions.region('us-central1').https.onCall(async (data, context) => {
+  const uid = await requireActiveMember(context);
+  let topUp;
+  try {
+    topUp = buildTopUp(data, new Date().toISOString());
+  } catch (e) {
+    throw new functions.https.HttpsError('invalid-argument', e.message);
+  }
+  const ref = RTDB.ref(`wallets/${uid}/topUps`).push();
+  await ref.set(topUp);
+  return { id: ref.key };
+});
+
+/** A main admin, not a chapter president. */
+async function requireMainAdmin(context) {
+  const by = await requireAdmin(context);
+  const admin = (await RTDB.ref(`users/${by}`).once('value')).val() || {};
+  if (admin.role !== 'superadmin' && admin.leadershipRole === 'president') {
+    throw new functions.https.HttpsError('permission-denied', 'Only main admins can do this.');
+  }
+  return by;
+}
+
+async function notifyWallet(uid, title, body) {
+  try {
+    await RTDB.ref('notifications').push({ userId: uid, type: 'system', title, body, read: false, createdAt: new Date().toISOString() });
+  } catch (e) {
+    console.error('wallet notification failed', e); // the money is already recorded
+  }
+}
+
+/** Main admin: approve or reject a top-up. */
+exports.reviewTopUp = functions.region('us-central1').https.onCall(async (data, context) => {
+  const by = await requireMainAdmin(context);
+  const uid = requireKey(data && data.uid, 'uid');
+  const topUpId = requireKey(data && data.topUpId, 'topUpId');
+  if (typeof data.approve !== 'boolean') throw new functions.https.HttpsError('invalid-argument', 'approve is required.');
+  const reason = String(data.reason || '').trim().slice(0, 300);
+
+  // Always return a value: the first run may see a null cache, and only the last run is committed.
+  let outcome;
+  await RTDB.ref(`wallets/${uid}`).transaction((current) => {
+    outcome = reviewTopUp(current, { topUpId, approve: data.approve, reason, by, now: new Date().toISOString() });
+    return outcome.wallet;
+  });
+  if (outcome.result === 'not_found') throw new functions.https.HttpsError('not-found', 'Top-up not found.');
+  if (outcome.result === 'already_reviewed') {
+    throw new functions.https.HttpsError('failed-precondition', 'This top-up was already reviewed.');
+  }
+
+  const amount = `₹${outcome.topUp.amount}`;
+  await notifyWallet(
+    uid,
+    data.approve ? 'Wallet recharged' : 'Top-up not approved',
+    data.approve
+      ? `${amount} was added. Your balance is ₹${balanceOf(outcome.wallet)}.`
+      : `Your ${amount} top-up was rejected.${reason ? ` Reason: ${reason}` : ''}`,
+  );
+  return { result: outcome.result, balance: balanceOf(outcome.wallet) };
+});
+
+/**
+ * Main admin: member balance income or member expense. Records it in financialLedger/{id}, then credits
+ * `amount` to each member as an approved top-up, or deducts it. Calling again with the same id finishes
+ * a save that was cut short and never changes a wallet twice.
+ */
+const memberEntry = (type) => functions.region('us-central1').https.onCall(async (data, context) => {
+  const by = await requireMainAdmin(context);
+  const id = requireKey(data && data.id, 'id');
+  const bad = (message) => new functions.https.HttpsError('invalid-argument', message);
+  const memberIds = [...new Set(Array.isArray(data.memberIds) ? data.memberIds : [])].map((uid) => requireKey(uid, 'memberIds'));
+  if (!memberIds.length || memberIds.length > 1000) throw bad('Select at least one member.');
+  const date = String(data.date || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('Choose a date.');
+  const now = new Date().toISOString();
+  let topUp;
+  try {
+    topUp = buildTopUp(data, now, { byAdmin: true });
+  } catch (e) {
+    throw bad(e.message);
+  }
+  const users = await Promise.all(memberIds.map((uid) => RTDB.ref(`users/${uid}`).once('value')));
+  if (users.some((u) => !u.exists())) throw bad('A selected member no longer exists. Refresh and try again.');
+
+  const entry = {
+    type,
+    category: type === 'income' ? 'member_balance' : 'member_expense',
+    memberIds: Object.fromEntries(memberIds.map((uid) => [uid, true])),
+    method: topUp.method,
+    amount: money(topUp.amount * memberIds.length),
+    date,
+    remarks: String(data.remarks || '').trim().slice(0, 500),
+    credited: true,
+    createdAt: now,
+    createdBy: by,
+  };
+  if (topUp.proofUrl) entry.proofUrl = topUp.proofUrl;
+  const saved = (await RTDB.ref(`financialLedger/${id}`).transaction((current) => current || entry)).snapshot.val();
+  const same = saved.credited === true && saved.type === type && saved.amount === entry.amount && saved.method === entry.method
+    && Object.keys(saved.memberIds || {}).sort().join() === [...memberIds].sort().join();
+  if (!same) throw new functions.https.HttpsError('failed-precondition', 'This entry was already saved with other details. Close this form and check the list.');
+
+  await Promise.all(memberIds.map(async (uid) => {
+    let outcome;
+    await RTDB.ref(`wallets/${uid}`).transaction((current) => {
+      outcome = type === 'income'
+        ? creditMember(current, { topUpId: id, topUp, by, now })
+        : debitMember(current, { id, amount: topUp.amount, now });
+      return outcome.wallet;
+    });
+    if (outcome.result === 'approved') {
+      await notifyWallet(uid, 'Wallet recharged', `₹${topUp.amount} was added. Your balance is ₹${balanceOf(outcome.wallet)}.`);
+    } else if (outcome.result === 'deducted') {
+      await notifyWallet(uid, 'Wallet deduction', `₹${topUp.amount} was deducted. Your balance is ₹${balanceOf(outcome.wallet)}.`);
+    }
+  }));
+  return { id };
+});
+exports.addMemberIncome = memberEntry('income');
+exports.addMemberExpense = memberEntry('expense');
+
+/**
+ * Member: answer an event that involves the wallet (a mandatory fee, or any event while in debt).
+ * The fee is charged once per event for any answer, declining included, and never refunded;
+ * database rules refuse a direct answer to mandatory-fee events.
+ */
+exports.respondToPaidEvent = functions.region('us-central1').https.onCall(async (data, context) => {
+  const uid = await requireActiveMember(context);
+  const eventId = requireKey(data && data.eventId, 'eventId');
+  const status = data.status;
+  if (!['attending', 'not_attending', 'substituted'].includes(status)) {
+    throw new functions.https.HttpsError('invalid-argument', 'status is required.');
+  }
+  const eventRef = RTDB.ref(`events/${eventId}`);
+  const event = (await eventRef.once('value')).val();
+  if (!event) throw new functions.https.HttpsError('not-found', 'Event not found.');
+
+  const now = new Date().toISOString();
+  const previous = (event.attendanceDetails && event.attendanceDetails[uid]) || {};
+  const detail = { status, updatedAt: now };
+  // Keep the count when the answer changes, or switching answers would reset the limit.
+  if (previous.substitutionCount) detail.substitutionCount = previous.substitutionCount;
+  if (status === 'substituted') {
+    detail.substituteName = String(data.substituteName || '').trim().slice(0, 100);
+    detail.substitutePhone = String(data.substitutePhone || '').replace(/\D/g, '').slice(0, 15);
+    detail.substitutionCount = (previous.substitutionCount || 0) + 1;
+    if (!detail.substituteName || detail.substitutePhone.length < 10) {
+      throw new functions.https.HttpsError('invalid-argument', 'Substitute name and phone are required.');
+    }
+    if (detail.substitutionCount > 2) {
+      throw new functions.https.HttpsError('failed-precondition', 'No substitutions left for this event.');
+    }
+  }
+
+  const today = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10); // IST
+  if (['pending', 'rejected', 'cancelled'].includes(event.status) || String(event.date || '').slice(0, 10) < today) {
+    throw new functions.https.HttpsError('failed-precondition', 'This event is not open for responses.');
+  }
+  const fee = event.feeMandatory === true ? money(event.feeAmount || 0) : 0;
+  let outcome;
+  await RTDB.ref(`wallets/${uid}`).transaction((current) => {
+    outcome = answerEvent(current, { eventId, eventTitle: String(event.title || ''), fee, declined: status === 'not_attending', now });
+    return outcome.wallet;
+  });
+  if (outcome.result !== 'ok') return { result: outcome.result, balance: balanceOf(outcome.wallet), fee };
+
+  // If this part fails after the charge, answering again costs nothing: the fee is already in the ledger.
+  await eventRef.child('attendees').transaction((current) => {
+    const list = Object.values(current || {}).filter((id) => id && id !== uid);
+    return status === 'attending' ? [...list, uid] : list;
+  });
+  await eventRef.update({ [`attendanceDetails/${uid}`]: detail, updatedAt: now });
+  return { result: 'saved' };
 });

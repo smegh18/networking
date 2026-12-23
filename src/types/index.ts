@@ -195,8 +195,71 @@ export interface Event {
   /** UIDs that have viewed this event. */
   viewedBy?: string[];
   imageURL: string;
+  /** Attendance fee in rupees. Deducted from the wallet on accept only when feeMandatory is true. */
+  feeAmount?: number;
+  feeMandatory?: boolean;
   createdAt: string;
   updatedAt?: string;
+}
+
+export type TopUpMethod = 'upi' | 'netbanking' | 'cheque' | 'cash';
+
+export interface TopUp {
+  amount: number;
+  method: TopUpMethod;
+  proofUrl?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reason?: string;
+  createdAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+}
+
+export interface WalletTransaction {
+  type: 'topup' | 'event_fee' | 'member_expense';
+  /** Positive for money in, negative for a fee. */
+  amount: number;
+  balanceAfter: number;
+  method?: TopUpMethod;
+  eventId?: string;
+  eventTitle?: string;
+  /** The fee was charged for declining. */
+  declined?: boolean;
+  at: string;
+}
+
+/** financialLedger/{id}: the admins' own income/expense record. Only member_balance and member_expense touch wallets. */
+export interface LedgerEntry {
+  type: 'income' | 'expense';
+  /** Income: member_balance, sponsorship or advertisement. Expense: an event type, member_expense or others. */
+  category: string;
+  /** member_balance and member_expense only; the amount is split equally between them. */
+  memberIds?: Record<string, true>;
+  method: TopUpMethod;
+  /** Total in rupees. */
+  amount: number;
+  /** YYYY-MM-DD */
+  date: string;
+  proofUrl?: string;
+  remarks: string;
+  /** Set by the server: wallets were credited or deducted, so only date, proof and remarks can change. */
+  credited?: true;
+  /** Deleted entries stay here as the archive and count towards nothing. */
+  deletedAt?: string;
+  deletedBy?: string;
+  createdAt: string;
+  createdBy: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+/** wallets/{uid}: written only by Cloud Functions (functions/lib/wallet.js). */
+export interface Wallet {
+  /** Negative after declining a mandatory-fee event without enough balance. */
+  balance?: number;
+  locked?: boolean;
+  transactions?: Record<string, WalletTransaction>;
+  topUps?: Record<string, TopUp>;
 }
 
 export interface Meeting {
@@ -288,6 +351,8 @@ export interface GameTournament {
   rules?: string;
   /** When true, members see only their own team's score in the app. */
   hideOtherTeamScores?: boolean;
+  /** Set when the tournament is ended; scoring for its teams stops counting activity after it. */
+  endDate?: string;
   createdAt: string;
 }
 
@@ -486,6 +551,7 @@ export type MainTabParamList = {
 
 export type MoreStackParamList = {
   More: undefined;
+  Wallet: undefined;
   Notifications: undefined;
   NotificationDetail: { notificationId: string };
   InviteVisitor: undefined;

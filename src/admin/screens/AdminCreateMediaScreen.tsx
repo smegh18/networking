@@ -899,7 +899,7 @@ const AdminCreateMediaScreen: React.FC<Props> = ({ navigation }) => {
 
         // Header logo / title
         drawText('BRAHMIN BUSINESS CONNECT', W / 2, 110, 'bold 36px serif', 'center', '#F59E0B', 'middle');
-        drawText('★ BBCN BIRTHDAY CELEBRATIONS ★', W / 2, 165, 'bold 22px sans-serif', 'center', '#FEF3C7', 'middle');
+        drawText('★ BBC BIRTHDAY CELEBRATIONS ★', W / 2, 165, 'bold 22px sans-serif', 'center', '#FEF3C7', 'middle');
 
         // Circular Photo with golden border
         if (formData.personPhoto) {

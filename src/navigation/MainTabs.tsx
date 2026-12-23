@@ -77,6 +77,10 @@ const WebSidebarNav: React.FC<{ onLogout: () => void }> = ({ onLogout }) => {
           navigation.navigate('MainTabs', { screen: 'MoreTab', params: { screen: 'Notifications' } });
           return;
         }
+        if (key === 'Wallet') {
+          navigation.navigate('MainTabs', { screen: 'MoreTab', params: { screen: 'Wallet', initial: false } });
+          return;
+        }
         if (key === 'Settings') {
           navigation.navigate('MainTabs', { screen: 'ProfileTab', params: { screen: 'Settings' } });
           return;

@@ -241,9 +241,9 @@ const AdminB2BMeetingsScreen: React.FC<Props> = () => {
       { header: 'Notes', key: 'notes', getValue: (m) => m.notes || '' },
     ];
     await downloadExcelSpreadsheet({
-      filename: `BBCN_B2B_Meetings_${new Date().toISOString().slice(0, 10)}.xls`,
+      filename: `BBC_B2B_Meetings_${new Date().toISOString().slice(0, 10)}.xls`,
       sheetName: 'B2B Meetings',
-      title: 'BBCN Brahmin Business Connect - B-2-B Meetings Report',
+      title: 'BBC Brahmin Business Connect - B-2-B Meetings Report',
       columns: excelColumns,
       data: filteredMeetings,
     });

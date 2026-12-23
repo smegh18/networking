@@ -61,7 +61,7 @@ export const BioSheetView: React.FC<BioSheetViewProps> = ({
     try {
       const text = generateBioSheetTextSummary(user, chapterName);
       await Share.share({
-        title: `BBCN Bio Sheet - ${user.name || 'Member'}`,
+        title: `BBC Bio Sheet - ${user.name || 'Member'}`,
         message: text,
       });
     } catch (err) {

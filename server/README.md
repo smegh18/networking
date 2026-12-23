@@ -39,6 +39,8 @@ node server/test/rules.test.js
    ```
 3. Publish the test link (PowerShell, in the repo): `npm run deploy:vps-test`, which prints the `bbcn-networking--vps-test-….web.app` URL (valid 30 days; re-run to extend).
 
+4. Android test app (optional): `node scripts/build-vps-test-apk.js` builds `backups/BrahminConnect-vpstest.apk`, "Brahmin Connect VPS Test" (`com.netconnect.app.vpstest`). It installs next to the real app, has OTA updates off and is arm64 only. It builds in the sibling folder `../nc-vpstest`, so this repo's `android/` is untouched. The first build can take well over an hour.
+
 Updating code later: repeat the `tar`/`scp`, extract over `/opt/netconnect`, `systemctl restart netconnect`.
 
 ## Not done / limits

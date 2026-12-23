@@ -157,6 +157,14 @@ export async function uploadBusinessDocument(
 }
 
 /**
+ * Upload the proof of a wallet top-up (UPI screenshot or cheque photo).
+ * Under profiles/{userId}/ so deleting an account removes it too.
+ */
+export async function uploadPaymentProof(userId: string, uri: string): Promise<string> {
+  return uploadFile(`profiles/${userId}/payment_${Date.now()}.jpg`, uri);
+}
+
+/**
  * Upload an image for an event.
  *
  * Storage path: `events/{eventId}/cover.jpg`

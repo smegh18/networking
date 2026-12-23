@@ -78,6 +78,7 @@ export const EventCard: React.FC<EventCardProps> = ({ event, onPress }) => {
           <Text style={styles.metaText}>{event.time}</Text>
           <Ionicons name="location-outline" size={14} color={colors.textTertiary} style={styles.metaIcon} />
           <Text style={styles.metaText} numberOfLines={1}>{event.location}</Text>
+          {event.feeAmount ? <Text style={[styles.metaText, styles.metaIcon]}>₹{event.feeAmount}</Text> : null}
         </View>
       </View>
     </TouchableOpacity>

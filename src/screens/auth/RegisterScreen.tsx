@@ -628,7 +628,7 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
         const matchingChapter = chapters.find((c) => c.id === chapterId);
         const chapterLabel = matchingChapter?.name ? ` (${matchingChapter.name})` : '';
         const notifTitle = 'New Member Registered';
-        const notifBody = `${fullName} from ${businessName.trim()}${chapterLabel} has registered on BBCN!`;
+        const notifBody = `${fullName} from ${businessName.trim()}${chapterLabel} has registered on BBC!`;
 
         userProfiles.forEach((existingUser) => {
           if (existingUser.uid && existingUser.uid !== uid && existingUser.isActive !== false) {
@@ -825,7 +825,7 @@ const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation, route }) =>
                 <View style={{ marginLeft: spacing.sm, flex: 1 }}>
                   <Text style={styles.selectedSponsorName}>{selectedSponsor.name}</Text>
                   <Text style={styles.selectedSponsorSub}>
-                    {selectedSponsor.businessName ? `${selectedSponsor.businessName} • ` : ''}BBCN Member
+                    {selectedSponsor.businessName ? `${selectedSponsor.businessName} • ` : ''}BBC Member
                   </Text>
                 </View>
               </View>
